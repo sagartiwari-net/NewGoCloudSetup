@@ -580,6 +580,24 @@ func (s *server) saveAhrefsBarPortal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid body")
 		return
 	}
+	if op.Role != "master" {
+		if body.ID == 0 {
+			writeErr(w, 403, "Only master can add portals")
+			return
+		}
+		if !s.ownsAhrefsBarRow(op, "ahrefs_bar_portals", body.ID) {
+			writeErr(w, 403, "You cannot manage this item")
+			return
+		}
+		_, err := s.db.Exec(`UPDATE ahrefs_bar_portals SET product_ids=?, updated_at=? WHERE id=?`,
+			strings.TrimSpace(body.ProductIDs), nowRFC3339(), body.ID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"status": "ok"})
+		return
+	}
 	site := strings.TrimSpace(body.SiteURL)
 	if site == "" {
 		writeErr(w, 400, "Enter site URL")
@@ -639,6 +657,10 @@ VALUES (?,?,?,?,?,?,?,?,?,?)`,
 func (s *server) deleteAhrefsBarPortal(w http.ResponseWriter, r *http.Request) {
 	op, ok := s.authAhrefsBar(w, r)
 	if !ok {
+		return
+	}
+	if op.Role != "master" {
+		writeErr(w, 403, "Only master can delete portals")
 		return
 	}
 	id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)

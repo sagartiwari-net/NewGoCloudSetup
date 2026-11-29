@@ -240,7 +240,7 @@ importScripts('event.js');
       email: email || 'dev@local.dev',
       keywordsLimit: 0,
       siteExplorerLimit: 0,
-      workspaceName: 'ToolsMandi',
+      workspaceName: String((CFG && CFG.brandName) || 'ToolsMandi'),
     };
   }
 

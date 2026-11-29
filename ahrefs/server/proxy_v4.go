@@ -82,7 +82,7 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 
 	// Sanitized user info — never leak real Ahrefs workspace.
 	if endpoint == "tbGetUserInfoV3" {
-		writeAhrefsJSON(w, http.StatusOK, sanitizeUserInfo(sess))
+		writeAhrefsJSON(w, http.StatusOK, s.sanitizeUserInfo(sess))
 		return
 	}
 
@@ -507,7 +507,20 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return res.LastInsertId()
 }
 
-func sanitizeUserInfo(sess *barSession) any {
+func (s *server) resellerBrandName(resellerID int) string {
+	if resellerID <= 0 {
+		return "ToolsMandi"
+	}
+	var name string
+	_ = s.db.QueryRow(`SELECT COALESCE(username,'') FROM operators WHERE id = ?`, resellerID).Scan(&name)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "ToolsMandi"
+	}
+	return name
+}
+
+func (s *server) sanitizeUserInfo(sess *barSession) any {
 	// Official toolbar (event.js) decodes Melange variants:
 	//   keywordsLimit / siteExplorerLimit: "Unlimited" | ["Limited", {limit, usage}]
 	//   workspace: { name: string }
@@ -517,6 +530,7 @@ func sanitizeUserInfo(sess *barSession) any {
 	if email == "" {
 		email = sess.AmemberLogin + "@toolsmandi.local"
 	}
+	brand := s.resellerBrandName(sess.ResellerID)
 	return []any{
 		"Ok",
 		map[string]any{
@@ -524,7 +538,7 @@ func sanitizeUserInfo(sess *barSession) any {
 			"keywordsLimit":     "Unlimited",
 			"siteExplorerLimit": "Unlimited",
 			"workspace": map[string]any{
-				"name": "ToolsMandi",
+				"name": brand,
 			},
 		},
 	}

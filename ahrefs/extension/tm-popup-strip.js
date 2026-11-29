@@ -9,6 +9,8 @@
   const GENERIC_FETCH_ERR = 'Error fetching data. Please try again later.';
   const SUB_EXPIRED_MSG = 'Subscription expired. Contact to admin.';
   const USAGE_LIMIT_ERR = "You've reached your usage limit";
+  const CFG = self.TM_BAR_CONFIG || {};
+  const BRAND = String(CFG.brandName || 'ToolsMandi').trim() || 'ToolsMandi';
 
   const bar = document.createElement('div');
   bar.id = 'tm-auth-strip';
@@ -17,7 +19,7 @@
     'font:12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;border-bottom:1px solid #1e293b;';
   bar.innerHTML =
     '<span id="tm-dot" style="width:8px;height:8px;border-radius:50%;background:#64748b;flex:0 0 auto"></span>' +
-    '<strong style="font-weight:600">ToolsMandi</strong>' +
+    '<strong style="font-weight:600">' + BRAND + '</strong>' +
     '<span id="tm-status" style="flex:1;min-width:120px;color:#94a3b8">…</span>' +
     '<span id="tm-ver" style="color:#64748b;font-size:11px"></span>' +
     '<button id="tm-refresh" type="button" style="background:#22c55e;color:#04120a;border:0;border-radius:6px;padding:4px 10px;font-weight:600;cursor:pointer">Refresh</button>' +

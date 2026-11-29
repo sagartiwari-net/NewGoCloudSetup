@@ -103,9 +103,11 @@ export default function AhrefsBarPortalsPage() {
           >
             Edit
           </Button>
-          <Button variant="destructive" size="sm" onClick={() => setPendingDelete(row)}>
-            Delete
-          </Button>
+          {isMaster ? (
+            <Button variant="destructive" size="sm" onClick={() => setPendingDelete(row)}>
+              Delete
+            </Button>
+          ) : null}
         </div>
       ),
     },
@@ -117,6 +119,7 @@ export default function AhrefsBarPortalsPage() {
         title="Ahrefs Bar portals"
         description="aMember / tm-check sites bound to one reseller — that reseller's stamped extension can only use these hosts."
         action={
+          isMaster ? (
           <Button
             onClick={() => {
               setEditing(null)
@@ -126,6 +129,7 @@ export default function AhrefsBarPortalsPage() {
             <PlusIcon data-icon="inline-start" />
             Add portal
           </Button>
+          ) : undefined
         }
       />
       <div className="flex flex-wrap gap-4">
@@ -174,7 +178,7 @@ export default function AhrefsBarPortalsPage() {
         open={open}
         onOpenChange={setOpen}
         title={editing ? "Edit portal" : "Add portal"}
-        description="Site cookie + optional remote tm-check URL and shared secret."
+        description={isMaster ? "Site cookie + optional remote tm-check URL and shared secret." : "Reseller can only update Product IDs for this portal."}
       >
         {open ? (
           <PortalForm
@@ -327,23 +331,23 @@ function PortalForm({
         ) : null}
         <Field>
           <FieldLabel htmlFor="ab-p-name">Name</FieldLabel>
-          <Input id="ab-p-name" {...form.register("name")} />
+          <Input id="ab-p-name" disabled={!isMaster} {...form.register("name")} />
         </Field>
         <Field data-invalid={Boolean(errors.site_url) || undefined}>
           <FieldLabel htmlFor="ab-p-site">Site URL</FieldLabel>
-          <Input id="ab-p-site" placeholder="https://members.example.com" {...form.register("site_url")} />
+          <Input id="ab-p-site" disabled={!isMaster} placeholder="https://members.example.com" {...form.register("site_url")} />
           <FieldError errors={[errors.site_url]} />
         </Field>
         <Field>
           <FieldLabel htmlFor="ab-p-cookie">Cookie name</FieldLabel>
-          <Input id="ab-p-cookie" {...form.register("cookie_name")} />
+          <Input id="ab-p-cookie" disabled={!isMaster} {...form.register("cookie_name")} />
           <FieldDescription>
             aMember Pro is often <span className="font-mono">amember_nr</span>. Wrong name → bar stays unauthorized while the site looks logged in.
           </FieldDescription>
         </Field>
         <Field>
           <FieldLabel htmlFor="ab-p-check">tm-check URL</FieldLabel>
-          <Input id="ab-p-check" placeholder="https://site.example/tm-check.php" {...form.register("check_url")} />
+          <Input id="ab-p-check" disabled={!isMaster} placeholder="https://site.example/tm-check.php" {...form.register("check_url")} />
           <FieldDescription>
             Full URL to tm-check.php on that site. File must sit beside <span className="font-mono">library/Am/Lite.php</span> (path differs per reseller).
           </FieldDescription>
@@ -358,33 +362,36 @@ function PortalForm({
           <Input
             id="ab-p-secret"
             type="password"
+            disabled={!isMaster}
             placeholder={portal?.has_secret ? "Leave blank to keep current" : "Optional"}
             {...form.register("shared_secret")}
           />
         </Field>
-        <Field>
-          <FieldLabel>Enabled</FieldLabel>
-          <Controller
-            control={form.control}
-            name="enabled"
-            render={({ field }) => (
-              <ToggleGroup
-                spacing={2}
-                value={[field.value]}
-                onValueChange={(values) => {
-                  const next = values[values.length - 1]
-                  if (next === "yes" || next === "no") field.onChange(next)
-                }}
-              >
-                <ToggleGroupItem value="yes" data-tone="positive">Yes</ToggleGroupItem>
-                <ToggleGroupItem value="no" data-tone="negative">No</ToggleGroupItem>
-              </ToggleGroup>
-            )}
-          />
-        </Field>
+        {isMaster ? (
+          <Field>
+            <FieldLabel>Enabled</FieldLabel>
+            <Controller
+              control={form.control}
+              name="enabled"
+              render={({ field }) => (
+                <ToggleGroup
+                  spacing={2}
+                  value={[field.value]}
+                  onValueChange={(values) => {
+                    const next = values[values.length - 1]
+                    if (next === "yes" || next === "no") field.onChange(next)
+                  }}
+                >
+                  <ToggleGroupItem value="yes" data-tone="positive">Yes</ToggleGroupItem>
+                  <ToggleGroupItem value="no" data-tone="negative">No</ToggleGroupItem>
+                </ToggleGroup>
+              )}
+            />
+          </Field>
+        ) : null}
         <Button type="submit" disabled={form.formState.isSubmitting}>
           {form.formState.isSubmitting ? <Spinner data-icon="inline-start" /> : null}
-          Save portal
+          {isMaster ? "Save portal" : "Save product IDs"}
         </Button>
       </FieldGroup>
     </form>
