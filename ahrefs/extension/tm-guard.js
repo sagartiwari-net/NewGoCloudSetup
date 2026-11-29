@@ -154,9 +154,20 @@ importScripts('event.js');
       });
       return;
     }
-    // Raw Ahrefs auth / network codes — never leave Melange's generic fetch text.
+    // Session missing/expired often returns bare Unauthorized — not the same as a dead Ahrefs pool token.
+    if (code === 'Unauthorized') {
+      const message = hdrMsg || 'Session expired — click Refresh.';
+      await setBarBlock({
+        kind: 'session',
+        window: '',
+        retry_after_sec: 0,
+        retry_at: 0,
+        message: message,
+      });
+      return;
+    }
+    // Raw Ahrefs auth codes from upstream rewrite — never leave Melange's generic fetch text.
     if (
-      code === 'Unauthorized' ||
       code === 'Forbidden' ||
       code === 'InvalidToken' ||
       code === 'invalid_token'

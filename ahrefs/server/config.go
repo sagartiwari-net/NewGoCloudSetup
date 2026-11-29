@@ -72,10 +72,15 @@ func loadConfig() config {
 			port := envOr("GT4RENTS_MYSQL_PORT", "3306")
 			user := envOr("GT4RENTS_MYSQL_USER", "gt4rents")
 			name := envOr("GT4RENTS_MYSQL_DB", "gt4rents")
+			// loc=UTC is required: we write DATETIME via UTC dbTime(). With loc=Local
+			// (CET server), parseTime reads those digits as local and sessions look
+			// expired immediately → deleted → empty ahrefs_bar_sessions + fake
+			// "Ahrefs token expired" in the extension.
 			cfg.DSN = user + ":" + pass + "@tcp(" + host + ":" + port + ")/" + name +
-				"?charset=utf8mb4&parseTime=true&loc=Local"
+				"?charset=utf8mb4&parseTime=true&loc=UTC"
 		}
 	}
+	cfg.DSN = forceMySQLUTCLocation(cfg.DSN)
 	// When sharing panel.db, set AHREFS_BAR_SEED_DEV_ACCOUNTS=0 so panel-managed tokens win.
 	seedDefault := "0"
 	if devAuth {
@@ -107,6 +112,30 @@ func loadSessionTTL() time.Duration {
 		}
 	}
 	return 30 * time.Minute
+}
+
+// forceMySQLUTCLocation rewrites loc= in a MySQL DSN so DATETIME round-trips match dbTime().
+func forceMySQLUTCLocation(dsn string) string {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" || !strings.Contains(dsn, "@tcp(") {
+		return dsn
+	}
+	lower := strings.ToLower(dsn)
+	if strings.Contains(lower, "loc=utc") {
+		return dsn
+	}
+	if i := strings.Index(lower, "loc="); i >= 0 {
+		start := i
+		end := start + len("loc=")
+		for end < len(dsn) && dsn[end] != '&' {
+			end++
+		}
+		return dsn[:start] + "loc=UTC" + dsn[end:]
+	}
+	if strings.Contains(dsn, "?") {
+		return dsn + "&loc=UTC"
+	}
+	return dsn + "?loc=UTC"
 }
 
 func envOr(key, fallback string) string {

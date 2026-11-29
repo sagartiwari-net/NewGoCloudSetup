@@ -135,13 +135,15 @@ func parseDBTime(raw string) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	formats := []string{
 		time.RFC3339,
+		time.RFC3339Nano,
 		"2006-01-02 15:04:05",
 		"2006-01-02T15:04:05Z",
-		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05 -0700 MST",
 	}
 	for _, f := range formats {
 		if t, err := time.Parse(f, raw); err == nil {
-			return t, nil
+			return t.UTC(), nil
 		}
 	}
 	return time.Time{}, fmt.Errorf("bad time: %s", raw)
