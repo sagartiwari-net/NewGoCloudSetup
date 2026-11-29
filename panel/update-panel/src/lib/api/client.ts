@@ -58,6 +58,7 @@ import type {
   AhrefsBarUsageRow,
   AhrefsBarMeters,
   AhrefsBarUsageUserRow,
+  AhrefsBarSession,
 } from "@/lib/api/types"
 
 const catalogCache = new Map<string, Promise<unknown>>()
@@ -1185,8 +1186,38 @@ export async function listAhrefsBarUsage(query: {
   resellerId?: number
   view?: "users" | "events"
   login?: string
+  accountId?: number
 }): Promise<PageResult<AhrefsBarUsageRow>> {
   return api(`/api/ahrefs-bar/usage${qs(query)}`)
+}
+
+export async function listAhrefsBarSessions(query: {
+  page: number
+  pageSize: number
+  query: string
+  resellerId?: number
+  accountId?: number
+}): Promise<PageResult<AhrefsBarSession>> {
+  return api(`/api/ahrefs-bar/sessions${qs(query)}`)
+}
+
+export async function assignAhrefsBarSessionSticky(input: {
+  token: string
+  account_id: number
+  minutes?: number
+  force?: boolean
+}): Promise<{
+  status: string
+  sticky_account_id: number
+  sticky_account_name?: string
+  sticky_until?: string
+  cleared?: boolean
+  reactivated?: boolean
+}> {
+  return api("/api/ahrefs-bar/sessions/sticky", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
 }
 
 export async function listAhrefsBarUsageUsers(query: {

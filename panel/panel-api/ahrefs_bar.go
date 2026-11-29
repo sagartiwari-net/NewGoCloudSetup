@@ -86,6 +86,22 @@ func ensureAhrefsBarTables(db *sql.DB) {
   used           INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (reseller_id, amember_login, day_ist)
 )`,
+		`CREATE TABLE IF NOT EXISTS ahrefs_bar_sessions (
+  token              TEXT NOT NULL PRIMARY KEY,
+  reseller_id        INTEGER NOT NULL,
+  portal_id          INTEGER NOT NULL DEFAULT 0,
+  amember_login      TEXT NOT NULL DEFAULT '',
+  email              TEXT NOT NULL DEFAULT '',
+  name               TEXT NOT NULL DEFAULT '',
+  uid                INTEGER NOT NULL DEFAULT 0,
+  portal_url         TEXT NOT NULL DEFAULT '',
+  fingerprint        TEXT NOT NULL DEFAULT '',
+  expires_at         TEXT NOT NULL DEFAULT '',
+  last_seen          TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL DEFAULT '',
+  sticky_account_id  INTEGER NULL,
+  sticky_until       TEXT NULL
+)`,
 	}
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
@@ -968,12 +984,28 @@ LIMIT ? OFFSET ?`, qArgs...)
 		return
 	}
 
+	if accFilter := strings.TrimSpace(r.URL.Query().Get("accountId")); accFilter != "" && accFilter != "0" {
+		if n, err := strconv.ParseInt(accFilter, 10, 64); err == nil && n > 0 {
+			where += " AND account_id = ?"
+			args = append(args, n)
+		}
+	}
+
 	var total int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_usage_log WHERE `+where, args...).Scan(&total)
 	args = append(args, size, (page-1)*size)
+	// Qualify reseller_id for join when present in scope.
+	joinWhere := strings.ReplaceAll(where, "reseller_id", "u.reseller_id")
+	joinWhere = strings.ReplaceAll(joinWhere, "amember_login", "u.amember_login")
+	joinWhere = strings.ReplaceAll(joinWhere, "account_id", "u.account_id")
+	joinWhere = strings.ReplaceAll(joinWhere, "endpoint", "u.endpoint")
+	joinWhere = strings.ReplaceAll(joinWhere, "target", "u.target")
 	rows, err := s.db.Query(`
-SELECT id, reseller_id, amember_login, COALESCE(account_id,0), endpoint, target, credits, cache_hit, status_code, created_at
-FROM ahrefs_bar_usage_log WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
+SELECT u.id, u.reseller_id, u.amember_login, COALESCE(u.account_id,0), COALESCE(a.name,''),
+       u.endpoint, u.target, u.credits, u.cache_hit, u.status_code, u.created_at
+FROM ahrefs_bar_usage_log u
+LEFT JOIN ahrefs_bar_accounts a ON a.id = u.account_id
+WHERE `+joinWhere+` ORDER BY u.id DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -982,13 +1014,16 @@ FROM ahrefs_bar_usage_log WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, ar
 	items := []any{}
 	for rows.Next() {
 		var id, rid, accID int64
-		var loginName, ep, target, created string
+		var loginName, accName, ep, target, created string
 		var credits, cacheHit, status int
-		_ = rows.Scan(&id, &rid, &loginName, &accID, &ep, &target, &credits, &cacheHit, &status, &created)
+		_ = rows.Scan(&id, &rid, &loginName, &accID, &accName, &ep, &target, &credits, &cacheHit, &status, &created)
+		failoverAttempt := credits == 0 && status >= 400
 		items = append(items, map[string]any{
 			"id": id, "reseller_id": rid, "amember_login": loginName, "account_id": accID,
+			"account_name": accName,
 			"endpoint": ep, "target": shortUsageTarget(target), "credits": credits,
 			"cache_hit": cacheHit == 1, "status_code": status, "created_at": created,
+			"failover_attempt": failoverAttempt,
 		})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": size})

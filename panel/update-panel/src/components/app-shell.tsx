@@ -139,6 +139,7 @@ const nav: Array<{
     items: [
       { href: "/ahrefs-bar", label: "Overview", icon: BarChart3Icon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/accounts", label: "Accounts", icon: KeyRoundIcon, ahrefsBarOnly: true },
+      { href: "/ahrefs-bar/sessions", label: "Sessions", icon: ActivityIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/portals", label: "Portals", icon: GlobeIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/defaults", label: "Limits", icon: GaugeIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/users", label: "User limits", icon: UsersIcon, ahrefsBarOnly: true },

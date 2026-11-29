@@ -206,6 +206,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ahrefs-bar/usage", s.listAhrefsBarUsage)
 	mux.HandleFunc("GET /api/ahrefs-bar/meters", s.getAhrefsBarMeters)
 	mux.HandleFunc("POST /api/ahrefs-bar/meters/reset", s.resetAhrefsBarMetersHandler)
+	mux.HandleFunc("GET /api/ahrefs-bar/sessions", s.listAhrefsBarSessions)
+	mux.HandleFunc("POST /api/ahrefs-bar/sessions/sticky", s.assignAhrefsBarSessionSticky)
 	mux.HandleFunc("GET /api/ahrefs-bar/extension-info", s.ahrefsBarExtInfo)
 	mux.HandleFunc("GET /api/ahrefs-bar/extension.zip", s.downloadAhrefsBarExtension)
 	mux.HandleFunc("GET /api/ahrefs-bar/tm-check.php", s.downloadAhrefsBarTMCheck)

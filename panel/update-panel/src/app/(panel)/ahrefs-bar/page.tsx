@@ -10,10 +10,11 @@ import { getAhrefsBarOverview } from "@/lib/api/client"
 
 const links = [
   { href: "/ahrefs-bar/accounts", label: "Accounts", hint: "Ahrefs token pool" },
+  { href: "/ahrefs-bar/sessions", label: "Sessions", hint: "Who uses which account + assign" },
   { href: "/ahrefs-bar/portals", label: "Portals", hint: "aMember / tm-check sites" },
   { href: "/ahrefs-bar/defaults", label: "Defaults", hint: "Hourly / daily / TTL" },
   { href: "/ahrefs-bar/users", label: "User limits", hint: "Per-login overrides" },
-  { href: "/ahrefs-bar/usage", label: "Usage", hint: "Request log" },
+  { href: "/ahrefs-bar/usage", label: "Usage", hint: "Request log + failover" },
   { href: "/ahrefs-bar/download", label: "Download", hint: "Extension zip + tm-check" },
 ]
 

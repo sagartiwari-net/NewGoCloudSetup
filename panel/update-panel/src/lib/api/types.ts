@@ -724,12 +724,34 @@ export type AhrefsBarUsageRow = {
   reseller_id: number
   amember_login: string
   account_id: number
+  account_name?: string
   endpoint: string
   target: string
   credits: number
   cache_hit: boolean
   status_code: number
   created_at: string
+  failover_attempt?: boolean
+}
+
+export type AhrefsBarSession = {
+  token: string
+  token_mask: string
+  reseller_id: number
+  reseller_username?: string
+  amember_login: string
+  email: string
+  name: string
+  portal_url: string
+  expires_at: string
+  last_seen: string
+  created_at: string
+  sticky_account_id: number
+  sticky_until: string
+  sticky_live: boolean
+  sticky_account_name: string
+  sticky_account_status: string
+  sticky_account_error: string
 }
 
 export type AhrefsBarUsageUserRow = {

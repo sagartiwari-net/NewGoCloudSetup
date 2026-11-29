@@ -199,6 +199,21 @@ export default function AhrefsBarUsagePage() {
       sortValue: (row) => row.created_at,
     },
     {
+      id: "account",
+      header: "Account",
+      cell: (row) => (
+        <div className="space-y-0.5">
+          <div className="text-sm">
+            {row.account_name || (row.account_id ? `#${row.account_id}` : "—")}
+          </div>
+          {row.failover_attempt ? (
+            <span className="text-[11px] font-medium text-amber-600">failover attempt</span>
+          ) : null}
+        </div>
+      ),
+      sortValue: (row) => row.account_name || String(row.account_id || 0),
+    },
+    {
       id: "endpoint",
       header: "Action",
       cell: (row) => (
@@ -240,7 +255,7 @@ export default function AhrefsBarUsagePage() {
         title={selectedUser ? `Usage · ${selectedUser}` : "Ahrefs Bar usage"}
         description={
           selectedUser
-            ? "Request log for this user (what the toolbar called)."
+            ? "Request log for this user — Account column shows which pool token served (or failed) each call; failover attempt = switched after error."
             : "One row per user. Hourly / daily meters + Reset clear the current windows."
         }
         action={
