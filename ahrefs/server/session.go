@@ -66,11 +66,17 @@ WHERE token = ?`, token)
 	if err != nil {
 		return nil, err
 	}
-	if time.Now().After(exp) {
+	now := time.Now().UTC()
+	if now.After(exp) {
+		_, _ = s.db.Exec(`DELETE FROM ahrefs_bar_sessions WHERE token = ?`, token)
 		return nil, nil
 	}
-	sess.ExpiresAt = exp
-	_, _ = s.db.Exec(`UPDATE ahrefs_bar_sessions SET last_seen = ? WHERE token = ?`, s.dbTime(time.Now()), token)
+	// Sliding idle window — activity extends last_seen + expires_at.
+	ttl := s.sessionTTL()
+	newExp := now.Add(ttl)
+	sess.ExpiresAt = newExp
+	_, _ = s.db.Exec(`UPDATE ahrefs_bar_sessions SET last_seen = ?, expires_at = ? WHERE token = ?`,
+		s.dbTime(now), s.dbTime(newExp), token)
 	return &sess, nil
 }
 
@@ -81,7 +87,7 @@ func (s *server) mintSession(resellerID int, portalID int64, portalURL, login, e
 	}
 	token := sessionTokenPrefix + hex.EncodeToString(b)
 	now := time.Now().UTC()
-	exp := now.Add(s.cfg.SessionTTL)
+	exp := now.Add(s.sessionTTL())
 	if name == "" {
 		name = login
 	}
@@ -141,6 +147,18 @@ func parseDBTime(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("bad time: %s", raw)
 }
 
+func customLimitStillValid(expires sql.NullString, tz string) bool {
+	if !expires.Valid || strings.TrimSpace(expires.String) == "" {
+		return true
+	}
+	expDay := strings.TrimSpace(expires.String)
+	if len(expDay) > 10 {
+		expDay = expDay[:10]
+	}
+	todayIST := time.Now().In(mustLoc(tz)).Format("2006-01-02")
+	return expDay >= todayIST
+}
+
 func (s *server) resolveLimits(resellerID int, login string) (hourly, daily, hourlyUsed, dailyUsed int, err error) {
 	hourly, daily = 50, 150
 	_ = s.db.QueryRow(`SELECT hourly_limit, daily_limit FROM ahrefs_bar_reseller_settings WHERE reseller_id = ?`, resellerID).
@@ -148,10 +166,11 @@ func (s *server) resolveLimits(resellerID int, login string) (hourly, daily, hou
 
 	var ch, cd int
 	var custom int
+	var expires sql.NullString
 	err = s.db.QueryRow(`
-SELECT hourly_limit, daily_limit, is_custom FROM ahrefs_bar_user_limits
-WHERE reseller_id = ? AND amember_login = ?`, resellerID, login).Scan(&ch, &cd, &custom)
-	if err == nil && custom == 1 {
+SELECT hourly_limit, daily_limit, is_custom, expires_at FROM ahrefs_bar_user_limits
+WHERE reseller_id = ? AND amember_login = ?`, resellerID, login).Scan(&ch, &cd, &custom, &expires)
+	if err == nil && custom == 1 && customLimitStillValid(expires, s.cfg.Timezone) {
 		hourly, daily = ch, cd
 	} else if err != nil && err != sql.ErrNoRows {
 		return 0, 0, 0, 0, err

@@ -18,6 +18,7 @@ func ensurePhase2Columns(db *sql.DB, driver string) error {
 		{"ahrefs_bar_sessions", "name", "TEXT NOT NULL DEFAULT ''", "VARCHAR(255) NOT NULL DEFAULT ''"},
 		{"ahrefs_bar_sessions", "uid", "INTEGER NOT NULL DEFAULT 0", "BIGINT NOT NULL DEFAULT 0"},
 		{"ahrefs_bar_sessions", "portal_url", "TEXT NOT NULL DEFAULT ''", "VARCHAR(512) NOT NULL DEFAULT ''"},
+		{"ahrefs_bar_user_limits", "expires_at", "TEXT NULL", "DATE NULL"},
 	}
 	for _, a := range alters {
 		ok, err := columnExists(db, driver, a.table, a.col)

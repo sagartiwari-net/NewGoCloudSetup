@@ -71,6 +71,7 @@ var sqliteSchema = []string{
   hourly_limit   INTEGER NOT NULL,
   daily_limit    INTEGER NOT NULL,
   is_custom      INTEGER NOT NULL DEFAULT 1,
+  expires_at     TEXT NULL,
   updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (reseller_id, amember_login)
 )`,
@@ -183,6 +184,7 @@ var mysqlSchema = []string{
   hourly_limit   INT NOT NULL,
   daily_limit    INT NOT NULL,
   is_custom      TINYINT(1) NOT NULL DEFAULT 1,
+  expires_at     DATE NULL,
   updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_ab_user_limits (reseller_id, amember_login)

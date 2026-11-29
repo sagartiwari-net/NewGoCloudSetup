@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS ahrefs_bar_user_limits (
   hourly_limit   INT NOT NULL,
   daily_limit    INT NOT NULL,
   is_custom      TINYINT(1) NOT NULL DEFAULT 1,
+  expires_at     DATE NULL COMMENT 'last valid IST day; NULL = until deleted',
   updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_ab_user_limits (reseller_id, amember_login)

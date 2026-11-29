@@ -30,6 +30,7 @@ const schema = z.object({
   amember_login: z.string().trim().min(1, "Enter login"),
   hourly_limit: z.number().int().min(0),
   daily_limit: z.number().int().min(0),
+  expires_at: z.string().trim().optional(),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -53,6 +54,12 @@ export default function AhrefsBarUsersPage() {
     { id: "login", header: "aMember login", cell: (row) => row.amember_login, sortValue: (row) => row.amember_login },
     { id: "hourly", header: "Hourly", cell: (row) => row.hourly_limit, sortValue: (row) => row.hourly_limit },
     { id: "daily", header: "Daily", cell: (row) => row.daily_limit, sortValue: (row) => row.daily_limit },
+    {
+      id: "expires",
+      header: "Expires (IST)",
+      cell: (row) => row.expires_at || "—",
+      sortValue: (row) => row.expires_at || "",
+    },
     { id: "updated", header: "Updated", cell: (row) => row.updated_at || "—", sortValue: (row) => row.updated_at },
     {
       id: "actions",
@@ -81,7 +88,7 @@ export default function AhrefsBarUsersPage() {
     <>
       <PageHeader
         title="Ahrefs Bar user limits"
-        description="Custom hourly/daily overrides per aMember login. Others use reseller defaults."
+        description="Custom hourly/daily overrides per aMember login (optional expiry IST date). Users without a row use Limits defaults — same idea as oneclick tools. Expired rows are removed automatically."
         action={
           <Button
             onClick={() => {
@@ -124,7 +131,7 @@ export default function AhrefsBarUsersPage() {
         open={open}
         onOpenChange={setOpen}
         title={editing ? "Edit override" : "Add override"}
-        description="Sets both hourly and daily caps for this login."
+        description="Sets hourly/daily caps. Leave expiry empty to keep until you delete. After expiry date (IST), row is removed and defaults apply."
       >
         {open ? (
           <UserLimitForm
@@ -175,6 +182,7 @@ function UserLimitForm({
       amember_login: row?.amember_login ?? "",
       hourly_limit: row?.hourly_limit ?? 50,
       daily_limit: row?.daily_limit ?? 150,
+      expires_at: row?.expires_at ?? "",
     },
   })
   const errors = form.formState.errors
@@ -187,6 +195,7 @@ function UserLimitForm({
           amember_login: values.amember_login,
           hourly_limit: values.hourly_limit,
           daily_limit: values.daily_limit,
+          expires_at: values.expires_at?.trim() || "",
         }),
       row ? "Override updated" : "Override saved",
     )
@@ -208,6 +217,11 @@ function UserLimitForm({
         <Field>
           <FieldLabel htmlFor="ab-ul-daily">Daily limit</FieldLabel>
           <Input id="ab-ul-daily" type="number" {...form.register("daily_limit", { valueAsNumber: true })} />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="ab-ul-expires">Expires (IST date)</FieldLabel>
+          <Input id="ab-ul-expires" type="date" {...form.register("expires_at")} />
+          <p className="text-xs text-muted-foreground">Empty = keep until you delete. After this day, defaults apply.</p>
         </Field>
         <Button type="submit" disabled={form.formState.isSubmitting}>
           {form.formState.isSubmitting ? <Spinner data-icon="inline-start" /> : null}

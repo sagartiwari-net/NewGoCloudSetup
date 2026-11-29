@@ -51,10 +51,11 @@ func (s *server) chargeMeters(resellerID int, login string, credits int) (ok boo
 		Scan(&hLim, &dLim)
 
 	var ch, cd, custom int
+	var expires sql.NullString
 	qerr := tx.QueryRow(`
-SELECT hourly_limit, daily_limit, is_custom FROM ahrefs_bar_user_limits
-WHERE reseller_id = ? AND amember_login = ?`, resellerID, login).Scan(&ch, &cd, &custom)
-	if qerr == nil && custom == 1 {
+SELECT hourly_limit, daily_limit, is_custom, expires_at FROM ahrefs_bar_user_limits
+WHERE reseller_id = ? AND amember_login = ?`, resellerID, login).Scan(&ch, &cd, &custom, &expires)
+	if qerr == nil && custom == 1 && customLimitStillValid(expires, s.cfg.Timezone) {
 		hLim, dLim = ch, cd
 	} else if qerr != nil && qerr != sql.ErrNoRows {
 		return false, snap, "", qerr

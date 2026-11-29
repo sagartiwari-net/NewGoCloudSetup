@@ -716,6 +716,8 @@ export type AhrefsBarUserLimit = {
   hourly_limit: number
   daily_limit: number
   is_custom: boolean
+  /** YYYY-MM-DD last valid IST day; empty = until manually deleted */
+  expires_at?: string
   updated_at: string
 }
 

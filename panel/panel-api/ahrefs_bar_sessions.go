@@ -55,8 +55,8 @@ func (s *server) listAhrefsBarSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	nowT := time.Now().UTC()
 	now := nowT.Format("2006-01-02 15:04:05")
-	// Only recently active sessions count as "live" (not every unexpired mint).
-	seenSince := nowT.Add(-45 * time.Minute).Format("2006-01-02 15:04:05")
+	// Only recently active sessions count as "live" (30 min idle = gone).
+	seenSince := nowT.Add(-30 * time.Minute).Format("2006-01-02 15:04:05")
 	where += " AND s.expires_at > ? AND s.last_seen > ?"
 	args = append(args, now, seenSince)
 	// One current token per reseller+login (freshest last_seen).

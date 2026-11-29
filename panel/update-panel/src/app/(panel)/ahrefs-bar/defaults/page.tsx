@@ -78,8 +78,8 @@ export default function AhrefsBarDefaultsPage() {
         title="Ahrefs Bar limits"
         description={
           isMaster
-            ? "Set hourly/daily credit caps per reseller (pick one with Bar access). Endpoint cost classes are global."
-            : "Your reseller credit caps for toolbar users. Endpoint costs are set by master."
+            ? "Reseller defaults for users without a custom override. Daily credits reset at 12:00 AM IST. Endpoint cost classes are global."
+            : "Defaults for users without a custom override. Daily credits reset at 12:00 AM IST. Endpoint costs are set by master."
         }
       />
       {isMaster ? (

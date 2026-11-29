@@ -53,6 +53,7 @@ func ensureAhrefsBarTables(db *sql.DB) {
   hourly_limit   INTEGER NOT NULL,
   daily_limit    INTEGER NOT NULL,
   is_custom      INTEGER NOT NULL DEFAULT 1,
+  expires_at     TEXT NULL,
   updated_at     TEXT NOT NULL DEFAULT ''
 )`,
 		`CREATE TABLE IF NOT EXISTS ahrefs_bar_usage_log (
@@ -116,6 +117,9 @@ func ensureAhrefsBarTables(db *sql.DB) {
 		}
 	}
 	_, _ = db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_ab_user_limits ON ahrefs_bar_user_limits (reseller_id, amember_login)`)
+	// Ignore error if column already exists (SQLite / MySQL).
+	_, _ = db.Exec(`ALTER TABLE ahrefs_bar_user_limits ADD COLUMN expires_at TEXT NULL`)
+	_, _ = db.Exec(`ALTER TABLE ahrefs_bar_user_limits ADD COLUMN expires_at DATE NULL`)
 	ensureAhrefsBarAccountLinks(db)
 	for _, row := range []struct {
 		ep, class string
@@ -822,7 +826,7 @@ func (s *server) listAhrefsBarUserLimits(w http.ResponseWriter, r *http.Request)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_user_limits WHERE `+where, args...).Scan(&total)
 	args = append(args, size, (page-1)*size)
 	rows, err := s.db.Query(`
-SELECT id, reseller_id, amember_login, hourly_limit, daily_limit, is_custom, updated_at
+SELECT id, reseller_id, amember_login, hourly_limit, daily_limit, is_custom, COALESCE(expires_at,''), updated_at
 FROM ahrefs_bar_user_limits WHERE `+where+` ORDER BY updated_at DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -832,13 +836,16 @@ FROM ahrefs_bar_user_limits WHERE `+where+` ORDER BY updated_at DESC LIMIT ? OFF
 	items := []any{}
 	for rows.Next() {
 		var id, rid int64
-		var login, updated string
+		var login, expires, updated string
 		var hourly, daily, custom int
-		_ = rows.Scan(&id, &rid, &login, &hourly, &daily, &custom, &updated)
+		_ = rows.Scan(&id, &rid, &login, &hourly, &daily, &custom, &expires, &updated)
+		if len(expires) > 10 {
+			expires = expires[:10]
+		}
 		items = append(items, map[string]any{
 			"id": id, "reseller_id": rid, "amember_login": login,
 			"hourly_limit": hourly, "daily_limit": daily, "is_custom": custom == 1,
-			"updated_at": updated,
+			"expires_at": expires, "updated_at": updated,
 		})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": size})
@@ -855,6 +862,7 @@ func (s *server) saveAhrefsBarUserLimit(w http.ResponseWriter, r *http.Request) 
 		AmemberLogin string `json:"amember_login"`
 		HourlyLimit  int    `json:"hourly_limit"`
 		DailyLimit   int    `json:"daily_limit"`
+		ExpiresAt    string `json:"expires_at"` // YYYY-MM-DD IST last valid day; empty = until deleted
 	}
 	if err := readBody(r, &body); err != nil {
 		writeErr(w, 400, "Invalid body")
@@ -865,6 +873,22 @@ func (s *server) saveAhrefsBarUserLimit(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "Enter aMember login")
 		return
 	}
+	expires := strings.TrimSpace(body.ExpiresAt)
+	if expires != "" {
+		if len(expires) >= 10 {
+			expires = expires[:10]
+		}
+		if _, err := time.Parse("2006-01-02", expires); err != nil {
+			writeErr(w, 400, "expires_at must be YYYY-MM-DD")
+			return
+		}
+	}
+	var expiresArg any
+	if expires == "" {
+		expiresArg = nil
+	} else {
+		expiresArg = expires
+	}
 	reseller := s.resolveAhrefsReseller(op, body.ResellerID)
 	now := nowRFC3339()
 	if body.ID > 0 {
@@ -872,19 +896,19 @@ func (s *server) saveAhrefsBarUserLimit(w http.ResponseWriter, r *http.Request) 
 			writeErr(w, 403, "You cannot manage this item")
 			return
 		}
-		_, err := s.db.Exec(`UPDATE ahrefs_bar_user_limits SET amember_login=?, hourly_limit=?, daily_limit=?, is_custom=1, updated_at=? WHERE id=?`,
-			login, body.HourlyLimit, body.DailyLimit, now, body.ID)
+		_, err := s.db.Exec(`UPDATE ahrefs_bar_user_limits SET amember_login=?, hourly_limit=?, daily_limit=?, is_custom=1, expires_at=?, updated_at=? WHERE id=?`,
+			login, body.HourlyLimit, body.DailyLimit, expiresArg, now, body.ID)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
 	} else {
-		_, err := s.db.Exec(`INSERT INTO ahrefs_bar_user_limits (reseller_id, amember_login, hourly_limit, daily_limit, is_custom, updated_at)
-VALUES (?,?,?,?,1,?)`, reseller, login, body.HourlyLimit, body.DailyLimit, now)
+		_, err := s.db.Exec(`INSERT INTO ahrefs_bar_user_limits (reseller_id, amember_login, hourly_limit, daily_limit, is_custom, expires_at, updated_at)
+VALUES (?,?,?,?,1,?,?)`, reseller, login, body.HourlyLimit, body.DailyLimit, expiresArg, now)
 		if err != nil {
 			// upsert by unique key
-			_, err = s.db.Exec(`UPDATE ahrefs_bar_user_limits SET hourly_limit=?, daily_limit=?, is_custom=1, updated_at=?
-WHERE reseller_id=? AND amember_login=?`, body.HourlyLimit, body.DailyLimit, now, reseller, login)
+			_, err = s.db.Exec(`UPDATE ahrefs_bar_user_limits SET hourly_limit=?, daily_limit=?, is_custom=1, expires_at=?, updated_at=?
+WHERE reseller_id=? AND amember_login=?`, body.HourlyLimit, body.DailyLimit, expiresArg, now, reseller, login)
 			if err != nil {
 				writeErr(w, 500, err.Error())
 				return
@@ -1054,10 +1078,23 @@ func (s *server) ahrefsBarMeterFor(resellerID int, login string) (hLim, dLim, hU
 	_ = s.db.QueryRow(`SELECT hourly_limit, daily_limit FROM ahrefs_bar_reseller_settings WHERE reseller_id=?`, resellerID).
 		Scan(&hLim, &dLim)
 	var ch, cd, custom int
+	var expires sql.NullString
 	if s.db.QueryRow(`
-SELECT hourly_limit, daily_limit, is_custom FROM ahrefs_bar_user_limits
-WHERE reseller_id=? AND amember_login=?`, resellerID, login).Scan(&ch, &cd, &custom) == nil && custom == 1 {
-		hLim, dLim = ch, cd
+SELECT hourly_limit, daily_limit, is_custom, expires_at FROM ahrefs_bar_user_limits
+WHERE reseller_id=? AND amember_login=?`, resellerID, login).Scan(&ch, &cd, &custom, &expires) == nil && custom == 1 {
+		ok := true
+		if expires.Valid && strings.TrimSpace(expires.String) != "" {
+			expDay := strings.TrimSpace(expires.String)
+			if len(expDay) > 10 {
+				expDay = expDay[:10]
+			}
+			if expDay < ahrefsBarISTDay() {
+				ok = false
+			}
+		}
+		if ok {
+			hLim, dLim = ch, cd
+		}
 	}
 	since := time.Now().UTC().Add(-60 * time.Minute).Format(time.RFC3339)
 	_ = s.db.QueryRow(`

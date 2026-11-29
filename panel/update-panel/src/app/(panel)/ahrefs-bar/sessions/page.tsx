@@ -141,7 +141,7 @@ export default function AhrefsBarSessionsPage() {
     <>
       <PageHeader
         title="Ahrefs Bar sessions"
-        description="Current live session only (one per user, last seen within ~45 min). Assign pins a pool account; Force reactivates bad tokens for testing."
+        description="Current live session only (one per user, last seen within ~30 min). Idle sessions drop automatically. Assign pins a pool account; Force reactivates bad tokens for testing."
       />
       <Field className="max-w-md">
         <FieldLabel htmlFor="ab-sess-q">Search</FieldLabel>

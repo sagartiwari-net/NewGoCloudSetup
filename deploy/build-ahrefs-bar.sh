@@ -64,6 +64,8 @@ ensure_env_line AHREFS_BAR_FILE_CACHE_TTL_HOURS 72
 ensure_env_line AHREFS_BAR_PUBLIC_URL "https://barapi.upays.in"
 ensure_env_line AHREFS_BAR_EXT_DIR "${OUTDIR}/extension"
 ensure_env_line AHREFS_BAR_TEMPLATE_DIR "${OUTDIR}/templates"
+ensure_env_line AHREFS_BAR_TZ "Asia/Kolkata"
+ensure_env_line AHREFS_BAR_SESSION_IDLE_MIN "30"
 
 # Schema: ONLY ahrefs_bar_* (CREATE IF NOT EXISTS)
 if [[ -f "${BASE}/_secrets/mysql.env" ]]; then

@@ -46,7 +46,7 @@ func loadConfig() config {
 		DSN:                strings.TrimSpace(os.Getenv("AHREFS_BAR_DSN")),
 		SQLitePath:         envOr("AHREFS_BAR_SQLITE", "data/ahrefs_bar.db"),
 		Timezone:           envOr("AHREFS_BAR_TZ", "Asia/Kolkata"),
-		SessionTTL:         time.Duration(envInt("AHREFS_BAR_SESSION_HOURS", 12)) * time.Hour,
+		SessionTTL:         loadSessionTTL(),
 		AmemberLitePath:    strings.TrimSpace(os.Getenv("AMEMBER_LITE_PATH")),
 		DevAuth:            devAuth,
 		DevCheckSecret:     envOr("AHREFS_BAR_DEV_SECRET", "local-dev-secret"),
@@ -91,6 +91,22 @@ func loadConfig() config {
 		}
 	}
 	return cfg
+}
+
+// loadSessionTTL: idle window (default 30m). Prefer AHREFS_BAR_SESSION_IDLE_MIN;
+// legacy AHREFS_BAR_SESSION_HOURS still honored when IDLE is unset.
+func loadSessionTTL() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("AHREFS_BAR_SESSION_IDLE_MIN")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Minute
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("AHREFS_BAR_SESSION_HOURS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Hour
+		}
+	}
+	return 30 * time.Minute
 }
 
 func envOr(key, fallback string) string {

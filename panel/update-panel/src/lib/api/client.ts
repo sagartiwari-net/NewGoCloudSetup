@@ -1169,6 +1169,7 @@ export async function saveAhrefsBarUserLimit(input: {
   amember_login: string
   hourly_limit: number
   daily_limit: number
+  expires_at?: string
 }): Promise<Ok> {
   await api("/api/ahrefs-bar/user-limits", { method: "POST", body: JSON.stringify(input) })
   return { status: "ok" }
