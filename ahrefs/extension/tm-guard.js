@@ -144,7 +144,7 @@ importScripts('event.js');
       const message = (detail && detail.message) || hdrMsg ||
         (code === 'RateLimit'
           ? 'Ahrefs is busy right now. Try again in ' + formatWait(retry || 15) + '.'
-          : 'Subscription expired. Contact to admin.');
+          : 'Ahrefs account token expired. Admin must refresh the token.');
       await setBarBlock({
         kind: code === 'RateLimit' ? 'upstream' : 'pool',
         window: '',
@@ -161,7 +161,7 @@ importScripts('event.js');
       code === 'InvalidToken' ||
       code === 'invalid_token'
     ) {
-      const message = hdrMsg || 'Subscription expired. Contact to admin.';
+      const message = hdrMsg || 'Ahrefs account token expired. Admin must refresh the token.';
       await setBarBlock({
         kind: 'pool',
         window: '',

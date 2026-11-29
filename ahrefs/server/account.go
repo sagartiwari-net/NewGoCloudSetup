@@ -86,6 +86,12 @@ ORDER BY CASE WHEN last_used_at IS NULL OR last_used_at = '' THEN 0 ELSE 1 END, 
 		}
 		a.Bearer = extractAccessToken(a.AccessTokenJSON)
 		if a.Bearer == "" {
+			// Surface unusable paste so panel Last error is not blank.
+			_, _ = s.db.Exec(`
+UPDATE ahrefs_bar_accounts
+SET last_error = 'no_access_token_in_json', updated_at = ?
+WHERE id = ? AND (last_error IS NULL OR last_error = '' OR last_error = 'no_access_token_in_json')`,
+				now, a.ID)
 			continue
 		}
 		out = append(out, a)
@@ -100,7 +106,7 @@ func (s *server) poolUnavailableDetail(resellerID int) (sec int, retryAt, messag
 	now := time.Now().UTC()
 	nowStr := s.dbTime(now)
 
-	var total, authDead int
+	var total, authDead, noToken int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_accounts WHERE reseller_id = ?`, resellerID).Scan(&total)
 	_ = s.db.QueryRow(`
 SELECT COUNT(*) FROM ahrefs_bar_accounts
@@ -109,11 +115,22 @@ WHERE reseller_id = ?
   AND (
     last_error LIKE '%401%' OR last_error LIKE '%403%' OR last_error LIKE '%Unauthorized%'
     OR last_error LIKE '%expired%' OR last_error LIKE '%revoked%' OR last_error LIKE '%invalid_token%'
-    OR last_error LIKE '%subscription%'
+    OR last_error LIKE '%subscription%' OR last_error LIKE '%upstream_auth%'
   )`, resellerID).Scan(&authDead)
+	_ = s.db.QueryRow(`
+SELECT COUNT(*) FROM ahrefs_bar_accounts
+WHERE reseller_id = ? AND last_error LIKE '%no_access_token_in_json%'`, resellerID).Scan(&noToken)
 
-	if total == 0 || (total > 0 && authDead >= total) {
-		message = "Subscription expired. Contact to admin."
+	if total == 0 {
+		message = "No Ahrefs account configured. Contact admin."
+		return
+	}
+	if noToken > 0 && noToken >= total {
+		message = "Ahrefs token missing in account. Admin must re-paste token."
+		return
+	}
+	if authDead >= total {
+		message = "Ahrefs account token expired. Admin must refresh the token."
 		return
 	}
 
@@ -134,8 +151,8 @@ WHERE reseller_id = ? AND status IN ('bad','cooldown')
 			return
 		}
 	}
-	// No healthy token left — treat as admin/subscription issue for clear UX.
-	message = "Subscription expired. Contact to admin."
+	// No healthy token left — Ahrefs-side login/token issue for this reseller pool.
+	message = "Ahrefs account token expired. Admin must refresh the token."
 	return
 }
 
@@ -190,7 +207,7 @@ func stickyUntilOK(raw sql.NullString) bool {
 }
 
 func (s *server) touchAccountUsed(id int64) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.dbTime(time.Now())
 	_, _ = s.db.Exec(`UPDATE ahrefs_bar_accounts SET last_used_at = ?, updated_at = ? WHERE id = ?`, now, now, id)
 }
 
@@ -198,7 +215,7 @@ func (s *server) setSessionSticky(token string, accountID int64, minutes int) {
 	if minutes <= 0 || accountID <= 0 || token == "" {
 		return
 	}
-	until := time.Now().UTC().Add(time.Duration(minutes) * time.Minute).Format(time.RFC3339)
+	until := s.dbTime(time.Now().UTC().Add(time.Duration(minutes) * time.Minute))
 	_, _ = s.db.Exec(`
 UPDATE ahrefs_bar_sessions
 SET sticky_account_id = ?, sticky_until = ?

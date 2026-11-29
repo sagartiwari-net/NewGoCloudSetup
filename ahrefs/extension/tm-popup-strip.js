@@ -7,7 +7,7 @@
  */
 (() => {
   const GENERIC_FETCH_ERR = 'Error fetching data. Please try again later.';
-  const SUB_EXPIRED_MSG = 'Subscription expired. Contact to admin.';
+  const SUB_EXPIRED_MSG = 'Ahrefs account token expired. Admin must refresh the token.';
   const USAGE_LIMIT_ERR = "You've reached your usage limit";
   const CFG = self.TM_BAR_CONFIG || {};
   const BRAND = String(CFG.brandName || 'ToolsMandi').trim() || 'ToolsMandi';

@@ -9,6 +9,13 @@ func TestShouldFailover(t *testing.T) {
 	if shouldFailover(200, []byte(`["Ok",{}]`)) {
 		t.Fatal("200 Ok should not failover")
 	}
+	// Ahrefs often returns Melange Unauthorized with HTTP 200 — must failover.
+	if !shouldFailover(200, []byte(`["Error","Unauthorized"]`)) {
+		t.Fatal("200 Unauthorized body should failover")
+	}
+	if !shouldFailover(200, []byte(`["Error","invalid_token"]`)) {
+		t.Fatal("200 invalid_token body should failover")
+	}
 	if shouldFailover(500, nil) {
 		t.Fatal("500 currently not auto-failover in Phase 4")
 	}

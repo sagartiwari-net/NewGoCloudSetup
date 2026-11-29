@@ -228,8 +228,11 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 
 		if shouldFailover(status, respBody) {
 			reason := "upstream_" + itoa(status)
-			if isUpstreamAuthFail(status) {
-				// Dead/revoked token — park so other pool accounts can take over.
+			if isUpstreamAuthFail(status, respBody) {
+				// Dead/revoked token — HTTP 401/403 OR Melange Error/Unauthorized body on 200.
+				if isAuthErrorBody(respBody) {
+					reason = "upstream_auth_body"
+				}
 				s.markAccountBad(acc.ID, reason)
 			} else {
 				// 429 / Ahrefs RateLimit / LimitReached on a still-valid token.
@@ -275,8 +278,8 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 		_ = s.refundMeters(sess.ResellerID, sess.AmemberLogin, cost)
 	}
 	_, _ = s.logUsage(sess, lastAccID, endpoint, queryTarget(query), 0, false, lastStatus)
-	if lastStatus == 0 || isUpstreamAuthFail(lastStatus) {
-		// Never pass raw 401/403 Unauthorized through — Melange shows only
+	if lastStatus == 0 || isUpstreamAuthFail(lastStatus, lastBody) {
+		// Never pass raw Unauthorized through — Melange shows only
 		// "Error fetching data. Please try again later." + Starter promo.
 		s.alertPoolEmpty(sess.ResellerID)
 		s.writePoolUnavailable(w, respond, sess.ResellerID)
@@ -316,7 +319,7 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 func (s *server) writePoolUnavailable(w http.ResponseWriter, respond func(int, []byte, string), resellerID int) {
 	retrySec, retryAt, poolMsg := s.poolUnavailableDetail(resellerID)
 	if strings.TrimSpace(poolMsg) == "" {
-		poolMsg = "Subscription expired. Contact to admin."
+		poolMsg = "Ahrefs account token expired. Admin must refresh the token."
 	}
 	detail := map[string]any{
 		"retry_after_sec": retrySec,
@@ -446,11 +449,16 @@ func anyFloat(v any) float64 {
 }
 
 func shouldFailover(status int, body []byte) bool {
-	return isUpstreamAuthFail(status) || isUpstreamRateLimited(status, body)
+	return isUpstreamAuthFail(status, body) || isUpstreamRateLimited(status, body)
 }
 
-func isUpstreamAuthFail(status int) bool {
-	return status == 401 || status == 403
+// isUpstreamAuthFail covers HTTP 401/403 and Melange Error tuples that Ahrefs
+// often returns with HTTP 200 (Unauthorized / Forbidden / invalid_token).
+func isUpstreamAuthFail(status int, body []byte) bool {
+	if status == 401 || status == 403 {
+		return true
+	}
+	return isAuthErrorBody(body)
 }
 
 func isUpstreamRateLimited(status int, body []byte) bool {
@@ -499,7 +507,7 @@ INSERT INTO ahrefs_bar_usage_log
   (reseller_id, amember_login, account_id, endpoint, target, credits, cache_hit, status_code, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ResellerID, sess.AmemberLogin, accountID, endpoint, truncateStr(target, 500),
-		credits, ch, status, time.Now().UTC().Format(time.RFC3339),
+		credits, ch, status, s.dbTime(time.Now()),
 	)
 	if err != nil {
 		return 0, err

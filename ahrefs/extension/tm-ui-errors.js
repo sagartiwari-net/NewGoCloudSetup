@@ -6,7 +6,7 @@
 (function tmUiErrors() {
   const GENERIC = 'Error fetching data. Please try again later.';
   const USAGE = "You've reached your usage limit";
-  const SUB = 'Subscription expired. Contact to admin.';
+  const SUB = 'Ahrefs account token expired. Admin must refresh the token.';
   const replaced = new WeakSet();
   let live = { ok: false, error: '', block: null };
 
