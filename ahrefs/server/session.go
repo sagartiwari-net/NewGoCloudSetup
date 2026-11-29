@@ -95,7 +95,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	if err != nil {
 		return "", fmt.Errorf("insert session: %w", err)
 	}
-	// opportunistic cleanup
+	// One live session per user — drop older tokens for same reseller+login
+	// so panel Sessions and proxy sticky stay unambiguous.
+	login = strings.TrimSpace(login)
+	if login != "" {
+		_, _ = s.db.Exec(`
+DELETE FROM ahrefs_bar_sessions
+WHERE reseller_id = ? AND amember_login = ? AND token <> ?`,
+			resellerID, login, token)
+	}
+	// opportunistic cleanup of long-expired rows
 	_, _ = s.db.Exec(`DELETE FROM ahrefs_bar_sessions WHERE expires_at < ?`, s.dbTime(now.Add(-24*time.Hour)))
 	return token, nil
 }

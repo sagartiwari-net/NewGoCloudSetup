@@ -141,7 +141,7 @@ export default function AhrefsBarSessionsPage() {
     <>
       <PageHeader
         title="Ahrefs Bar sessions"
-        description="Who is online, which pool account is sticky-assigned, and manual assign to test a specific token (including Force for bad accounts)."
+        description="Current live session only (one per user, last seen within ~45 min). Assign pins a pool account; Force reactivates bad tokens for testing."
       />
       <Field className="max-w-md">
         <FieldLabel htmlFor="ab-sess-q">Search</FieldLabel>

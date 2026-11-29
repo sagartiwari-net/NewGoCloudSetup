@@ -53,21 +53,35 @@ func (s *server) listAhrefsBarSessions(w http.ResponseWriter, r *http.Request) {
 			args = append(args, n)
 		}
 	}
-	now := time.Now().UTC().Format("2006-01-02 15:04:05")
-	where += " AND s.expires_at > ?"
-	args = append(args, now)
+	nowT := time.Now().UTC()
+	now := nowT.Format("2006-01-02 15:04:05")
+	// Only recently active sessions count as "live" (not every unexpired mint).
+	seenSince := nowT.Add(-45 * time.Minute).Format("2006-01-02 15:04:05")
+	where += " AND s.expires_at > ? AND s.last_seen > ?"
+	args = append(args, now, seenSince)
+	// One current token per reseller+login (freshest last_seen).
+	where += ` AND s.token = (
+  SELECT s2.token FROM ahrefs_bar_sessions s2
+  WHERE s2.reseller_id = s.reseller_id AND s2.amember_login = s.amember_login
+    AND s2.expires_at > ? AND s2.last_seen > ?
+  ORDER BY s2.last_seen DESC, s2.created_at DESC, s2.token DESC
+  LIMIT 1
+)`
+	args = append(args, now, seenSince)
 
+	baseFrom := `
+FROM ahrefs_bar_sessions s
+LEFT JOIN ahrefs_bar_accounts a ON a.id = s.sticky_account_id
+WHERE ` + where
 	var total int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_sessions s WHERE `+where, args...).Scan(&total)
+	_ = s.db.QueryRow(`SELECT COUNT(*) `+baseFrom, args...).Scan(&total)
 	qArgs := append(append([]any{}, args...), size, (page-1)*size)
 	rows, err := s.db.Query(`
 SELECT s.token, s.reseller_id, COALESCE(s.amember_login,''), COALESCE(s.email,''), COALESCE(s.name,''),
        COALESCE(s.portal_url,''), COALESCE(s.expires_at,''), COALESCE(s.last_seen,''), COALESCE(s.created_at,''),
        COALESCE(s.sticky_account_id,0), COALESCE(s.sticky_until,''),
        COALESCE(a.name,''), COALESCE(a.status,''), COALESCE(a.last_error,'')
-FROM ahrefs_bar_sessions s
-LEFT JOIN ahrefs_bar_accounts a ON a.id = s.sticky_account_id
-WHERE `+where+`
+`+baseFrom+`
 ORDER BY s.last_seen DESC
 LIMIT ? OFFSET ?`, qArgs...)
 	if err != nil {
