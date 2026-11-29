@@ -156,7 +156,13 @@ export function readSession(): Session | null {
       return null
     }
     const accountRole = parsed.accountRole === "master" || parsed.accountRole === "reseller" ? parsed.accountRole : undefined
-    return { username: parsed.username, role: parsed.role, accountRole, token: parsed.token || "" }
+    return {
+      username: parsed.username,
+      role: parsed.role,
+      accountRole,
+      token: parsed.token || "",
+      ahrefs_bar_enabled: parsed.role === "master" ? true : !!parsed.ahrefs_bar_enabled,
+    }
   } catch {
     return null
   }
