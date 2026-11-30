@@ -252,25 +252,37 @@
   });
 
   upd.addEventListener('click', () => {
-    status.textContent = 'fetching fresh…';
+    status.textContent = 'fetching fresh from Ahrefs…';
     status.style.color = '#eab308';
+    notice.style.display = 'block';
+    notice.style.background = '#1e3a5f';
+    notice.style.borderBottomColor = '#1e40af';
+    notice.style.color = '#dbeafe';
+    notice.textContent = 'Bypassing cache — pulling official Ahrefs…';
     upd.disabled = true;
     let done = false;
     const finish = (r) => {
       if (done) return;
       done = true;
       upd.disabled = false;
-      if (r && r.error) {
+      if (r && r.error && !r.ok) {
         status.textContent = r.error;
         status.style.color = '#fca5a5';
+        notice.style.display = 'block';
+        notice.style.background = '#7c2d12';
+        notice.textContent = r.error;
         return;
       }
-      status.textContent = (r && r.message) || 'Fresh from Ahrefs (cache bypass)';
+      const msg = (r && r.message) || 'Fresh saved. Close popup and open extension again.';
+      status.textContent = msg;
       status.style.color = '#86efac';
-      // Page reload closes the popup; paint again if it stays open.
-      setTimeout(() => paintFromStorage(), 1200);
+      notice.style.display = 'block';
+      notice.style.background = '#14532d';
+      notice.style.borderBottomColor = '#166534';
+      notice.style.color = '#dcfce7';
+      notice.textContent = msg;
     };
-    setTimeout(() => finish({ error: 'fresh timeout' }), 10000);
+    setTimeout(() => finish({ error: 'fresh timeout — try again' }), 20000);
     try {
       chrome.runtime.sendMessage({ type: 'tm:fresh' }, (r) => finish(r || {}));
     } catch (e) {

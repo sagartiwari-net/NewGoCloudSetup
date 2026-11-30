@@ -179,7 +179,7 @@ WHERE reseller_id = ? AND amember_login = ?`, resellerID, login).Scan(&ch, &cd, 
 	}
 
 	// Rolling 60 minutes usage
-	since := time.Now().UTC().Add(-60 * time.Minute).Format(time.RFC3339)
+	since := s.dbTime(time.Now().UTC().Add(-60 * time.Minute))
 	_ = s.db.QueryRow(`
 SELECT COALESCE(SUM(used),0) FROM ahrefs_bar_usage_hourly
 WHERE reseller_id = ? AND amember_login = ? AND bucket_start >= ?`, resellerID, login, since).Scan(&hourlyUsed)

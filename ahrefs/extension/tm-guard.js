@@ -807,42 +807,64 @@ importScripts('event.js');
         .catch(() => sendResponse({ tm_bar_authed: false, tm_bar_error: 'status_error' }));
       return true;
     }
-    // "Update" in the popup = force fresh Ahrefs data (bypass browser + server cache).
-    // Extension zip download stays on the panel website only.
+    // Fresh = bypass caches → official Ahrefs → store on server + browser cache.
+    // Do NOT reload the tab (that caused InternalError / session races).
     if (msg.type === 'tm:update' || msg.type === 'tm:fresh') {
       (async () => {
         try {
           const until = Date.now() + 90 * 1000;
-          // Persist BEFORE reload — SW memory alone is lost when the worker restarts.
           self.__tmForceFreshUntil = until;
           await setLocal({ tm_bar_fresh_until: until, tm_bar_block: null });
-          if (self.tmCache && self.tmCache.clearAll) {
-            try { await self.tmCache.clearAll(); } catch (_) {}
-          }
-          let reloaded = 0;
+
+          let target = '';
           try {
             const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-            for (const tab of tabs) {
-              if (!tab || !tab.id) continue;
-              const u = String(tab.url || '');
-              if (!u || u.startsWith('chrome://') || u.startsWith('chrome-extension://') || u.startsWith('about:')) {
-                continue;
-              }
-              try {
-                await chrome.tabs.reload(tab.id);
-                reloaded++;
-              } catch (_) {}
+            const tab = tabs && tabs[0];
+            const u = tab && tab.url ? String(tab.url) : '';
+            if (u && !u.startsWith('chrome://') && !u.startsWith('chrome-extension://') && !u.startsWith('about:')) {
+              target = new URL(u).hostname.replace(/^www\./, '');
             }
           } catch (_) {}
-          log('fresh mode on 90s (persisted), reloaded=', reloaded);
+          if (!target) target = 'ahrefs.com';
+
+          // Official Icon (bypasses server+browser cache; testProxy re-stores browser cache).
+          const icon = await testProxy(target, { fresh: true });
+          // Warm Header too — Melange Metrics uses it; server file-cache updated on success.
+          let headerOk = false;
+          try {
+            const { tm_bar_session } = await getLocal(['tm_bar_session']);
+            if (tm_bar_session) {
+              const fp = await fingerprint();
+              const q = 'input=' + encodeURIComponent(JSON.stringify({ target: target }));
+              const url = API_BASE + '/v4/tbGetHeaderV3?' + q + '&fresh=1';
+              const resp = await fetch(url, {
+                method: 'GET',
+                headers: {
+                  'X-TM-Bar-Token': tm_bar_session,
+                  'X-TM-Bar-FP': fp,
+                  'X-TM-Bar-Fresh': '1',
+                },
+              });
+              const text = await resp.text();
+              headerOk = resp.status === 200 && text.indexOf('"Ok"') >= 0;
+            }
+          } catch (e) {
+            log('fresh header warm failed', e && e.message);
+          }
+
+          const ok = !!(icon && icon.ok) || headerOk;
+          log('fresh done', target, 'icon=', !!(icon && icon.ok), 'header=', headerOk);
           sendResponse({
-            ok: true,
+            ok: ok,
             fresh: true,
+            target: target,
             until_ms: until,
-            reloaded: reloaded,
-            message: reloaded
-              ? 'Fetching fresh from Ahrefs (cache bypass)…'
-              : 'Fresh mode on — reload the page to pull official data.',
+            icon_ok: !!(icon && icon.ok),
+            header_ok: headerOk,
+            error: ok ? '' : ((icon && icon.error) || 'Fresh fetch failed'),
+            message: ok
+              ? 'Fresh from Ahrefs saved. Close this popup and open the extension again.'
+              : ((icon && icon.error) || 'Fresh fetch failed — click Refresh, then Fresh again.'),
           });
         } catch (e) {
           sendResponse({ error: (e && e.message) || 'fresh failed' });

@@ -61,7 +61,7 @@ WHERE reseller_id = ? AND amember_login = ?`, resellerID, login).Scan(&ch, &cd, 
 		return false, snap, "", qerr
 	}
 
-	since := time.Now().UTC().Add(-60 * time.Minute).Format(time.RFC3339)
+	since := s.dbTime(time.Now().UTC().Add(-60 * time.Minute))
 	var hUsed int
 	if err := tx.QueryRow(`
 SELECT COALESCE(SUM(used),0) FROM ahrefs_bar_usage_hourly
@@ -87,7 +87,8 @@ WHERE reseller_id = ? AND amember_login = ? AND day_ist = ?`, resellerID, login,
 	}
 
 	// Bucket = floor to current UTC hour for simpler upsert; remaining uses rolling SUM.
-	bucket := time.Now().UTC().Truncate(time.Hour).Format(time.RFC3339)
+	// Use dbTime — MySQL DATETIME rejects RFC3339 and used to return InternalError on Fresh.
+	bucket := s.dbTime(time.Now().UTC().Truncate(time.Hour))
 	if err := upsertHourly(tx, s.driver, resellerID, login, bucket, credits); err != nil {
 		return false, snap, "", err
 	}
@@ -146,7 +147,7 @@ func (s *server) refundMeters(resellerID int, login string, credits int) error {
 	if credits <= 0 {
 		return nil
 	}
-	bucket := time.Now().UTC().Truncate(time.Hour).Format(time.RFC3339)
+	bucket := s.dbTime(time.Now().UTC().Truncate(time.Hour))
 	dayIST := time.Now().In(mustLoc(s.cfg.Timezone)).Format("2006-01-02")
 	_, err1 := s.db.Exec(`
 UPDATE ahrefs_bar_usage_hourly SET used = CASE WHEN used >= ? THEN used - ? ELSE 0 END
@@ -164,7 +165,7 @@ func (s *server) setUserCustomLimits(resellerID int, login string, hourly, daily
 	if hourly < 0 || daily < 0 {
 		return fmt.Errorf("limits must be >= 0")
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.dbTime(time.Now())
 	if s.driver == "mysql" {
 		_, err := s.db.Exec(`
 INSERT INTO ahrefs_bar_user_limits (reseller_id, amember_login, hourly_limit, daily_limit, is_custom, updated_at)
@@ -215,14 +216,14 @@ func (s *server) meterRetryAfter(reason string, resellerID int, login string) (s
 		return sec, until
 	}
 	// Hourly = rolling 60m: wait until the oldest contributing bucket ages out.
-	since := now.Add(-60 * time.Minute).Format(time.RFC3339)
+	since := s.dbTime(now.Add(-60 * time.Minute))
 	var oldest sql.NullString
 	_ = s.db.QueryRow(`
 SELECT MIN(bucket_start) FROM ahrefs_bar_usage_hourly
 WHERE reseller_id = ? AND amember_login = ? AND bucket_start >= ? AND used > 0`,
 		resellerID, login, since).Scan(&oldest)
 	if oldest.Valid && strings.TrimSpace(oldest.String) != "" {
-		if t, err := time.Parse(time.RFC3339, oldest.String); err == nil {
+		if t, err := parseDBTime(oldest.String); err == nil {
 			until = t.Add(60 * time.Minute)
 			if until.After(now) {
 				sec = int(until.Sub(now).Seconds())
