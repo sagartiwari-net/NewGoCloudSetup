@@ -23,7 +23,7 @@
     '<span id="tm-status" style="flex:1;min-width:120px;color:#94a3b8">…</span>' +
     '<span id="tm-ver" style="color:#64748b;font-size:11px"></span>' +
     '<button id="tm-refresh" type="button" style="background:#22c55e;color:#04120a;border:0;border-radius:6px;padding:4px 10px;font-weight:600;cursor:pointer">Refresh</button>' +
-    '<button id="tm-update" type="button" style="background:#334155;color:#e2e8f0;border:0;border-radius:6px;padding:4px 10px;font-weight:600;cursor:pointer">Update</button>';
+    '<button id="tm-update" type="button" title="Bypass cache — fetch fresh from Ahrefs" style="background:#334155;color:#e2e8f0;border:0;border-radius:6px;padding:4px 10px;font-weight:600;cursor:pointer">Fresh</button>';
 
   const notice = document.createElement('div');
   notice.id = 'tm-limit-notice';
@@ -252,7 +252,7 @@
   });
 
   upd.addEventListener('click', () => {
-    status.textContent = 'fetching update…';
+    status.textContent = 'fetching fresh…';
     status.style.color = '#eab308';
     upd.disabled = true;
     let done = false;
@@ -265,15 +265,16 @@
         status.style.color = '#fca5a5';
         return;
       }
-      status.textContent = (r && r.opened) || 'update opened — unzip & Load unpacked';
-      status.style.color = '#93c5fd';
-      if (r && r.version) verEl.textContent = 'v' + r.version + (r.remote_version ? ' → ' + r.remote_version : '');
+      status.textContent = (r && r.message) || 'Fresh from Ahrefs (cache bypass)';
+      status.style.color = '#86efac';
+      // Page reload closes the popup; paint again if it stays open.
+      setTimeout(() => paintFromStorage(), 1200);
     };
-    setTimeout(() => finish({ error: 'update timeout' }), 8000);
+    setTimeout(() => finish({ error: 'fresh timeout' }), 10000);
     try {
-      chrome.runtime.sendMessage({ type: 'tm:update' }, (r) => finish(r || {}));
+      chrome.runtime.sendMessage({ type: 'tm:fresh' }, (r) => finish(r || {}));
     } catch (e) {
-      finish({ error: e.message || 'update failed' });
+      finish({ error: e.message || 'fresh failed' });
     }
   });
 

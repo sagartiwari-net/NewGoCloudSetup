@@ -17,13 +17,15 @@ importScripts('tm-config.js', 'tm-cache.js', 'tm-fp.js');
   const origFetch = self.fetch.bind(self);
   self.__tmLiveSession = '';
   self.__tmLiveFp = '';
+  /** Until this timestamp (ms), every /v4 rewrite asks bar-api to bypass caches. */
+  self.__tmForceFreshUntil = 0;
   self.fetch = async function tmFetch(input, init) {
     let url = '';
     try {
       url = typeof input === 'string' ? input : (input && input.url) || '';
     } catch (_) {}
     if (url && url.startsWith(AH_V4)) {
-      const dest = API0 + url.slice('https://ahrefs.com'.length);
+      let dest = API0 + url.slice('https://ahrefs.com'.length);
       let headers;
       try {
         if (init && init.headers) headers = new Headers(init.headers);
@@ -46,6 +48,13 @@ importScripts('tm-config.js', 'tm-cache.js', 'tm-fp.js');
       if (tok) headers.set('X-TM-Bar-Token', tok);
       if (fp) headers.set('X-TM-Bar-FP', fp);
       headers.delete('Authorization');
+      const forceFresh = Number(self.__tmForceFreshUntil || 0) > Date.now();
+      if (forceFresh) {
+        headers.set('X-TM-Bar-Fresh', '1');
+        if (dest.indexOf('fresh=') < 0) {
+          dest += (dest.indexOf('?') >= 0 ? '&' : '?') + 'fresh=1';
+        }
+      }
       const nextInit = Object.assign({}, init || {}, { headers });
       if ((!init || init.body === undefined) && input && typeof input !== 'string') {
         try {
@@ -54,7 +63,7 @@ importScripts('tm-config.js', 'tm-cache.js', 'tm-fp.js');
         } catch (_) {}
       }
       try {
-        console.log('[tm-bar] v4 rewrite', url.slice(0, 100), '→', dest.slice(0, 100));
+        console.log('[tm-bar] v4 rewrite', url.slice(0, 100), '→', dest.slice(0, 100), forceFresh ? 'FRESH' : '');
       } catch (_) {}
       const resp = await origFetch(dest, nextInit);
       try {
@@ -776,41 +785,44 @@ importScripts('event.js');
         .catch(() => sendResponse({ tm_bar_authed: false, tm_bar_error: 'status_error' }));
       return true;
     }
-    if (msg.type === 'tm:update') {
+    // "Update" in the popup = force fresh Ahrefs data (bypass browser + server cache).
+    // Extension zip download stays on the panel website only.
+    if (msg.type === 'tm:update' || msg.type === 'tm:fresh') {
       (async () => {
-        const man = chrome.runtime.getManifest();
-        const localVer = CFG.version || man.version || '';
-        let remote = null;
         try {
-          const r = await fetch(API_BASE + '/v1/extension/update', { cache: 'no-store' });
-          remote = await r.json();
+          self.__tmForceFreshUntil = Date.now() + 90 * 1000;
+          if (self.tmCache && self.tmCache.clearAll) {
+            try { await self.tmCache.clearAll(); } catch (_) {}
+          }
+          await setLocal({ tm_bar_block: null });
+          let reloaded = 0;
+          try {
+            const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+            for (const tab of tabs) {
+              if (!tab || !tab.id) continue;
+              const u = String(tab.url || '');
+              if (!u || u.startsWith('chrome://') || u.startsWith('chrome-extension://') || u.startsWith('about:')) {
+                continue;
+              }
+              try {
+                await chrome.tabs.reload(tab.id);
+                reloaded++;
+              } catch (_) {}
+            }
+          } catch (_) {}
+          log('fresh mode on 90s, reloaded=', reloaded);
+          sendResponse({
+            ok: true,
+            fresh: true,
+            until_ms: self.__tmForceFreshUntil,
+            reloaded: reloaded,
+            message: reloaded
+              ? 'Fetching fresh from Ahrefs (cache bypass)…'
+              : 'Fresh mode on — reload the page to pull official data.',
+          });
         } catch (e) {
-          sendResponse({ error: 'update check failed: ' + e.message });
-          return;
+          sendResponse({ error: (e && e.message) || 'fresh failed' });
         }
-        const zipUrl = (remote && remote.download_url) || CFG.updateUrl || (API_BASE + '/v1/extension/download.zip');
-        const panelUrl = (remote && remote.panel_url) || CFG.panelUrl || '';
-        // Open zip download (same idea as old bar “get update”).
-        try {
-          await chrome.tabs.create({ url: zipUrl, active: true });
-        } catch (e) {
-          sendResponse({ error: 'could not open download: ' + e.message });
-          return;
-        }
-        // Also open panel download page when configured (branded reseller zip).
-        if (panelUrl && panelUrl !== zipUrl) {
-          try { await chrome.tabs.create({ url: panelUrl, active: false }); } catch (_) {}
-        }
-        log('update opened', zipUrl, 'remote=', remote && remote.version);
-        sendResponse({
-          ok: true,
-          opened: 'zip download started',
-          version: localVer,
-          remote_version: (remote && remote.version) || '',
-          download_url: zipUrl,
-          panel_url: panelUrl,
-          notes: (remote && remote.notes) || '',
-        });
       })();
       return true;
     }
