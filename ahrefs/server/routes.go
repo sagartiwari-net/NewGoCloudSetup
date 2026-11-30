@@ -12,6 +12,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me", s.handleMe)
 	mux.HandleFunc("GET /v1/extension/update", s.handleExtensionUpdate)
 	mux.HandleFunc("GET /v1/extension/download.zip", s.handleExtensionDownload)
+	mux.HandleFunc("GET /v1/cache/stats", s.handleCacheStats)
 
 	if s.cfg.DevAuth {
 		mux.HandleFunc("GET /v1/dev/tm-check", s.handleDevTMCheck)

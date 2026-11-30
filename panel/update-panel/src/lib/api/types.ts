@@ -632,6 +632,18 @@ export type IpReport = {
   }>
 }
 
+export type AhrefsBarFileCache = {
+  enabled: boolean
+  url_entries?: number
+  kw_entries?: number
+  url_bytes?: number
+  kw_bytes?: number
+  url_cap_gb?: number
+  kw_cap_gb?: number
+  ttl_hours?: number
+  counts_ready?: boolean
+}
+
 export type AhrefsBarOverview = {
   accounts_total: number
   accounts_active: number
@@ -644,6 +656,7 @@ export type AhrefsBarOverview = {
   server_cache_24h?: number
   official_fetches_24h?: number
   live_sessions?: number
+  file_cache?: AhrefsBarFileCache
 }
 
 export type AhrefsBarAccount = {

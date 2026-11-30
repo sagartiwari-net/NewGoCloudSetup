@@ -3,8 +3,10 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -127,12 +129,25 @@ func ensureAhrefsBarTables(db *sql.DB) {
 	}{
 		{"tbGetUserInfoV3", "free", 0},
 		{"tbGetStarterPlanPrice", "free", 0},
-		{"tbGetHeaderV3", "cheap", 0},
-		{"tbGetIconV3", "cheap", 0},
+		// Header+Icon=2 matches official new-domain cost; Url stays 0 (synthesized).
+		{"tbGetHeaderV3", "cheap", 1},
+		{"tbGetIconV3", "cheap", 1},
+		{"tbGetUrlV3", "cheap", 0},
 		{"tbGetKeywordStatsV3", "billable", 1},
 	} {
 		_, _ = db.Exec(`INSERT OR IGNORE INTO ahrefs_bar_endpoint_costs (endpoint, credits, class) VALUES (?,?,?)`, row.ep, row.credits, row.class)
 		_, _ = db.Exec(`INSERT IGNORE INTO ahrefs_bar_endpoint_costs (endpoint, credits, class) VALUES (?,?,?)`, row.ep, row.credits, row.class)
+	}
+	// Force Melange domain metering to official parity (2 credits) without clobbering keyword overrides.
+	for _, row := range []struct {
+		ep, class string
+		credits   int
+	}{
+		{"tbGetHeaderV3", "cheap", 1},
+		{"tbGetIconV3", "cheap", 1},
+		{"tbGetUrlV3", "cheap", 0},
+	} {
+		_, _ = db.Exec(`UPDATE ahrefs_bar_endpoint_costs SET credits=?, class=? WHERE endpoint=?`, row.credits, row.class, row.ep)
 	}
 }
 
@@ -315,7 +330,7 @@ FROM ahrefs_bar_usage_log WHERE `+usageWhere, usageArgs...).Scan(
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_sessions WHERE `+where+` AND last_seen >= ?`,
 		append(append([]any{}, args...), seenSince)...).Scan(&liveSessions)
 
-	writeJSON(w, 200, map[string]any{
+	out := map[string]any{
 		"accounts_total":       accountsTotal,
 		"accounts_active":      accountsActive,
 		"accounts_bad":         accountsBad,
@@ -327,7 +342,61 @@ FROM ahrefs_bar_usage_log WHERE `+usageWhere, usageArgs...).Scan(
 		"server_cache_24h":     serverCache24,
 		"official_fetches_24h": official24,
 		"live_sessions":        liveSessions,
-	})
+	}
+	// O(1) file-cache snapshot from bar-api (2s timeout) — never lists keys.
+	if fc := fetchAhrefsBarFileCacheStats(); fc != nil {
+		out["file_cache"] = fc
+	}
+	writeJSON(w, 200, out)
+}
+
+// fetchAhrefsBarFileCacheStats pulls lightweight counts/bytes from local bar-api.
+// Failures return nil so overview still loads fast.
+func fetchAhrefsBarFileCacheStats() map[string]any {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("AHREFS_BAR_API_URL")), "/")
+	if base == "" {
+		base = "http://127.0.0.1:8088"
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(base + "/v1/cache/stats")
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil
+	}
+	var raw map[string]any
+	if json.Unmarshal(body, &raw) != nil {
+		return nil
+	}
+	enabled, _ := raw["enabled"].(bool)
+	if !enabled {
+		return map[string]any{"enabled": false}
+	}
+	urlBytes, _ := raw["url_bytes"].(float64)
+	kwBytes, _ := raw["kw_bytes"].(float64)
+	urlEntries, _ := raw["url_entries"].(float64)
+	kwEntries, _ := raw["kw_entries"].(float64)
+	countsReady, _ := raw["counts_ready"].(bool)
+	urlCap, _ := raw["url_cap_gb"].(float64)
+	kwCap, _ := raw["kw_cap_gb"].(float64)
+	ttl, _ := raw["ttl_hours"].(float64)
+	return map[string]any{
+		"enabled":      true,
+		"url_entries":  int64(urlEntries),
+		"kw_entries":   int64(kwEntries),
+		"url_bytes":    int64(urlBytes),
+		"kw_bytes":     int64(kwBytes),
+		"url_cap_gb":   int(urlCap),
+		"kw_cap_gb":    int(kwCap),
+		"ttl_hours":    int(ttl),
+		"counts_ready": countsReady,
+	}
 }
 
 // --- Accounts ---

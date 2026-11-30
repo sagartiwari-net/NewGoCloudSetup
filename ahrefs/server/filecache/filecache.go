@@ -50,6 +50,9 @@ type Store struct {
 	mu                       sync.Mutex // shard load/save + dirty + hot
 	urlBytes                 atomic.Int64
 	kwBytes                  atomic.Int64
+	urlCount                 atomic.Int64
+	kwCount                  atomic.Int64
+	countsReady              atomic.Bool
 	shards                   map[string]*memShard
 	hot                      map[string]*Record // kind|hex → record (O(1) fast path)
 	hotMax                   int
@@ -101,6 +104,8 @@ func Open(cfg Config) (*Store, error) {
 	}
 	_ = os.WriteFile(filepath.Join(cfg.Dir, "meta", "VERSION"), []byte("3-packed-lru-zdict\n"), 0o644)
 	s.recountSizes()
+	s.loadCountsMeta()
+	go s.recountEntryCounts() // background — Stats stays O(1); never blocks Open
 	go s.flushLoop()
 	return s, nil
 }
@@ -428,9 +433,13 @@ func (s *Store) Put(kind Kind, key string, compact []byte, source string) error 
 		Source:    src,
 		Payload:   append(json.RawMessage(nil), compact...),
 	}
+	_, existed := sh.ents[hexed]
 	sh.ents[hexed] = rec
 	sh.dirty = true
 	s.hotPutLocked(kind, hexed, rec)
+	if !existed {
+		s.addCount(kind, 1)
+	}
 	if err := s.flushShardLocked(sh); err != nil {
 		return err
 	}
@@ -445,20 +454,85 @@ func (s *Store) Stats() map[string]any {
 	s.mu.Lock()
 	hotN := len(s.hot)
 	s.mu.Unlock()
+	urlB := s.urlBytes.Load()
+	kwB := s.kwBytes.Load()
 	return map[string]any{
-		"enabled":    true,
-		"dir":        s.cfg.Dir,
-		"format":     "packed-shard-v3-zdict",
-		"lookup":     "O(1) hash→shard→map + hot LRU",
-		"zstd_dict":  true,
-		"hot_entries": hotN,
-		"hot_cap":    s.hotMax,
-		"url_bytes":  s.urlBytes.Load(),
-		"kw_bytes":   s.kwBytes.Load(),
-		"url_cap_gb": s.cfg.URLCapGB,
-		"kw_cap_gb":  s.cfg.KWCapGB,
-		"ttl_hours":  s.cfg.TTLHours,
+		"enabled":      true,
+		"dir":          s.cfg.Dir,
+		"format":       "packed-shard-v3-zdict",
+		"lookup":       "O(1) hash→shard→map + hot LRU",
+		"zstd_dict":    true,
+		"hot_entries":  hotN,
+		"hot_cap":      s.hotMax,
+		"url_bytes":    urlB,
+		"kw_bytes":     kwB,
+		"url_entries":  s.urlCount.Load(),
+		"kw_entries":   s.kwCount.Load(),
+		"counts_ready": s.countsReady.Load(),
+		"url_cap_gb":   s.cfg.URLCapGB,
+		"kw_cap_gb":    s.cfg.KWCapGB,
+		"ttl_hours":    s.cfg.TTLHours,
 	}
+}
+
+func (s *Store) addCount(kind Kind, delta int64) {
+	if kind == KindKeyword {
+		s.kwCount.Add(delta)
+		return
+	}
+	s.urlCount.Add(delta)
+}
+
+type countsMeta struct {
+	URL int64 `json:"url"`
+	KW  int64 `json:"kw"`
+}
+
+func (s *Store) countsMetaPath() string {
+	return filepath.Join(s.cfg.Dir, "meta", "entry_counts.json")
+}
+
+func (s *Store) loadCountsMeta() {
+	raw, err := os.ReadFile(s.countsMetaPath())
+	if err != nil {
+		return
+	}
+	var m countsMeta
+	if json.Unmarshal(raw, &m) != nil {
+		return
+	}
+	s.urlCount.Store(m.URL)
+	s.kwCount.Store(m.KW)
+	s.countsReady.Store(true)
+}
+
+func (s *Store) persistCountsMeta() {
+	if !s.Enabled() {
+		return
+	}
+	m := countsMeta{URL: s.urlCount.Load(), KW: s.kwCount.Load()}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(s.countsMetaPath(), raw, 0o644)
+}
+
+// recountEntryCounts walks shards once (max 256/kind) and refreshes atomics.
+// Safe to run in background; Stats/Open never wait on it.
+func (s *Store) recountEntryCounts() {
+	if s == nil || !s.Enabled() {
+		return
+	}
+	urlN, err1 := s.EntryCount(KindURL)
+	kwN, err2 := s.EntryCount(KindKeyword)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	s.urlCount.Store(int64(urlN))
+	s.kwCount.Store(int64(kwN))
+	s.countsReady.Store(true)
+	s.persistCountsMeta()
 }
 
 func (s *Store) recountSizes() {
@@ -561,6 +635,7 @@ func (s *Store) enforceCapLocked(kind Kind) {
 		}
 		delete(sh.ents, c.hex)
 		s.hotDelLocked(kind, c.hex)
+		s.addCount(kind, -1)
 		sh.dirty = true
 		dirtyShards[c.shardID] = struct{}{}
 		cur -= c.approx

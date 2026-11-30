@@ -159,10 +159,17 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cost := s.endpointCost(endpoint)
-	// Fresh meters exactly once via Header only — Icon/Url stay free even with fresh=1
-	// so one Fresh click is 1 credit (not 2–3).
-	if fresh && endpoint == "tbGetHeaderV3" && cost < 1 {
-		cost = 1
+	// Fresh meters once via Header only. Icon/Url stay free on Fresh so one click = 1
+	// credit even though normal new-domain Header+Icon = 2 (official parity).
+	if fresh {
+		switch endpoint {
+		case "tbGetHeaderV3":
+			if cost < 1 {
+				cost = 1
+			}
+		case "tbGetIconV3", "tbGetUrlV3":
+			cost = 0
+		}
 	}
 	charged := false
 
