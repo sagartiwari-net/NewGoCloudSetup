@@ -159,9 +159,9 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cost := s.endpointCost(endpoint)
-	// Fresh (cache bypass) always meters at least 1 credit — domain Header/Icon are
-	// normally free from cache, but intentional official refetch must count.
-	if fresh && cost < 1 {
+	// Fresh meters exactly once via Header only — Icon/Url stay free even with fresh=1
+	// so one Fresh click is 1 credit (not 2–3).
+	if fresh && endpoint == "tbGetHeaderV3" && cost < 1 {
 		cost = 1
 	}
 	charged := false
@@ -380,6 +380,10 @@ func (s *server) callUpstream(acc barAccount, endpoint, query, method string, bo
 	// Ahrefs retired tbGetUrlV3 (404 HTML). Melange still calls it for the
 	// SERP/icon DR chip — synthesize from Header which carries the same stats.
 	if endpoint == "tbGetUrlV3" {
+		// Reuse Header file-cache so Header+Url is not 2 official Ahrefs pulls.
+		if cached, ok := s.fileCacheGet("tbGetUrlV3", query); ok {
+			return 200, cached
+		}
 		status, urlBody, headerBody := synthesizeUrlFromHeader(acc.Bearer, query)
 		// Store full Header compact (not icon-only) under the shared URL key.
 		if status == 200 && looksLikeAhrefsOK(headerBody) {

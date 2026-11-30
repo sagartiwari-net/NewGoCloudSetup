@@ -245,6 +245,8 @@ func seedEndpointCosts(db *sql.DB, driver string) error {
 		{"tbGetStarterPlanPrice", 0, "free"},
 		{"tbGetHeaderV3", 0, "cheap"},
 		{"tbGetIconV3", 0, "cheap"},
+		// Url is synthesized from Header — must stay 0 or Melange double-fetches +1 extra.
+		{"tbGetUrlV3", 0, "cheap"},
 		{"tbGetKeywordStatsV3", 1, "billable"},
 	}
 	for _, r := range rows {

@@ -135,6 +135,7 @@ INSERT INTO ahrefs_bar_endpoint_costs (endpoint, credits, class) VALUES
   ('tbGetStarterPlanPrice', 0, 'free'),
   ('tbGetHeaderV3', 0, 'cheap'),
   ('tbGetIconV3', 0, 'cheap'),
+  ('tbGetUrlV3', 0, 'cheap'),
   ('tbGetKeywordStatsV3', 1, 'billable')
 ON DUPLICATE KEY UPDATE credits=VALUES(credits), class=VALUES(class);
 

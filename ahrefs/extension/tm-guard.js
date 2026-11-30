@@ -807,14 +807,13 @@ importScripts('event.js');
         .catch(() => sendResponse({ tm_bar_authed: false, tm_bar_error: 'status_error' }));
       return true;
     }
-    // Fresh = bypass caches → official Ahrefs → store on server + browser cache.
-    // Do NOT reload the tab (that caused InternalError / session races).
+    // Fresh = one official Header pull (1 credit) → server + browser cache.
+    // Do NOT also Fresh-Icon (that made 2 credits). Clear fresh window after so
+    // Melange reopen hits our new cache instead of charging again.
     if (msg.type === 'tm:update' || msg.type === 'tm:fresh') {
       (async () => {
         try {
-          const until = Date.now() + 90 * 1000;
-          self.__tmForceFreshUntil = until;
-          await setLocal({ tm_bar_fresh_until: until, tm_bar_block: null });
+          await setLocal({ tm_bar_block: null });
 
           let target = '';
           try {
@@ -827,44 +826,56 @@ importScripts('event.js');
           } catch (_) {}
           if (!target) target = 'ahrefs.com';
 
-          // Official Icon (bypasses server+browser cache; testProxy re-stores browser cache).
-          const icon = await testProxy(target, { fresh: true });
-          // Warm Header too — Melange Metrics uses it; server file-cache updated on success.
           let headerOk = false;
+          let headerBody = '';
           try {
             const { tm_bar_session } = await getLocal(['tm_bar_session']);
-            if (tm_bar_session) {
-              const fp = await fingerprint();
-              const q = 'input=' + encodeURIComponent(JSON.stringify({ target: target }));
-              const url = API_BASE + '/v4/tbGetHeaderV3?' + q + '&fresh=1';
-              const resp = await fetch(url, {
-                method: 'GET',
-                headers: {
-                  'X-TM-Bar-Token': tm_bar_session,
-                  'X-TM-Bar-FP': fp,
-                  'X-TM-Bar-Fresh': '1',
-                },
-              });
-              const text = await resp.text();
-              headerOk = resp.status === 200 && text.indexOf('"Ok"') >= 0;
+            if (!tm_bar_session) {
+              sendResponse({ error: 'not_authed', message: 'Refresh access first, then Fresh.' });
+              return;
             }
+            const fp = await fingerprint();
+            const q = 'input=' + encodeURIComponent(JSON.stringify({ target: target }));
+            const url = API_BASE + '/v4/tbGetHeaderV3?' + q + '&fresh=1';
+            const resp = await fetch(url, {
+              method: 'GET',
+              headers: {
+                'X-TM-Bar-Token': tm_bar_session,
+                'X-TM-Bar-FP': fp,
+                'X-TM-Bar-Fresh': '1',
+              },
+            });
+            headerBody = await resp.text();
+            headerOk = resp.status === 200 && headerBody.indexOf('"Ok"') >= 0;
           } catch (e) {
-            log('fresh header warm failed', e && e.message);
+            log('fresh header failed', e && e.message);
+            sendResponse({ error: (e && e.message) || 'fresh failed' });
+            return;
           }
 
-          const ok = !!(icon && icon.ok) || headerOk;
-          log('fresh done', target, 'icon=', !!(icon && icon.ok), 'header=', headerOk);
+          // Optional Icon warm at 0 credit (no fresh=1 — avoids 2nd billable / 2nd Ahrefs hit).
+          let iconOk = false;
+          try {
+            const icon = await testProxy(target, { fresh: false });
+            iconOk = !!(icon && icon.ok);
+          } catch (_) {}
+
+          // No lingering force-fresh window — reopen must use the cache we just filled.
+          self.__tmForceFreshUntil = 0;
+          await setLocal({ tm_bar_fresh_until: 0 });
+
+          const ok = headerOk;
+          log('fresh done', target, 'header=', headerOk, 'icon=', iconOk);
           sendResponse({
             ok: ok,
             fresh: true,
             target: target,
-            until_ms: until,
-            icon_ok: !!(icon && icon.ok),
+            icon_ok: iconOk,
             header_ok: headerOk,
-            error: ok ? '' : ((icon && icon.error) || 'Fresh fetch failed'),
+            error: ok ? '' : 'Fresh fetch failed',
             message: ok
               ? 'Fresh from Ahrefs saved. Close this popup and open the extension again.'
-              : ((icon && icon.error) || 'Fresh fetch failed — click Refresh, then Fresh again.'),
+              : 'Fresh fetch failed — click Refresh, then Fresh again.',
           });
         } catch (e) {
           sendResponse({ error: (e && e.message) || 'fresh failed' });
