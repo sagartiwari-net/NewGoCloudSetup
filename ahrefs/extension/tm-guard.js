@@ -48,7 +48,18 @@ importScripts('tm-config.js', 'tm-cache.js', 'tm-fp.js');
       if (tok) headers.set('X-TM-Bar-Token', tok);
       if (fp) headers.set('X-TM-Bar-FP', fp);
       headers.delete('Authorization');
-      const forceFresh = Number(self.__tmForceFreshUntil || 0) > Date.now();
+      // Memory can be empty after SW sleep/restart — also read persisted fresh window.
+      let forceFresh = Number(self.__tmForceFreshUntil || 0) > Date.now();
+      if (!forceFresh) {
+        try {
+          const st = await new Promise((r) => chrome.storage.local.get(['tm_bar_fresh_until'], r));
+          const until = Number(st && st.tm_bar_fresh_until) || 0;
+          if (until > Date.now()) {
+            self.__tmForceFreshUntil = until;
+            forceFresh = true;
+          }
+        } catch (_) {}
+      }
       if (forceFresh) {
         headers.set('X-TM-Bar-Fresh', '1');
         if (dest.indexOf('fresh=') < 0) {
@@ -747,11 +758,22 @@ importScripts('event.js');
     return { ok: true, ...r };
   }
 
+  // Restore Fresh window across SW restarts (tab reload after Fresh click).
+  getLocal(['tm_bar_fresh_until']).then((st) => {
+    const until = Number(st && st.tm_bar_fresh_until) || 0;
+    if (until > Date.now()) self.__tmForceFreshUntil = until;
+  }).catch(() => {});
+
   chrome.runtime.onInstalled.addListener(() => { syncAuth('installed'); });
   chrome.runtime.onStartup.addListener(() => { syncAuth('startup'); });
   chrome.alarms.create(ALARM, { periodInMinutes: 5 });
   chrome.alarms.onAlarm.addListener((a) => {
     if (a.name === ALARM) syncAuth('alarm');
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.tm_bar_fresh_until) return;
+    const until = Number(changes.tm_bar_fresh_until.newValue) || 0;
+    self.__tmForceFreshUntil = until > Date.now() ? until : 0;
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -790,11 +812,13 @@ importScripts('event.js');
     if (msg.type === 'tm:update' || msg.type === 'tm:fresh') {
       (async () => {
         try {
-          self.__tmForceFreshUntil = Date.now() + 90 * 1000;
+          const until = Date.now() + 90 * 1000;
+          // Persist BEFORE reload — SW memory alone is lost when the worker restarts.
+          self.__tmForceFreshUntil = until;
+          await setLocal({ tm_bar_fresh_until: until, tm_bar_block: null });
           if (self.tmCache && self.tmCache.clearAll) {
             try { await self.tmCache.clearAll(); } catch (_) {}
           }
-          await setLocal({ tm_bar_block: null });
           let reloaded = 0;
           try {
             const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -810,11 +834,11 @@ importScripts('event.js');
               } catch (_) {}
             }
           } catch (_) {}
-          log('fresh mode on 90s, reloaded=', reloaded);
+          log('fresh mode on 90s (persisted), reloaded=', reloaded);
           sendResponse({
             ok: true,
             fresh: true,
-            until_ms: self.__tmForceFreshUntil,
+            until_ms: until,
             reloaded: reloaded,
             message: reloaded
               ? 'Fetching fresh from Ahrefs (cache bypass)…'

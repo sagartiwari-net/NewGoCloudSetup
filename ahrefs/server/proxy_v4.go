@@ -159,6 +159,11 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cost := s.endpointCost(endpoint)
+	// Fresh (cache bypass) always meters at least 1 credit — domain Header/Icon are
+	// normally free from cache, but intentional official refetch must count.
+	if fresh && cost < 1 {
+		cost = 1
+	}
 	charged := false
 
 	// Hard gate: never call official Ahrefs unless BOTH windows still have room
