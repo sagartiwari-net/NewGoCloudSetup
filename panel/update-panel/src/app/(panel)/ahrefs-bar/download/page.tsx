@@ -59,7 +59,11 @@ export default function AhrefsBarDownloadPage() {
     <>
       <PageHeader
         title="Ahrefs Bar download"
-        description="Branded extension zip (one reseller + their portals only) and tm-check.php for aMember."
+        description={
+          isMaster
+            ? "Branded extension zip (one reseller + their portals only) and tm-check.php for aMember."
+            : "Download your branded Ahrefs Bar extension zip."
+        }
       />
       {isMaster ? (
         <Field className="max-w-md">
@@ -80,14 +84,14 @@ export default function AhrefsBarDownloadPage() {
       ) : loading && !data ? (
         <div className="flex justify-center py-16"><Spinner /></div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className={isMaster ? "grid gap-6 lg:grid-cols-2" : "grid gap-6 max-w-xl"}>
           <Card>
             <CardHeader>
               <CardTitle>Extension zip</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-                <li>Add portals first (bind aMember host to this reseller).</li>
+                {isMaster ? <li>Add portals first (bind aMember host to this reseller).</li> : null}
                 <li>Download zip → unzip (manifest.json should be at the top of that folder).</li>
                 <li>
                   Chrome → Load unpacked → choose that unzipped folder.
@@ -144,40 +148,42 @@ export default function AhrefsBarDownloadPage() {
               </Button>
             </CardContent>
           </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>tm-check.php</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-                <li>Download tm-check.php.</li>
-                <li>
-                  Upload next to aMember <span className="font-mono">library/</span> (same folder as{" "}
-                  <span className="font-mono">library/Am/Lite.php</span>). Path varies per site — web root,{" "}
-                  <span className="font-mono">/member/</span>, <span className="font-mono">/amember/</span>, etc.
-                </li>
-                <li>Portals → paste that site&apos;s full tm-check URL (+ cookie name: <span className="font-mono">amember_nr</span> or <span className="font-mono">PHPSESSID</span>).</li>
-              </ol>
-              <p className="text-xs text-muted-foreground">
-                Template {data?.template_ok ? "ready" : "missing — set AHREFS_BAR_TEMPLATE_DIR"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Logged-out open should return <span className="font-mono">not_logged_in</span>.{" "}
-                <span className="font-mono">amember_lite_missing</span> means <span className="font-mono">library/</span> is not beside the PHP file.
-              </p>
-              <Button
-                variant="outline"
-                disabled={!data?.template_ok || busyCheck}
-                onClick={() => {
-                  setBusyCheck(true)
-                  void runMutation(() => downloadAhrefsBarTMCheck(), "tm-check.php ready").finally(() => setBusyCheck(false))
-                }}
-              >
-                {busyCheck ? <Spinner data-icon="inline-start" /> : null}
-                Download tm-check.php
-              </Button>
-            </CardContent>
-          </Card>
+          {isMaster ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>tm-check.php</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+                  <li>Download tm-check.php.</li>
+                  <li>
+                    Upload next to aMember <span className="font-mono">library/</span> (same folder as{" "}
+                    <span className="font-mono">library/Am/Lite.php</span>). Path varies per site — web root,{" "}
+                    <span className="font-mono">/member/</span>, <span className="font-mono">/amember/</span>, etc.
+                  </li>
+                  <li>Portals → paste that site&apos;s full tm-check URL (+ cookie name: <span className="font-mono">amember_nr</span> or <span className="font-mono">PHPSESSID</span>).</li>
+                </ol>
+                <p className="text-xs text-muted-foreground">
+                  Template {data?.template_ok ? "ready" : "missing — set AHREFS_BAR_TEMPLATE_DIR"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Logged-out open should return <span className="font-mono">not_logged_in</span>.{" "}
+                  <span className="font-mono">amember_lite_missing</span> means <span className="font-mono">library/</span> is not beside the PHP file.
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={!data?.template_ok || busyCheck}
+                  onClick={() => {
+                    setBusyCheck(true)
+                    void runMutation(() => downloadAhrefsBarTMCheck(), "tm-check.php ready").finally(() => setBusyCheck(false))
+                  }}
+                >
+                  {busyCheck ? <Spinner data-icon="inline-start" /> : null}
+                  Download tm-check.php
+                </Button>
+              </CardContent>
+            </Card>
+          ) : null}
         </div>
       )}
     </>

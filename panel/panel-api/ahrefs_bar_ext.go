@@ -118,7 +118,13 @@ func (s *server) ahrefsPortalURLs(resellerID int) []string {
 }
 
 func (s *server) downloadAhrefsBarTMCheck(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authAhrefsBar(w, r); !ok {
+	op, ok := s.authAhrefsBar(w, r)
+	if !ok {
+		return
+	}
+	// Resellers never need this template — master installs tm-check on portals.
+	if op.Role != "master" {
+		writeErr(w, 403, "Only master can download tm-check.php")
 		return
 	}
 	dir := ahrefsTemplateDir()

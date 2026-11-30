@@ -641,6 +641,9 @@ export type AhrefsBarOverview = {
   requests_24h: number
   errors_24h: number
   cache_hits_24h: number
+  server_cache_24h?: number
+  official_fetches_24h?: number
+  live_sessions?: number
 }
 
 export type AhrefsBarAccount = {
