@@ -159,8 +159,8 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cost := s.endpointCost(endpoint)
-	// Fresh meters once via Header only. Icon/Url stay free on Fresh so one click = 1
-	// credit even though normal new-domain Header+Icon = 2 (official parity).
+	// Fresh / domain: bill at most once via Header. Icon+Url stay free so Melange's
+	// dual Header+Icon fetch does not double-count vs official (~1 credit).
 	if fresh {
 		switch endpoint {
 		case "tbGetHeaderV3":

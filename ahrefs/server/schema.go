@@ -243,9 +243,10 @@ func seedEndpointCosts(db *sql.DB, driver string) error {
 	}{
 		{"tbGetUserInfoV3", 0, "free"},
 		{"tbGetStarterPlanPrice", 0, "free"},
-		// Header+Icon = 2 matches official Ahrefs for a new domain (Melange fires both).
+		// Melange calls Header+Icon for a domain, but official Ahrefs bills ~1 credit total.
+		// Charge only Header; Icon/Url stay free so our meter matches official (not 2).
 		{"tbGetHeaderV3", 1, "cheap"},
-		{"tbGetIconV3", 1, "cheap"},
+		{"tbGetIconV3", 0, "cheap"},
 		// Url is synthesized from Header — must stay 0 or Melange double-fetches +1 extra.
 		{"tbGetUrlV3", 0, "cheap"},
 		{"tbGetKeywordStatsV3", 1, "billable"},

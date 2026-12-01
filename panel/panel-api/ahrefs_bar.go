@@ -129,22 +129,22 @@ func ensureAhrefsBarTables(db *sql.DB) {
 	}{
 		{"tbGetUserInfoV3", "free", 0},
 		{"tbGetStarterPlanPrice", "free", 0},
-		// Header+Icon=2 matches official new-domain cost; Url stays 0 (synthesized).
+		// Melange hits Header+Icon; official bills ~1 — charge Header only.
 		{"tbGetHeaderV3", "cheap", 1},
-		{"tbGetIconV3", "cheap", 1},
+		{"tbGetIconV3", "cheap", 0},
 		{"tbGetUrlV3", "cheap", 0},
 		{"tbGetKeywordStatsV3", "billable", 1},
 	} {
 		_, _ = db.Exec(`INSERT OR IGNORE INTO ahrefs_bar_endpoint_costs (endpoint, credits, class) VALUES (?,?,?)`, row.ep, row.credits, row.class)
 		_, _ = db.Exec(`INSERT IGNORE INTO ahrefs_bar_endpoint_costs (endpoint, credits, class) VALUES (?,?,?)`, row.ep, row.credits, row.class)
 	}
-	// Force Melange domain metering to official parity (2 credits) without clobbering keyword overrides.
+	// Keep domain metering at 1 credit (Header only) without clobbering keyword overrides.
 	for _, row := range []struct {
 		ep, class string
 		credits   int
 	}{
 		{"tbGetHeaderV3", "cheap", 1},
-		{"tbGetIconV3", "cheap", 1},
+		{"tbGetIconV3", "cheap", 0},
 		{"tbGetUrlV3", "cheap", 0},
 	} {
 		_, _ = db.Exec(`UPDATE ahrefs_bar_endpoint_costs SET credits=?, class=? WHERE endpoint=?`, row.credits, row.class, row.ep)
