@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
 import { Trash2Icon } from "lucide-react"
 
 import { useAuth } from "@/components/auth-provider"
@@ -36,78 +36,48 @@ function CacheTab({
 }) {
   const [query, setQuery] = useState("")
   const [country, setCountry] = useState("us")
-  const [appliedQ, setAppliedQ] = useState("")
-  const [appliedCountry, setAppliedCountry] = useState("us")
   const [items, setItems] = useState<AhrefsBarCacheEntry[]>([])
-  const [cursor, setCursor] = useState("")
-  const [nextCursor, setNextCursor] = useState("")
-  const [mode, setMode] = useState("")
+  const [searched, setSearched] = useState(false)
   const [enabled, setEnabled] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [deleting, setDeleting] = useState<string | null>(null)
 
-  const load = useCallback(
-    async (opts?: { q?: string; country?: string; cursor?: string; append?: boolean }) => {
-      setLoading(true)
-      setError("")
-      try {
-        const q = opts?.q ?? appliedQ
-        const co = opts?.country ?? appliedCountry
-        const cur = opts?.cursor ?? ""
-        const data = await listAhrefsBarCache({
-          kind,
-          q: q || undefined,
-          country: kind === "keyword" && q ? co : undefined,
-          cursor: q ? undefined : cur || undefined,
-          limit: 50,
-        })
-        setEnabled(data.enabled !== false)
-        setMode(data.mode || "")
-        setNextCursor(data.next_cursor || "")
-        if (!opts?.append) {
-          setCursor(cur)
-          setItems(data.items || [])
-        } else {
-          setItems((prev) => [...prev, ...(data.items || [])])
-        }
-        if (data.error) setError(data.error)
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to load cache")
-        if (!opts?.append) setItems([])
-      } finally {
-        setLoading(false)
-      }
-    },
-    [appliedCountry, appliedQ, kind],
-  )
-
-  useEffect(() => {
-    void load({ q: "", cursor: "" })
-    // initial browse only once per tab mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind])
-
-  const onSearch = () => {
+  const onSearch = async () => {
     const q = query.trim()
-    const co = country.trim() || "us"
-    setAppliedQ(q)
-    setAppliedCountry(co)
-    setCursor("")
-    void load({ q, country: co, cursor: "" })
+    if (!q) {
+      setError(kind === "url" ? "Enter an exact domain or URL" : "Enter an exact keyword")
+      setItems([])
+      setSearched(false)
+      return
+    }
+    setLoading(true)
+    setError("")
+    setSearched(true)
+    try {
+      const co = country.trim() || "us"
+      const data = await listAhrefsBarCache({
+        kind,
+        q,
+        country: kind === "keyword" ? co : undefined,
+        limit: 1,
+      })
+      setEnabled(data.enabled !== false)
+      setItems(data.items || [])
+      if (data.error) setError(data.error)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to search cache")
+      setItems([])
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const onClearSearch = () => {
+  const onClear = () => {
     setQuery("")
-    setAppliedQ("")
-    setCursor("")
-    void load({ q: "", cursor: "" })
-  }
-
-  const onMore = () => {
-    if (!nextCursor || appliedQ) return
-    setCursor(nextCursor)
-    void load({ q: "", cursor: nextCursor, append: true })
+    setItems([])
+    setSearched(false)
+    setError("")
   }
 
   const onDelete = async (row: AhrefsBarCacheEntry) => {
@@ -117,7 +87,6 @@ function CacheTab({
     const id = row.hex || row.key
     setDeleting(id)
     try {
-      // Prefer shard+hex so keyword keys with embedded NUL never break query strings.
       await deleteAhrefsBarCache({
         kind,
         hex: row.hex,
@@ -133,8 +102,8 @@ function CacheTab({
 
   const placeholder =
     kind === "url"
-      ? "Exact domain or URL (example.com)"
-      : "Exact keyword (or uk|keyword)"
+      ? "example.com"
+      : "keyword (or uk|keyword)"
 
   return (
     <div className="space-y-4">
@@ -146,55 +115,50 @@ function CacheTab({
               value={country}
               onChange={(e) => setCountry(e.target.value)}
               placeholder="us"
-              onKeyDown={(e) => e.key === "Enter" && onSearch()}
+              onKeyDown={(e) => e.key === "Enter" && void onSearch()}
             />
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <div className="mb-1 text-xs text-muted-foreground">
-            Exact search (fast). Empty = browse page by page.
-          </div>
+          <div className="mb-1 text-xs text-muted-foreground">Exact match only</div>
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={placeholder}
-            onKeyDown={(e) => e.key === "Enter" && onSearch()}
+            onKeyDown={(e) => e.key === "Enter" && void onSearch()}
           />
         </div>
         <div className="flex gap-2">
-          <Button type="button" onClick={onSearch} disabled={loading}>
+          <Button type="button" onClick={() => void onSearch()} disabled={loading}>
             Search
           </Button>
-          {appliedQ ? (
-            <Button type="button" variant="outline" onClick={onClearSearch} disabled={loading}>
+          {searched ? (
+            <Button type="button" variant="outline" onClick={onClear} disabled={loading}>
               Clear
             </Button>
           ) : null}
         </div>
       </div>
 
-      <p className="text-sm text-muted-foreground">
-        {enabled === false
-          ? "File cache is off on bar-api."
-          : mode === "lookup"
-            ? appliedQ
-              ? `Lookup for “${appliedQ}”.`
-              : "Lookup mode."
-            : "Browsing shards (50 at a time — never loads the full corpus)."}
-        {" "}
-        New writes store a readable key; older packed rows may show a hash stub until re-fetched.
-      </p>
-
+      {enabled === false ? (
+        <p className="text-sm text-muted-foreground">File cache is off on bar-api.</p>
+      ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-      {loading && items.length === 0 ? (
+      {loading ? (
         <div className="flex justify-center py-12">
           <Spinner />
         </div>
+      ) : !searched ? (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            Search an exact {kind === "url" ? "domain" : "keyword"} to check if it is cached.
+          </CardContent>
+        </Card>
       ) : items.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            No cache entries for this view.
+            Not in cache.
           </CardContent>
         </Card>
       ) : (
@@ -238,17 +202,6 @@ function CacheTab({
           </table>
         </div>
       )}
-
-      {!appliedQ && nextCursor ? (
-        <div className="flex justify-center">
-          <Button type="button" variant="outline" disabled={loading} onClick={onMore}>
-            {loading ? "Loading…" : "Load more"}
-          </Button>
-        </div>
-      ) : null}
-      {!appliedQ && cursor && !nextCursor && items.length > 0 ? (
-        <p className="text-center text-xs text-muted-foreground">End of browse.</p>
-      ) : null}
     </div>
   )
 }
@@ -262,7 +215,7 @@ export default function AhrefsBarCachePage() {
     <>
       <PageHeader
         title="File cache"
-        description="Shared server backup of domain and keyword toolbar metrics. Exact search is O(1); browse loads 50 rows at a time so the panel stays fast."
+        description="Search exact domain or keyword to check cache."
       />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

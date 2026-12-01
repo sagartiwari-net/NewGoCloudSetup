@@ -96,10 +96,6 @@ export default function AhrefsBarDownloadPage() {
                 <li>
                   Chrome → Load unpacked → choose that unzipped folder.
                 </li>
-                <li>
-                  Prod API is <span className="font-mono">barapi.upays.in</span>. Local test needs{" "}
-                  <span className="font-mono">127.0.0.1:8088</span> stamped instead.
-                </li>
               </ol>
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between gap-4">
