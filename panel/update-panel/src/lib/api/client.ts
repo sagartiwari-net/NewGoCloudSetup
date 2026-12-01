@@ -48,6 +48,7 @@ import type {
   AccessSite,
   AccessReject,
   AhrefsBarOverview,
+  AhrefsBarCacheList,
   AhrefsBarAccount,
   AhrefsBarAccountLinkCopy,
   AhrefsBarAccountLinkSources,
@@ -1047,6 +1048,26 @@ export async function changePassword(password: string): Promise<Ok> {
 
 export async function getAhrefsBarOverview(resellerId = 0): Promise<AhrefsBarOverview> {
   return api(`/api/ahrefs-bar/overview${qs({ resellerId: resellerId || undefined })}`)
+}
+
+export async function listAhrefsBarCache(query: {
+  kind: "url" | "keyword"
+  q?: string
+  country?: string
+  cursor?: string
+  limit?: number
+}): Promise<AhrefsBarCacheList> {
+  return api(`/api/ahrefs-bar/cache${qs(query)}`)
+}
+
+export async function deleteAhrefsBarCache(query: {
+  kind: "url" | "keyword"
+  key?: string
+  hex?: string
+  shard?: string
+  country?: string
+}): Promise<{ deleted: boolean }> {
+  return api(`/api/ahrefs-bar/cache${qs(query)}`, { method: "DELETE" })
 }
 
 export async function listAhrefsBarAccounts(query: {

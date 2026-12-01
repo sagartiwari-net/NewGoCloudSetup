@@ -72,7 +72,41 @@ type Record struct {
 	FetchedAt int64           `json:"t"`           // unix sec — when upstream filled
 	LastUsed  int64           `json:"u"`           // unix sec — last Get (LRU)
 	Source    string          `json:"s,omitempty"` // u=upstream, r=refresh
+	Key       string          `json:"k,omitempty"` // plaintext key for admin browse/delete
 	Payload   json.RawMessage `json:"p"`           // compact toolbar fields
+}
+
+// EntryMeta is a lightweight row for admin cache browse (no metrics body).
+type EntryMeta struct {
+	Kind      Kind   `json:"kind"`
+	Key       string `json:"key"`
+	Display   string `json:"display"`
+	Hex       string `json:"hex"`
+	Shard     string `json:"shard"`
+	FetchedAt int64  `json:"fetched_at"`
+	LastUsed  int64  `json:"last_used"`
+	Source    string `json:"source"`
+	Bytes     int    `json:"approx_bytes"`
+}
+
+// DisplayKey turns storage key into a human label.
+func DisplayKey(kind Kind, key string) string {
+	if kind == KindKeyword {
+		co, kw, ok := SplitKeywordKey(key)
+		if ok {
+			return co + " / " + kw
+		}
+	}
+	return key
+}
+
+// SplitKeywordKey parses country\x00keyword storage keys.
+func SplitKeywordKey(key string) (country, keyword string, ok bool) {
+	i := strings.IndexByte(key, 0)
+	if i < 0 {
+		return "", "", false
+	}
+	return key[:i], key[i+1:], true
 }
 
 func Open(cfg Config) (*Store, error) {
@@ -431,6 +465,7 @@ func (s *Store) Put(kind Kind, key string, compact []byte, source string) error 
 		FetchedAt: now,
 		LastUsed:  now, // new write counts as used
 		Source:    src,
+		Key:       key,
 		Payload:   append(json.RawMessage(nil), compact...),
 	}
 	_, existed := sh.ents[hexed]

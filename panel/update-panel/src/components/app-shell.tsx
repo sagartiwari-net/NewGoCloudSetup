@@ -144,6 +144,7 @@ const nav: Array<{
       { href: "/ahrefs-bar/defaults", label: "Limits", icon: GaugeIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/users", label: "User limits", icon: UsersIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/usage", label: "Usage", icon: ScrollTextIcon, ahrefsBarOnly: true },
+      { href: "/ahrefs-bar/cache", label: "File cache", icon: DatabaseIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/download", label: "Download", icon: PackageIcon, ahrefsBarOnly: true },
     ],
   },

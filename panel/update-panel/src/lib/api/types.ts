@@ -644,6 +644,27 @@ export type AhrefsBarFileCache = {
   counts_ready?: boolean
 }
 
+export type AhrefsBarCacheEntry = {
+  kind: string
+  key: string
+  display: string
+  hex: string
+  shard: string
+  fetched_at: number
+  last_used: number
+  source: string
+  approx_bytes: number
+}
+
+export type AhrefsBarCacheList = {
+  enabled: boolean
+  mode?: string
+  items: AhrefsBarCacheEntry[]
+  next_cursor?: string
+  key?: string
+  error?: string
+}
+
 export type AhrefsBarOverview = {
   accounts_total: number
   accounts_active: number

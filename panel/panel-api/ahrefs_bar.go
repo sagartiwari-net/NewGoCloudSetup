@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -350,15 +351,33 @@ FROM ahrefs_bar_usage_log WHERE `+usageWhere, usageArgs...).Scan(
 	writeJSON(w, 200, out)
 }
 
-// fetchAhrefsBarFileCacheStats pulls lightweight counts/bytes from local bar-api.
-// Failures return nil so overview still loads fast.
-func fetchAhrefsBarFileCacheStats() map[string]any {
+func ahrefsBarAPIBase() string {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv("AHREFS_BAR_API_URL")), "/")
 	if base == "" {
 		base = "http://127.0.0.1:8088"
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(base + "/v1/cache/stats")
+	return base
+}
+
+func ahrefsBarAPIClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout}
+}
+
+func ahrefsBarAPIRequest(method, path string, timeout time.Duration) (*http.Response, error) {
+	req, err := http.NewRequest(method, ahrefsBarAPIBase()+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if tok := strings.TrimSpace(os.Getenv("AHREFS_BAR_ADMIN_TOKEN")); tok != "" {
+		req.Header.Set("X-TM-Bar-Admin", tok)
+	}
+	return ahrefsBarAPIClient(timeout).Do(req)
+}
+
+// fetchAhrefsBarFileCacheStats pulls lightweight counts/bytes from local bar-api.
+// Failures return nil so overview still loads fast.
+func fetchAhrefsBarFileCacheStats() map[string]any {
+	resp, err := ahrefsBarAPIRequest(http.MethodGet, "/v1/cache/stats", 2*time.Second)
 	if err != nil {
 		return nil
 	}
@@ -397,6 +416,95 @@ func fetchAhrefsBarFileCacheStats() map[string]any {
 		"ttl_hours":    int(ttl),
 		"counts_ready": countsReady,
 	}
+}
+
+func (s *server) listAhrefsBarFileCache(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authAhrefsBar(w, r); !ok {
+		return
+	}
+	q := r.URL.Query()
+	kind := strings.TrimSpace(q.Get("kind"))
+	if kind == "" {
+		kind = "url"
+	}
+	path := "/v1/cache/entries?kind=" + urlQueryEscape(kind)
+	if v := strings.TrimSpace(q.Get("q")); v != "" {
+		path += "&q=" + urlQueryEscape(v)
+	}
+	if v := strings.TrimSpace(q.Get("country")); v != "" {
+		path += "&country=" + urlQueryEscape(v)
+	}
+	if v := strings.TrimSpace(q.Get("cursor")); v != "" {
+		path += "&cursor=" + urlQueryEscape(v)
+	}
+	limit := strings.TrimSpace(q.Get("limit"))
+	if limit == "" {
+		limit = "50"
+	}
+	path += "&limit=" + urlQueryEscape(limit)
+
+	resp, err := ahrefsBarAPIRequest(http.MethodGet, path, 5*time.Second)
+	if err != nil {
+		writeErr(w, 502, "bar-api unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		writeErr(w, 502, "bar-api read failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(body)
+}
+
+func (s *server) deleteAhrefsBarFileCache(w http.ResponseWriter, r *http.Request) {
+	op, ok := s.authAhrefsBar(w, r)
+	if !ok {
+		return
+	}
+	if op.Role != "master" {
+		writeErr(w, 403, "Only master can delete cache entries")
+		return
+	}
+	q := r.URL.Query()
+	kind := strings.TrimSpace(q.Get("kind"))
+	if kind == "" {
+		writeErr(w, 400, "kind required")
+		return
+	}
+	path := "/v1/cache/entries?kind=" + urlQueryEscape(kind)
+	if v := strings.TrimSpace(q.Get("key")); v != "" {
+		path += "&key=" + urlQueryEscape(v)
+	}
+	if v := strings.TrimSpace(q.Get("hex")); v != "" {
+		path += "&hex=" + urlQueryEscape(v)
+	}
+	if v := strings.TrimSpace(q.Get("shard")); v != "" {
+		path += "&shard=" + urlQueryEscape(v)
+	}
+	if v := strings.TrimSpace(q.Get("country")); v != "" {
+		path += "&country=" + urlQueryEscape(v)
+	}
+	resp, err := ahrefsBarAPIRequest(http.MethodDelete, path, 5*time.Second)
+	if err != nil {
+		writeErr(w, 502, "bar-api unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		writeErr(w, 502, "bar-api read failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(body)
+}
+
+func urlQueryEscape(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
 // --- Accounts ---

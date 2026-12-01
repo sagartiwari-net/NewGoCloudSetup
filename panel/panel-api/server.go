@@ -185,6 +185,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/automation/logs", s.clearAutomationLogs)
 
 	mux.HandleFunc("GET /api/ahrefs-bar/overview", s.ahrefsBarOverview)
+	mux.HandleFunc("GET /api/ahrefs-bar/cache", s.listAhrefsBarFileCache)
+	mux.HandleFunc("DELETE /api/ahrefs-bar/cache", s.deleteAhrefsBarFileCache)
 	mux.HandleFunc("GET /api/ahrefs-bar/accounts", s.listAhrefsBarAccounts)
 	mux.HandleFunc("GET /api/ahrefs-bar/accounts/{id}", s.getAhrefsBarAccount)
 	mux.HandleFunc("POST /api/ahrefs-bar/accounts", s.saveAhrefsBarAccount)

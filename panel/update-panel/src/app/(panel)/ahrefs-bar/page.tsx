@@ -15,6 +15,7 @@ const links = [
   { href: "/ahrefs-bar/defaults", label: "Defaults", hint: "Hourly / daily / TTL" },
   { href: "/ahrefs-bar/users", label: "User limits", hint: "Per-login overrides" },
   { href: "/ahrefs-bar/usage", label: "Usage", hint: "Request log + failover" },
+  { href: "/ahrefs-bar/cache", label: "File cache", hint: "Browse / search / delete backup" },
   { href: "/ahrefs-bar/download", label: "Download", hint: "Extension zip" },
 ]
 
