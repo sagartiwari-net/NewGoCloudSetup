@@ -172,6 +172,8 @@ func (Recipe) Login(ctx context.Context, username, password string) ([]automatio
 	if err != nil {
 		return nil, err
 	}
+	log.Printf("[automation] noxtools login POST page=%s rejected=%v loginForm=%v snippet=%q",
+		automation.Where(landed), rejected(body), showsLogin(body, landed), loginFailSnippet(body))
 	if rejected(body) {
 		return nil, automation.At(automation.ErrRejected, landed)
 	}
@@ -180,6 +182,8 @@ func (Recipe) Login(ctx context.Context, username, password string) ([]automatio
 		return nil, err
 	}
 	if showsLogin(member, memberLanded) || !showsMember(member, memberLanded) {
+		log.Printf("[automation] noxtools login failed after POST; member=%s snippet=%q",
+			automation.Where(memberLanded), loginFailSnippet(member))
 		return nil, automation.At(automation.ErrLoginPage, memberLanded)
 	}
 	cookies := portalCookies(jar)
@@ -404,8 +408,64 @@ func showsMember(page, pageURL string) bool {
 func rejected(page string) bool {
 	lower := strings.ToLower(page)
 	return strings.Contains(lower, "user name or password is incorrect") ||
+		strings.Contains(lower, "username or password is incorrect") ||
 		strings.Contains(lower, "invalid username or password") ||
-		strings.Contains(lower, "authentication failed")
+		strings.Contains(lower, "authentication failed") ||
+		strings.Contains(lower, "wrong login or password") ||
+		strings.Contains(lower, "please complete the captcha") ||
+		strings.Contains(lower, "recaptcha") && strings.Contains(lower, "required")
+}
+
+// loginFailSnippet pulls a short readable error from aMember HTML for logs.
+func loginFailSnippet(page string) string {
+	lower := strings.ToLower(page)
+	for _, phrase := range []string{
+		"user name or password is incorrect",
+		"username or password is incorrect",
+		"invalid username or password",
+		"authentication failed",
+		"wrong login or password",
+		"please complete the captcha",
+		"captcha",
+		"too many login attempts",
+		"account is locked",
+		"account is disabled",
+		"email confirmation",
+	} {
+		if i := strings.Index(lower, phrase); i >= 0 {
+			start := i - 40
+			if start < 0 {
+				start = 0
+			}
+			end := i + len(phrase) + 80
+			if end > len(page) {
+				end = len(page)
+			}
+			snip := strings.Join(strings.Fields(page[start:end]), " ")
+			if len(snip) > 180 {
+				snip = snip[:180]
+			}
+			return snip
+		}
+	}
+	// Fallback: strip tags briefly so we can see what aMember returned.
+	plain := page
+	for {
+		a := strings.Index(plain, "<")
+		if a < 0 {
+			break
+		}
+		b := strings.Index(plain[a:], ">")
+		if b < 0 {
+			break
+		}
+		plain = plain[:a] + " " + plain[a+b+1:]
+	}
+	plain = strings.Join(strings.Fields(plain), " ")
+	if len(plain) > 180 {
+		plain = plain[:180]
+	}
+	return plain
 }
 
 func noAccess(page, pageURL string) bool {
