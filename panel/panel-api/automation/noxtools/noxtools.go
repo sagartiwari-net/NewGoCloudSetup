@@ -172,9 +172,10 @@ func (Recipe) Login(ctx context.Context, username, password string) ([]automatio
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[automation] noxtools login POST page=%s rejected=%v loginForm=%v snippet=%q",
-		automation.Where(landed), rejected(body), showsLogin(body, landed), loginFailSnippet(body))
-	if rejected(body) {
+	errText := amemberErrorText(body)
+	log.Printf("[automation] noxtools login POST user=%s pass_len=%d page=%s rejected=%v loginForm=%v am_error=%q snippet=%q",
+		username, len(password), automation.Where(landed), rejected(body), showsLogin(body, landed), errText, loginFailSnippet(body))
+	if rejected(body) || errText != "" {
 		return nil, automation.At(automation.ErrRejected, landed)
 	}
 	member, memberLanded, err := get(ctx, client, memberURL, baseURL)
@@ -406,6 +407,9 @@ func showsMember(page, pageURL string) bool {
 }
 
 func rejected(page string) bool {
+	if text := amemberErrorText(page); text != "" {
+		return true
+	}
 	lower := strings.ToLower(page)
 	// Do NOT match bare "recaptcha"+"required" — every Nox login HTML includes both.
 	return strings.Contains(lower, "user name or password is incorrect") ||
@@ -434,25 +438,46 @@ func stripHTMLText(page string) string {
 	return strings.Join(strings.Fields(plain), " ")
 }
 
+// amemberErrorText returns the visible text inside <ul class="am-errors">…</ul>.
+// Ignores CSS rules like `.am-errors { … }`.
+func amemberErrorText(page string) string {
+	lower := strings.ToLower(page)
+	for {
+		ul := strings.Index(lower, "<ul")
+		if ul < 0 {
+			return ""
+		}
+		gt := strings.Index(lower[ul:], ">")
+		if gt < 0 {
+			return ""
+		}
+		open := page[ul : ul+gt+1]
+		openLower := strings.ToLower(open)
+		if strings.Contains(openLower, "am-errors") {
+			rest := page[ul+gt+1:]
+			restLower := lower[ul+gt+1:]
+			closeIdx := strings.Index(restLower, "</ul>")
+			if closeIdx < 0 {
+				return ""
+			}
+			text := stripHTMLText(rest[:closeIdx])
+			if len(text) > 180 {
+				text = text[:180]
+			}
+			return text
+		}
+		// Skip this <ul and keep searching (avoid CSS / unrelated lists).
+		lower = lower[ul+3:]
+		page = page[ul+3:]
+	}
+}
+
 // loginFailSnippet pulls a short readable error from aMember HTML for logs.
 func loginFailSnippet(page string) string {
-	lower := strings.ToLower(page)
-	// Prefer aMember error boxes when present.
-	for _, marker := range []string{"am-errors", "am-error", "am-login-error", "error-message"} {
-		if i := strings.Index(lower, marker); i >= 0 {
-			end := i + 400
-			if end > len(page) {
-				end = len(page)
-			}
-			snip := stripHTMLText(page[i:end])
-			if len(snip) > 180 {
-				snip = snip[:180]
-			}
-			if snip != "" {
-				return snip
-			}
-		}
+	if text := amemberErrorText(page); text != "" {
+		return text
 	}
+	lower := strings.ToLower(page)
 	for _, phrase := range []string{
 		"user name or password is incorrect",
 		"username or password is incorrect",

@@ -11,7 +11,8 @@ import (
 
 func TestRejectedIgnoresLoginPageRecaptchaMarkup(t *testing.T) {
 	// Live Nox login HTML always has recaptcha-wrapper + a required= field on sendpass.
-	page := `<form id="loginForm" data-options="{&quot;show_recaptcha&quot;:false}">
+	page := `<style>.am-errors { list-style: none; padding: 1rem; }</style>
+<form id="loginForm" data-options="{&quot;show_recaptcha&quot;:false}">
 <div class="recaptcha-wrapper"></div>
 <input name="amember_login"><input name="amember_pass">
 <input name="login" id="sendpass" required />
@@ -19,8 +20,15 @@ func TestRejectedIgnoresLoginPageRecaptchaMarkup(t *testing.T) {
 	if rejected(page) {
 		t.Fatal("plain login page must not count as credential rejection")
 	}
-	if !rejected(`<ul class="am-errors"><li>The user name or password is incorrect</li></ul>`) {
+	if amemberErrorText(page) != "" {
+		t.Fatal("CSS .am-errors must not parse as an error box")
+	}
+	bad := `<style>.am-errors { color:red }</style><ul class="am-errors"><li>The user name or password is incorrect</li></ul>`
+	if !rejected(bad) {
 		t.Fatal("expected real aMember rejection")
+	}
+	if got := amemberErrorText(bad); got != "The user name or password is incorrect" {
+		t.Fatalf("am_error=%q", got)
 	}
 }
 
