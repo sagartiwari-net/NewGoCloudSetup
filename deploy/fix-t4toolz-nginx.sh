@@ -25,7 +25,7 @@ fi
 
 echo "=== nginx map include (live) ==="
 grep -n 'host-port\.map' /www/server/nginx/conf/nginx.conf || true
-nginx -T 2>/dev/null | grep -E '^\s+(cgpt|clud|ah2)\.t4toolz\.com' | sort -u || true
+nginx -T 2>/dev/null | grep -E '^\s+(cgpt|clud|ah2|smrs)\.t4toolz\.com' | sort -u || true
 
 if [[ ! -f "$VHOST" ]]; then
   echo "ERROR: missing $VHOST"
@@ -36,7 +36,7 @@ cp -a "$VHOST" "${VHOST}.bak-t4-$(date +%Y%m%d%H%M%S)"
 touch "$REWRITE"
 
 echo "=== sync maps ==="
-grep -E 'cgpt\.t4toolz|clud\.t4toolz|ah2\.t4toolz' "$MAP_SRC"
+grep -E 'cgpt\.t4toolz|clud\.t4toolz|ah2\.t4toolz|smrs\.t4toolz' "$MAP_SRC"
 for dest in "${MAP_DSTS[@]}"; do
   dir=$(dirname "$dest")
   [[ -d "$dir" ]] || continue
@@ -56,6 +56,7 @@ PROXY_INNER = """
     if ($host = cgpt.t4toolz.com) { set $gt4_port 5151; }
     if ($host = clud.t4toolz.com) { set $gt4_port 5171; }
     if ($host = ah2.t4toolz.com) { set $gt4_port 5291; }
+    if ($host = smrs.t4toolz.com) { set $gt4_port 5141; }
 
     location = /__gt4port {
         default_type text/plain;

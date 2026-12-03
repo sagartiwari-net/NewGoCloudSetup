@@ -609,6 +609,77 @@ func ensureT4ToolzCgptClud(db *sql.DB) {
 	}
 }
 
+// T4 Toolz Semrush shares smrs port 5141; separate cookie + button t4smrs; product id 5.
+func ensureT4ToolzSmrs(db *sql.DB) {
+	const (
+		toolName = "Semrush"
+		name     = "T4 Toolz Semrush"
+		domain   = "smrs.t4toolz.com"
+		owner    = "smrs.upays.in"
+		slug     = "t4smrs"
+		secret   = "secret_smrs_t4toolz_com"
+		product  = `["5"]`
+	)
+	var toolID int64
+	if db.QueryRow(`SELECT id FROM tools WHERE name=?`, toolName).Scan(&toolID) != nil || toolID <= 0 {
+		log.Printf("T4 Toolz Semrush: tool row missing")
+		return
+	}
+	limits := "{}"
+	sessionMinutes := 30
+	_ = db.QueryRow(`SELECT COALESCE(default_limits_json, '{}'), COALESCE(session_duration, 30) FROM websites WHERE lower(trim(domain))=lower(trim(?))`, owner).Scan(&limits, &sessionMinutes)
+	if strings.TrimSpace(limits) == "" {
+		limits = "{}"
+	}
+	if sessionMinutes < 1 {
+		sessionMinutes = 30
+	}
+	var ownerWebsiteID int64
+	_ = db.QueryRow(`SELECT id FROM websites WHERE lower(trim(domain))=lower(trim(?))`, "ah2.t4toolz.com").Scan(&ownerWebsiteID)
+	var opIDs []int64
+	if ownerWebsiteID > 0 {
+		rows, err := db.Query(`SELECT operator_id FROM operator_websites WHERE website_id=?`, ownerWebsiteID)
+		if err == nil {
+			for rows.Next() {
+				var id int64
+				if rows.Scan(&id) == nil {
+					opIDs = append(opIDs, id)
+				}
+			}
+			rows.Close()
+		}
+	}
+	var websiteID int64
+	err := db.QueryRow(`SELECT id FROM websites WHERE lower(trim(domain))=lower(trim(?))`, domain).Scan(&websiteID)
+	if err != nil {
+		var taken int
+		if db.QueryRow(`SELECT id FROM websites WHERE lower(access_slug)=?`, slug).Scan(&taken) == nil {
+			log.Printf("T4 Toolz Semrush: button name %s already used by website %d", slug, taken)
+			return
+		}
+		res, insErr := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+			VALUES (?,?,?,?,?,?,1,?)`, toolID, name, domain, secret, sessionMinutes, limits, slug)
+		if insErr != nil {
+			log.Printf("T4 Toolz website %s: %v", domain, insErr)
+			return
+		}
+		websiteID, _ = res.LastInsertId()
+		_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, name, product)
+		log.Printf("added %s website %d at %s", name, websiteID, domain)
+	} else {
+		_, _ = db.Exec(`UPDATE websites SET name=?, access_slug=? WHERE id=?`, name, slug, websiteID)
+		var productID int64
+		if db.QueryRow(`SELECT id FROM products WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&productID) != nil || productID <= 0 {
+			_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, name, product)
+		} else {
+			_, _ = db.Exec(`UPDATE products SET product_name=?, product_ids_json=? WHERE id=?`, name, product, productID)
+		}
+	}
+	for _, opID := range opIDs {
+		_, _ = db.Exec(`INSERT IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
+	}
+}
+
 // SeoGroupBuy extra Semrush/ChatGPT hosts share smrs/cgpt ports; separate buttons + product 5.
 func ensureSeoGroupBuyExtraSites(db *sql.DB) {
 	type site struct {

@@ -155,8 +155,10 @@ Restart panel-api after deploy. Interval copies Home (default 22 min).
 | T4 Toolz Ahrefs | `https://ah2.t4toolz.com` | `t4refs` | 5291 | Ahrefs / `refs.upays.in` |
 | T4 Toolz ChatGPT | `https://cgpt.t4toolz.com` | `t4cgpt` | 5151 | ChatGPT / `cgpt.upays.in` |
 | T4 Toolz Claude AI | `https://clud.t4toolz.com` | `t4clud` | 5171 | Claude / `clud.upays.in` |
+| T4 Toolz Semrush | `https://smrs.t4toolz.com` | `t4smrs` | 5141 | Semrush / `smrs.upays.in` |
 
-SQL: `deploy/add-t4toolz-cgpt-clud.sql` · seed: `ensureT4ToolzCgptClud`. Map lines `cgpt.t4toolz.com` / `clud.t4toolz.com`. No new aaPanel site when `*` DNS + wildcard vhost already exist.
+SQL: `deploy/add-t4toolz-cgpt-clud.sql` · seed: `ensureT4ToolzCgptClud`. Map lines `cgpt.t4toolz.com` / `clud.t4toolz.com`.  
+Semrush: `deploy/add-t4toolz-smrs.sql` · seed: `ensureT4ToolzSmrs` · product **`["5"]`** · map `smrs.t4toolz.com`→5141. No new aaPanel site when `*` DNS + wildcard vhost already exist.
 
 **Nginx 404 on cgpt/clud (DB+map OK):** map alone is not enough — `t4toolz.com.conf` must proxy `$tool_port` (Method A). ah2 may be a separate hardcoded site; cgpt/clud need the wildcard vhost.
 
