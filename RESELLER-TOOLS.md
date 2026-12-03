@@ -158,7 +158,8 @@ Restart panel-api after deploy. Interval copies Home (default 22 min).
 | T4 Toolz Semrush | `https://smrs.t4toolz.com` | `t4smrs` | 5141 | Semrush / `smrs.upays.in` |
 
 SQL: `deploy/add-t4toolz-cgpt-clud.sql` · seed: `ensureT4ToolzCgptClud`. Map lines `cgpt.t4toolz.com` / `clud.t4toolz.com`.  
-Semrush: `deploy/add-t4toolz-smrs.sql` · seed: `ensureT4ToolzSmrs` · product **`["5"]`** · map `smrs.t4toolz.com`→5141. No new aaPanel site when `*` DNS + wildcard vhost already exist.
+Semrush: `deploy/add-t4toolz-smrs.sql` · seed: `ensureT4ToolzSmrs` · product **`["5"]`** · map `smrs.t4toolz.com`→5141. No new aaPanel site when `*` DNS + wildcard vhost already exist.  
+**Mapped Accounts are per website** — T4 Toolz Semrush must have its own Semrush cookie; the shared `:5141` process must not fall back to `smrs.upays.in` / `cookie.txt`.
 
 **Nginx 404 on cgpt/clud (DB+map OK):** map alone is not enough — `t4toolz.com.conf` must proxy `$tool_port` (Method A). ah2 may be a separate hardcoded site; cgpt/clud need the wildcard vhost.
 

@@ -208,9 +208,23 @@ echo "== conf snippet =="
 grep -nE 'listen|server_name|gt4_port|location|proxy_pass' "$VHOST" | head -60
 
 echo "== /__gt4port + home =="
+smrs_ok=0
 for h in cgpt.t4toolz.com clud.t4toolz.com ah2.t4toolz.com smrs.t4toolz.com; do
   echo "--- $h ---"
-  curl -sk --http1.1 --resolve "$h:443:127.0.0.1" "https://$h/__gt4port"; echo
+  out=$(curl -sk --http1.1 --resolve "$h:443:127.0.0.1" "https://$h/__gt4port" || true)
+  echo "$out"
+  if [[ "$h" == "smrs.t4toolz.com" ]]; then
+    if echo "$out" | grep -q 'gt4_port=5141'; then
+      smrs_ok=1
+    else
+      echo "WARN: smrs must show gt4_port=5141 (map/if missed). nginx -T map keys:"
+      nginx -T 2>/dev/null | grep -E 'smrs\.t4toolz\.com' || true
+    fi
+  fi
   curl -skI --http1.1 --resolve "$h:443:127.0.0.1" "https://$h/" | head -8
   echo
 done
+if [[ "$smrs_ok" != "1" ]]; then
+  echo "ERROR: smrs.t4toolz.com not routing to 5141 — try: systemctl reload nginx || nginx -s reload"
+  exit 1
+fi

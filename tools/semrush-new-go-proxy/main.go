@@ -892,11 +892,22 @@ func main() {
 					_ = db.QueryRow("SELECT website_id FROM ahrefs_sessions WHERE session_token = ?", sessionCookie.Value).Scan(&websiteID)
 				}
 			}
+			reqHost := panelRequestHost(req, cfg.PublicHost)
 			if websiteID <= 0 {
-				websiteID = cfg.WebsiteID
+				websiteID = lookupWebsiteIDByHost(reqHost)
 			}
 			if websiteID <= 0 {
-				websiteID = 1
+				websiteID = lookupWebsiteIDByHost(req.Host)
+			}
+			// Never pin another reseller Host to owner website_id / 1.
+			if websiteID <= 0 {
+				if panelHostIsLocal(reqHost) || normalizeHost(reqHost) == normalizeHost(cfg.PublicHost) || normalizeHost(reqHost) == "" {
+					if cfg.WebsiteID > 0 {
+						websiteID = cfg.WebsiteID
+					} else {
+						websiteID = 1
+					}
+				}
 			}
 
 			sessionToken := ""
@@ -943,9 +954,10 @@ func main() {
 			}
 		}
 
+		reqHostForCookie := panelRequestHost(req, cfg.PublicHost)
 		if dbCookie == "" {
 			if c, cErr := req.Cookie("sem_session"); cErr == nil && c.Value != "" {
-				if acc, ok := semrushPanelAccount(panelRequestHost(req, cfg.PublicHost), c.Value); ok {
+				if acc, ok := semrushPanelAccount(reqHostForCookie, c.Value); ok {
 					dbCookie = acc.Cookie
 					if strings.TrimSpace(dbUserAgent) == "" {
 						dbUserAgent = acc.UserAgent
@@ -958,17 +970,27 @@ func main() {
 			}
 		}
 		if dbCookie == "" && semrushStaticGet(req) {
-			dbCookie = panelSemrushCookie(panelRequestHost(req, cfg.PublicHost))
+			dbCookie = panelSemrushCookie(reqHostForCookie)
 		}
+		// Owner cookie.txt / public_host accounts must NOT serve other reseller Hosts.
 		if dbCookie == "" && db != nil {
-			dbCookie = loadCookies(cfg)
+			hostNorm := normalizeHost(reqHostForCookie)
+			cfgNorm := normalizeHost(cfg.PublicHost)
+			if hostNorm == "" || hostNorm == cfgNorm || panelHostIsLocal(reqHostForCookie) {
+				dbCookie = loadCookies(cfg)
+			} else {
+				log.Printf("[COOKIE] no mapped account for host=%s — refusing fallback to %s / cookie.txt", reqHostForCookie, cfg.PublicHost)
+			}
 		}
 
 		if dbProxy == "" && websiteID > 0 {
 			dbProxy = getWebsiteProxy(websiteID)
 		}
 		if dbProxy == "" && cfg.WebsiteID > 0 {
-			dbProxy = getWebsiteProxy(cfg.WebsiteID)
+			hostNorm := normalizeHost(reqHostForCookie)
+			if hostNorm == "" || hostNorm == normalizeHost(cfg.PublicHost) || panelHostIsLocal(reqHostForCookie) {
+				dbProxy = getWebsiteProxy(cfg.WebsiteID)
+			}
 		}
 		*req = *req.WithContext(withUpstreamProxy(req.Context(), dbProxy))
 
