@@ -407,18 +407,52 @@ func showsMember(page, pageURL string) bool {
 
 func rejected(page string) bool {
 	lower := strings.ToLower(page)
+	// Do NOT match bare "recaptcha"+"required" — every Nox login HTML includes both.
 	return strings.Contains(lower, "user name or password is incorrect") ||
 		strings.Contains(lower, "username or password is incorrect") ||
 		strings.Contains(lower, "invalid username or password") ||
 		strings.Contains(lower, "authentication failed") ||
 		strings.Contains(lower, "wrong login or password") ||
 		strings.Contains(lower, "please complete the captcha") ||
-		strings.Contains(lower, "recaptcha") && strings.Contains(lower, "required")
+		strings.Contains(lower, "complete the captcha") ||
+		strings.Contains(lower, "too many login attempts")
+}
+
+func stripHTMLText(page string) string {
+	plain := page
+	for {
+		a := strings.Index(plain, "<")
+		if a < 0 {
+			break
+		}
+		b := strings.Index(plain[a:], ">")
+		if b < 0 {
+			break
+		}
+		plain = plain[:a] + " " + plain[a+b+1:]
+	}
+	return strings.Join(strings.Fields(plain), " ")
 }
 
 // loginFailSnippet pulls a short readable error from aMember HTML for logs.
 func loginFailSnippet(page string) string {
 	lower := strings.ToLower(page)
+	// Prefer aMember error boxes when present.
+	for _, marker := range []string{"am-errors", "am-error", "am-login-error", "error-message"} {
+		if i := strings.Index(lower, marker); i >= 0 {
+			end := i + 400
+			if end > len(page) {
+				end = len(page)
+			}
+			snip := stripHTMLText(page[i:end])
+			if len(snip) > 180 {
+				snip = snip[:180]
+			}
+			if snip != "" {
+				return snip
+			}
+		}
+	}
 	for _, phrase := range []string{
 		"user name or password is incorrect",
 		"username or password is incorrect",
@@ -426,7 +460,7 @@ func loginFailSnippet(page string) string {
 		"authentication failed",
 		"wrong login or password",
 		"please complete the captcha",
-		"captcha",
+		"complete the captcha",
 		"too many login attempts",
 		"account is locked",
 		"account is disabled",
@@ -448,20 +482,7 @@ func loginFailSnippet(page string) string {
 			return snip
 		}
 	}
-	// Fallback: strip tags briefly so we can see what aMember returned.
-	plain := page
-	for {
-		a := strings.Index(plain, "<")
-		if a < 0 {
-			break
-		}
-		b := strings.Index(plain[a:], ">")
-		if b < 0 {
-			break
-		}
-		plain = plain[:a] + " " + plain[a+b+1:]
-	}
-	plain = strings.Join(strings.Fields(plain), " ")
+	plain := stripHTMLText(page)
 	if len(plain) > 180 {
 		plain = plain[:180]
 	}

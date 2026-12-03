@@ -9,6 +9,21 @@ import (
 	"testing"
 )
 
+func TestRejectedIgnoresLoginPageRecaptchaMarkup(t *testing.T) {
+	// Live Nox login HTML always has recaptcha-wrapper + a required= field on sendpass.
+	page := `<form id="loginForm" data-options="{&quot;show_recaptcha&quot;:false}">
+<div class="recaptcha-wrapper"></div>
+<input name="amember_login"><input name="amember_pass">
+<input name="login" id="sendpass" required />
+</form>`
+	if rejected(page) {
+		t.Fatal("plain login page must not count as credential rejection")
+	}
+	if !rejected(`<ul class="am-errors"><li>The user name or password is incorrect</li></ul>`) {
+		t.Fatal("expected real aMember rejection")
+	}
+}
+
 func TestShowsMemberRequiresMarkers(t *testing.T) {
 	if showsMember(`<html>ok</html>`, "https://noxtools.com/") {
 		t.Fatal("bare homepage should not count as member")
