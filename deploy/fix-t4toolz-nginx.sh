@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Patch aaPanel t4toolz.com vhost for Method A (wildcard + host→port).
-# Forces cgpt/clud/ah2 ports (map alone was not enough in practice).
+# Forces cgpt/clud/ah2/smrs ports (map alone was not enough in practice).
 set -euo pipefail
 
 REPO="${REPO:-/www/wwwroot/gt4rents.com/_repo}"
@@ -113,7 +113,7 @@ def strip_in_block(block: str) -> str:
     block = re.sub(r"(?m)^[ \t]*# gt4 t4toolz Method A[ \t]*\n", "", block)
     block = re.sub(r"(?m)^[ \t]*set \$gt4_port \$tool_port;[ \t]*\n", "", block)
     block = re.sub(
-        r"(?m)^[ \t]*if \(\$host = (?:cgpt|clud|ah2)\.t4toolz\.com\) \{ set \$gt4_port \d+; \}[ \t]*\n",
+        r"(?m)^[ \t]*if \(\$host = (?:cgpt|clud|ah2|smrs)\.t4toolz\.com\) \{ set \$gt4_port \d+; \}[ \t]*\n",
         "",
         block,
     )
@@ -208,7 +208,7 @@ echo "== conf snippet =="
 grep -nE 'listen|server_name|gt4_port|location|proxy_pass' "$VHOST" | head -60
 
 echo "== /__gt4port + home =="
-for h in cgpt.t4toolz.com clud.t4toolz.com ah2.t4toolz.com; do
+for h in cgpt.t4toolz.com clud.t4toolz.com ah2.t4toolz.com smrs.t4toolz.com; do
   echo "--- $h ---"
   curl -sk --http1.1 --resolve "$h:443:127.0.0.1" "https://$h/__gt4port"; echo
   curl -skI --http1.1 --resolve "$h:443:127.0.0.1" "https://$h/" | head -8
