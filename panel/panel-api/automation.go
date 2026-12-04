@@ -18,6 +18,7 @@ import (
 	"panel-api/automation/amz"
 	"panel-api/automation/azad"
 	"panel-api/automation/erank"
+	"panel-api/automation/fivestar"
 	"panel-api/automation/markhor"
 	"panel-api/automation/noxtools"
 	"panel-api/automation/rankytools"
@@ -64,6 +65,7 @@ var (
 		"erank":              erank.Recipe{},
 		"noxtools":           noxtools.Recipe{},
 		"rankytools":         rankytools.Recipe{},
+		"5starseotools":      fivestar.Recipe{},
 	}
 	automationProviderNames = map[string]string{
 		"markhor": "Markhor", "azad": "Azad", "toolbaazar": "Toolbaazar",
@@ -73,6 +75,7 @@ var (
 		"erank":              "eRank",
 		"noxtools":           "NoxTools",
 		"rankytools":         "RankyTools",
+		"5starseotools":      "5StarSeoTools",
 	}
 	automationCredLocks sync.Map
 	automationKeyWarn   sync.Once
@@ -260,6 +263,7 @@ func ensureAutomationTables(db *sql.DB) {
 	ensureAmzToolsConsultantJobs(db)
 	ensureNoxtoolsJobs(db)
 	ensureRankytoolsJobs(db)
+	ensure5starseotoolsJobs(db)
 	if strings.TrimSpace(os.Getenv("GT4RENTS_MYSQL_PASSWORD")) == "" {
 		return
 	}
@@ -586,6 +590,157 @@ func (s *server) writeRankytoolsCookies(portal []cookieJSON) (string, error) {
 	return "wrote portal cookie to " + strings.TrimSpace(site.Name), nil
 }
 
+// ensure5starseotoolsJobs seeds Ranky-style jobs for 5StarSeoTools:
+//  1) session/homepage — Storage PHPSESSID (check cookie first, login when dead) + write fssm1
+//  2) Semrush 1 → fssm1 (optional capture); fssm2 follows via account_cookie_links
+// Creates the credential once if missing (seooutreachteam671).
+func ensure5starseotoolsJobs(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	credID := ensure5starseotoolsCredential(db)
+	if credID <= 0 {
+		return
+	}
+	interval := 20
+	var homeInterval int
+	if db.QueryRow(`SELECT interval_minutes FROM automation_jobs WHERE credential_id=? AND job_kind='session' ORDER BY id LIMIT 1`, credID).Scan(&homeInterval) == nil && homeInterval >= 5 {
+		interval = homeInterval
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+
+	var sessionID int
+	if db.QueryRow(`SELECT id FROM automation_jobs WHERE credential_id=? AND job_kind='session' ORDER BY id LIMIT 1`, credID).Scan(&sessionID) != nil || sessionID <= 0 {
+		if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,0,0,?,1,1,?,'','','',?,?, 'session')`,
+			"5StarSeoTools Home", "5starseotools", credID, interval, next, now, now); err != nil {
+			log.Printf("[automation] 5starseotools home job: %v", err)
+		} else {
+			log.Printf("[automation] added 5StarSeoTools Home session job (interval=%dm)", interval)
+		}
+	} else {
+		_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, "5StarSeoTools Home", sessionID)
+	}
+
+	recloudID := func(prefix string) int {
+		var id int
+		_ = db.QueryRow(`SELECT id FROM websites
+			WHERE kind='recloud' AND (lower(domain)=lower(?) OR lower(domain)=lower(?))
+			ORDER BY CASE WHEN domain LIKE '%.upays.in' THEN 0 ELSE 1 END, id LIMIT 1`,
+			prefix+".upays.in", prefix+".gt4rents.com").Scan(&id)
+		return id
+	}
+	accountID := func(websiteID int) int {
+		if websiteID <= 0 {
+			return 0
+		}
+		var id int
+		_ = db.QueryRow(`SELECT id FROM accounts WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&id)
+		return id
+	}
+	ensureTool := func(name, prefix string) {
+		websiteID := recloudID(prefix)
+		if websiteID <= 0 {
+			log.Printf("[automation] 5starseotools job %s skipped; website %s.* missing", name, prefix)
+			return
+		}
+		var jobID int
+		err := db.QueryRow(`SELECT id FROM automation_jobs WHERE credential_id=? AND target_website_id=? AND COALESCE(job_kind,'tool')='tool' ORDER BY id LIMIT 1`,
+			credID, websiteID).Scan(&jobID)
+		if err == nil && jobID > 0 {
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
+			return
+		}
+		if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?, 'tool')`,
+			name, "5starseotools", credID, websiteID, interval, next, now, now); err != nil {
+			log.Printf("[automation] 5starseotools job %s: %v", name, err)
+			return
+		}
+		log.Printf("[automation] added 5StarSeoTools job %s → website %d (interval=%dm)", name, websiteID, interval)
+	}
+	ensureTool("5StarSeoTools Semrush 1", "fssm1")
+
+	semrushWebsiteID := recloudID("fssm1")
+	semrushAccountID := accountID(semrushWebsiteID)
+	if semrushAccountID <= 0 {
+		return
+	}
+	for _, prefix := range []string{"fssm2"} {
+		followerAccountID := accountID(recloudID(prefix))
+		if followerAccountID <= 0 || followerAccountID == semrushAccountID {
+			continue
+		}
+		_, _ = db.Exec(`DELETE FROM account_cookie_links WHERE follower_account_id=?`, followerAccountID)
+		if _, err := db.Exec(`INSERT INTO account_cookie_links (follower_account_id, source_account_id, created_at) VALUES (?,?,?)`,
+			followerAccountID, semrushAccountID, now); err != nil {
+			log.Printf("[automation] 5starseotools cookie share %s: %v", prefix, err)
+			continue
+		}
+		log.Printf("[automation] 5StarSeoTools cookie share: %s ← fssm1 account %d", prefix, semrushAccountID)
+	}
+}
+
+func ensure5starseotoolsCredential(db *sql.DB) int {
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='5starseotools' ORDER BY id LIMIT 1`).Scan(&credID) == nil && credID > 0 {
+		return credID
+	}
+	const (
+		name     = "5StarSeoTools"
+		username = "seooutreachteam671"
+		password = "seooutreachteam671"
+	)
+	enc, err := encryptAutomation(password)
+	if err != nil {
+		log.Printf("[automation] 5starseotools credential encrypt: %v", err)
+		return 0
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
+		name, "5starseotools", username, enc, now, now)
+	if err != nil {
+		log.Printf("[automation] 5starseotools credential insert: %v", err)
+		return 0
+	}
+	id, err := res.LastInsertId()
+	if err != nil || id <= 0 {
+		if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='5starseotools' ORDER BY id LIMIT 1`).Scan(&credID) == nil {
+			return credID
+		}
+		return 0
+	}
+	log.Printf("[automation] added 5StarSeoTools credential id=%d user=%s", id, username)
+	return int(id)
+}
+
+// write5starseotoolsCookies writes the homepage portal cookie to fssm1 only.
+// fssm2 picks it up through account_cookie_links / shareCookieFrom.
+func (s *server) write5starseotoolsCookies(portal []cookieJSON) (string, error) {
+	raw, err := cookiesToJSON(portal)
+	if err != nil {
+		return "", err
+	}
+	var websiteID int
+	err = s.db.QueryRow(`SELECT id FROM websites WHERE kind='recloud'
+		AND (lower(domain)='fssm1.upays.in' OR lower(domain)='fssm1.gt4rents.com')
+		ORDER BY CASE WHEN domain LIKE '%.upays.in' THEN 0 ELSE 1 END, id LIMIT 1`).Scan(&websiteID)
+	if err != nil || websiteID <= 0 {
+		return "", nil
+	}
+	site, ok := s.loadAutomationSite(websiteID)
+	if !ok {
+		return "", nil
+	}
+	accountID, err := s.writeAutomationAccountCookie(site, 0, raw)
+	if err != nil {
+		return "", err
+	}
+	s.shareCookieFrom(accountID)
+	return "wrote portal cookie to " + strings.TrimSpace(site.Name), nil
+}
+
 func automationPublicReason(err error) string {
 	var page *automation.PageError
 	if errors.As(err, &page) {
@@ -866,6 +1021,11 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		}
 		if job.Provider == "rankytools" {
 			if extra, err := s.writeRankytoolsCookies(portal); err == nil && extra != "" {
+				message = message + "; " + extra
+			}
+		}
+		if job.Provider == "5starseotools" {
+			if extra, err := s.write5starseotoolsCookies(portal); err == nil && extra != "" {
 				message = message + "; " + extra
 			}
 		}
