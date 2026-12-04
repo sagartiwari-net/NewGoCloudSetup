@@ -590,9 +590,9 @@ func (s *server) writeRankytoolsCookies(portal []cookieJSON) (string, error) {
 	return "wrote portal cookie to " + strings.TrimSpace(site.Name), nil
 }
 
-// ensure5starseotoolsJobs seeds Ranky-style jobs for 5StarSeoTools:
-//  1) session/homepage — Storage PHPSESSID (check cookie first, login when dead) + write fssm1
-//  2) Semrush 1 → fssm1 (optional capture); fssm2 follows via account_cookie_links
+// ensure5starseotoolsJobs keeps a single Home/session job for 5StarSeoTools:
+// Storage PHPSESSID (check first, login when dead) + write the same cookie to fssm1.
+// fssm2 follows via account_cookie_links / panel cookie pool — no separate Semrush tool job.
 // Creates the credential once if missing (seooutreachteam671).
 func ensure5starseotoolsJobs(db *sql.DB) {
 	if db == nil {
@@ -623,6 +623,32 @@ func ensure5starseotoolsJobs(db *sql.DB) {
 		_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, "5StarSeoTools Home", sessionID)
 	}
 
+	// Drop any leftover per-tool jobs — Home alone owns Storage + fssm1 write.
+	rows, err := db.Query(`SELECT id, name FROM automation_jobs
+		WHERE credential_id=? AND COALESCE(job_kind,'tool')='tool'`, credID)
+	if err == nil {
+		type dropJob struct {
+			id   int
+			name string
+		}
+		var drop []dropJob
+		for rows.Next() {
+			var item dropJob
+			if rows.Scan(&item.id, &item.name) == nil {
+				drop = append(drop, item)
+			}
+		}
+		rows.Close()
+		for _, item := range drop {
+			_, _ = db.Exec(`DELETE FROM automation_job_sites WHERE job_id=?`, item.id)
+			if _, err := db.Exec(`DELETE FROM automation_jobs WHERE id=?`, item.id); err != nil {
+				log.Printf("[automation] remove 5starseotools tool job %s: %v", item.name, err)
+			} else {
+				log.Printf("[automation] removed 5StarSeoTools tool job %q (Home-only)", item.name)
+			}
+		}
+	}
+
 	recloudID := func(prefix string) int {
 		var id int
 		_ = db.QueryRow(`SELECT id FROM websites
@@ -639,28 +665,6 @@ func ensure5starseotoolsJobs(db *sql.DB) {
 		_ = db.QueryRow(`SELECT id FROM accounts WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&id)
 		return id
 	}
-	ensureTool := func(name, prefix string) {
-		websiteID := recloudID(prefix)
-		if websiteID <= 0 {
-			log.Printf("[automation] 5starseotools job %s skipped; website %s.* missing", name, prefix)
-			return
-		}
-		var jobID int
-		err := db.QueryRow(`SELECT id FROM automation_jobs WHERE credential_id=? AND target_website_id=? AND COALESCE(job_kind,'tool')='tool' ORDER BY id LIMIT 1`,
-			credID, websiteID).Scan(&jobID)
-		if err == nil && jobID > 0 {
-			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
-			return
-		}
-		if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
-			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?, 'tool')`,
-			name, "5starseotools", credID, websiteID, interval, next, now, now); err != nil {
-			log.Printf("[automation] 5starseotools job %s: %v", name, err)
-			return
-		}
-		log.Printf("[automation] added 5StarSeoTools job %s → website %d (interval=%dm)", name, websiteID, interval)
-	}
-	ensureTool("5StarSeoTools Semrush 1", "fssm1")
 
 	semrushWebsiteID := recloudID("fssm1")
 	semrushAccountID := accountID(semrushWebsiteID)

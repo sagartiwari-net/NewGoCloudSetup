@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Deploy 5StarSeoTools automation (Home → Storage + fssm1; fssm2 via cookie share).
+# Deploy 5StarSeoTools automation (Home-only → Storage + fssm1; fssm2 via cookie pool).
 # Run ON the gt4rents server:
 #   cd /www/wwwroot/gt4rents.com/_repo && git pull && chmod +x deploy/push-5star-automation.sh && ./deploy/push-5star-automation.sh
 #
-# On panel-api start, credential + jobs auto-seed:
-#   5StarSeoTools Home (session), 5StarSeoTools Semrush 1 (fssm1), cookie-share fssm2 ← fssm1.
+# On panel-api start: credential + single Home session job; drops any leftover Semrush tool jobs.
+# Cookie pool fssm2 ← fssm1 is ensured (or keep the one set in the panel).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
