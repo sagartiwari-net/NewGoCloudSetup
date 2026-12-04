@@ -20,7 +20,7 @@ mysql -h"${GT4RENTS_MYSQL_HOST:-127.0.0.1}" -P"${GT4RENTS_MYSQL_PORT:-3306}" \
   "${GT4RENTS_MYSQL_DB:-gt4rents}" < "${ROOT}/deploy/add-nnxsm2.sql"
 
 echo "=== nginx map sync ==="
-chmod +x "${ROOT}/deploy/fix-nox-nginx-map.sh"
+chmod +x "${ROOT}/deploy/fix-nox-nginx-map.sh" "${ROOT}/deploy/fix-nnxsm2-nginx.sh"
 # fix-nox also runs product SQL for all nox — fine
 "${ROOT}/deploy/fix-nox-nginx-map.sh" || true
 
@@ -28,17 +28,9 @@ if ! grep -q 'nnxsm2.upays.in' "${ROOT}/deploy/nginx-host-port.map.conf"; then
   echo "ERROR: map missing nnxsm2 — git pull first"
   exit 1
 fi
-# ensure live copies have nnxsm2 (fix script may have run before pull on old logic)
-for dest in \
-  /www/server/panel/vhost/nginx/gt4rents-host-port.map.conf \
-  /www/server/nginx/conf/nginx-host-port.map.conf
-do
-  [[ -d "$(dirname "$dest")" ]] || continue
-  cp -f "${ROOT}/deploy/nginx-host-port.map.conf" "$dest"
-  echo "map → $dest"
-done
-nginx -t
-nginx -s reload
+
+echo "=== force nnxsm2 → 6318 on upays vhost (map alone was nginx 404) ==="
+"${ROOT}/deploy/fix-nnxsm2-nginx.sh"
 
 echo "=== build + systemd nnxsm2 only ==="
 chmod +x "${ROOT}/deploy/build-one.sh" "${ROOT}/deploy/install-systemd-tool.sh"

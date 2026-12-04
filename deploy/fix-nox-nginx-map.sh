@@ -104,17 +104,18 @@ else
 fi
 
 echo "== probe (expect 403/401 — NOT nginx 404) =="
-for host in nxsm1.upays.in nxsm2.upays.in nxaud1.upays.in; do
-  port="$(python3 - <<PY
-import re
+for host in nxsm1.upays.in nxsm2.upays.in nxaud1.upays.in nnxsm2.upays.in; do
+  port="$(python3 - "$MAP_SRC" "$host" <<'PY'
+import re, sys
 from pathlib import Path
-txt = Path("${MAP_SRC}").read_text()
-m = re.search(r"(?m)^\s*${host.replace('.', r'\.')}\s+(\d+)\s*;", txt)
+txt = Path(sys.argv[1]).read_text()
+host = sys.argv[2]
+m = re.search(r"(?m)^\s*" + re.escape(host) + r"\s+(\d+)\s*;", txt)
 print(m.group(1) if m else "0")
 PY
 )"
   local_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: ${host}" "http://127.0.0.1:${port}/" || echo 000)"
-  pub_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "https://${host}/" || echo 000)"
+  pub_code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 --resolve "${host}:443:127.0.0.1" "https://${host}/" || echo 000)"
   echo "${host} local:${port}→${local_code} public→${pub_code}"
 done
 
