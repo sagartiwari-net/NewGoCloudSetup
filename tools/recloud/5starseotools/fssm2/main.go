@@ -39,6 +39,23 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
+// isPanelPublicAsset covers fetches that often omit cookies (static CSS/JS/CDN).
+func isPanelPublicAsset(r *http.Request) bool {
+	dest := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")))
+	switch dest {
+	case "manifest", "image", "favicon", "style", "script", "font":
+		return true
+	}
+	p := strings.ToLower(r.URL.Path)
+	if strings.HasPrefix(p, "/_static/") || strings.HasPrefix(p, "/__static__/") || strings.HasPrefix(p, "/favicon") {
+		return true
+	}
+	if strings.HasSuffix(p, ".webmanifest") || strings.Contains(p, "__manifest") {
+		return true
+	}
+	return false
+}
+
 func handle(w http.ResponseWriter, r *http.Request) {
 	cfg := loadConfig()
 	switch r.URL.Path {
@@ -57,7 +74,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		renderAccessDeniedPage(w, cfg)
 		return
 	}
-	if usesPanelAccountMode(cfg) {
+	publicAsset := isPanelPublicAsset(r)
+	if usesPanelAccountMode(cfg) && !publicAsset {
 		if _, err := panelSessionUsername(r); err != nil {
 			if isDocumentNavigation(r) || strings.Contains(r.Header.Get("Accept"), "text/html") {
 				renderAccessDeniedPage(w, cfg)
@@ -76,13 +94,17 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	token := sessionTokenFromRequest(r)
 	var acc ToolAccount
 	if usesPanelAccountMode(cfg) {
-		loaded, err := loadPanelSessionAccount(cfg, token)
+		var err error
+		if publicAsset && token == "" {
+			acc, err = claimPanelAccount(cfg)
+		} else {
+			acc, err = loadPanelSessionAccount(cfg, token)
+		}
 		if err != nil {
 			log.Printf("[PANEL] account load failed: %v", err)
 			renderNoActiveAccountsPage(w, cfg)
 			return
 		}
-		acc = loaded
 	} else {
 		acc = loadLocalCookieAccount()
 	}
