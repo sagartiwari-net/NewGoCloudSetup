@@ -224,6 +224,10 @@ func (s *server) saveCookieLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.shareCookieFrom(body.SourceAccountID)
+	// Recloud "Use from account" must leave the follower claimable (status=active).
+	// shareCookieFrom only revives logged_out; inactive/disabled followers stay down otherwise.
+	_, _ = s.db.Exec(`UPDATE accounts SET status='active', failure_count=0, cookie_updated_at=? WHERE id=? AND TRIM(COALESCE(cookie,''))<>''`,
+		now, body.FollowerAccountID)
 	var copiedCookie, copiedAgent string
 	var copiedAgentID sql.NullInt64
 	_ = s.db.QueryRow(`SELECT COALESCE(cookie, ''), user_agent_id, COALESCE(user_agent, '') FROM accounts WHERE id=?`, body.FollowerAccountID).

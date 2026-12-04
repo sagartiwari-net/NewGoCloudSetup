@@ -55,7 +55,8 @@ func TestCookieLinkFollowsUntilStopped(t *testing.T) {
 		t.Fatalf("link status %d", link.Code)
 	}
 	cookie, ua, proxy, status := followerShare(t, db, int(followerID))
-	if cookie != "kept-cookie" || ua != "ua-source" || proxy != "socks5://keep" || status != "inactive" {
+	// Use-from-account must activate the follower so recloud claim can pick it up.
+	if cookie != "kept-cookie" || ua != "ua-source" || proxy != "socks5://keep" || status != "active" {
 		t.Fatalf("copy mismatch cookie=%q ua=%q proxy=%q status=%q", cookie, ua, proxy, status)
 	}
 
@@ -66,7 +67,7 @@ func TestCookieLinkFollowsUntilStopped(t *testing.T) {
 		t.Fatalf("save status %d", save.Code)
 	}
 	cookie, ua, proxy, status = followerShare(t, db, int(followerID))
-	if cookie != "new-cookie" || ua != "ua-source" || proxy != "socks5://keep" || status != "inactive" {
+	if cookie != "new-cookie" || ua != "ua-source" || proxy != "socks5://keep" || status != "active" {
 		t.Fatalf("fan-out mismatch cookie=%q ua=%q proxy=%q status=%q", cookie, ua, proxy, status)
 	}
 	if _, err := db.Exec(`UPDATE accounts SET status='logged_out' WHERE id=?`, followerID); err != nil {

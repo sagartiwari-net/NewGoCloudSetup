@@ -593,13 +593,13 @@ func (s *server) writeRankytoolsCookies(portal []cookieJSON) (string, error) {
 // ensure5starseotoolsJobs keeps a single Home/session job for 5StarSeoTools:
 // Storage PHPSESSID (check first, login when dead) + write the same cookie to fssm1.
 // fssm2 follows via account_cookie_links / panel cookie pool — no separate Semrush tool job.
-// Creates the credential once if missing (seooutreachteam671).
+// Credential must already exist in the panel (created once). Jobs are idempotent.
 func ensure5starseotoolsJobs(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	credID := ensure5starseotoolsCredential(db)
-	if credID <= 0 {
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='5starseotools' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
 		return
 	}
 	interval := 20
@@ -682,41 +682,17 @@ func ensure5starseotoolsJobs(db *sql.DB) {
 			log.Printf("[automation] 5starseotools cookie share %s: %v", prefix, err)
 			continue
 		}
+		// Link alone is not enough — copy fssm1 cookie onto fssm2 and force active so claim works.
+		if _, err := db.Exec(`UPDATE accounts f
+			JOIN accounts s ON s.id=?
+			SET f.cookie=s.cookie, f.status='active', f.failure_count=0, f.cookie_updated_at=?,
+			    f.user_agent_id=s.user_agent_id, f.user_agent=s.user_agent
+			WHERE f.id=? AND TRIM(COALESCE(s.cookie,''))<>''`,
+			semrushAccountID, now, followerAccountID); err != nil {
+			log.Printf("[automation] 5starseotools cookie copy %s: %v", prefix, err)
+		}
 		log.Printf("[automation] 5StarSeoTools cookie share: %s ← fssm1 account %d", prefix, semrushAccountID)
 	}
-}
-
-func ensure5starseotoolsCredential(db *sql.DB) int {
-	var credID int
-	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='5starseotools' ORDER BY id LIMIT 1`).Scan(&credID) == nil && credID > 0 {
-		return credID
-	}
-	const (
-		name     = "5StarSeoTools"
-		username = "seooutreachteam671"
-		password = "seooutreachteam671"
-	)
-	enc, err := encryptAutomation(password)
-	if err != nil {
-		log.Printf("[automation] 5starseotools credential encrypt: %v", err)
-		return 0
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
-		name, "5starseotools", username, enc, now, now)
-	if err != nil {
-		log.Printf("[automation] 5starseotools credential insert: %v", err)
-		return 0
-	}
-	id, err := res.LastInsertId()
-	if err != nil || id <= 0 {
-		if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='5starseotools' ORDER BY id LIMIT 1`).Scan(&credID) == nil {
-			return credID
-		}
-		return 0
-	}
-	log.Printf("[automation] added 5StarSeoTools credential id=%d user=%s", id, username)
-	return int(id)
 }
 
 // write5starseotoolsCookies writes the homepage portal cookie to fssm1 only.
