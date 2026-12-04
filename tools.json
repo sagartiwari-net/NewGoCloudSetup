@@ -824,6 +824,13 @@
       "fqdn": "nxsm2.upays.in"
     },
     {
+      "tool": "nnxsm2",
+      "folder": "recloud/noxtools/nxsm2",
+      "subdomain": "nnxsm2",
+      "port": 6318,
+      "fqdn": "nnxsm2.upays.in"
+    },
+    {
       "tool": "nxsm3",
       "folder": "recloud/noxtools/nxsm3",
       "subdomain": "nxsm3",
