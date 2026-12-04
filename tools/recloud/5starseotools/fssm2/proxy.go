@@ -336,7 +336,18 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 	}
 	upReq.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	if upReq.Header.Get("User-Agent") == "" {
-		upReq.Header.Set("User-Agent", "Mozilla/5.0")
+		upReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	}
+	// Drop proxy/browser hop headers — sem1 WAF returns a tiny "403 Forbidden"
+	// page when X-Forwarded-* / Sec-Fetch-* from our public host leak upstream.
+	for _, hname := range []string{
+		"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port",
+		"X-Real-IP", "Forwarded", "Via", "True-Client-IP", "CF-Connecting-IP",
+		"CF-Ray", "CF-IPCountry", "CF-Visitor", "CDN-Loop",
+		"X-Device-Fp", "X-Device-Proof",
+		"Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User",
+	} {
+		upReq.Header.Del(hname)
 	}
 
 	resp, err := upstreamClient.Do(upReq)
@@ -353,6 +364,11 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 		return
 	}
 	ct := resp.Header.Get("Content-Type")
+	if (ct == "" || strings.Contains(strings.ToLower(ct), "text/html")) &&
+		len(payload) < 8000 && bytes.Contains(bytes.ToLower(payload), []byte("403 forbidden")) {
+		log.Printf("[UP] %s %s upstream_status=%d size=%d body looks like 403 page cookie_len=%d",
+			r.Method, r.URL.Path, resp.StatusCode, len(payload), len(acc.Cookie))
+	}
 	rawLoc := resp.Header.Get("Location")
 	loc := rawLoc
 	if loc != "" {
@@ -421,7 +437,12 @@ func copyRequestHeaders(dst *http.Request, src *http.Request) {
 	for key, values := range src.Header {
 		lk := strings.ToLower(key)
 		switch lk {
-		case "cookie", "host", "content-length", "accept-encoding", "connection", "upgrade", "proxy-connection", "x-device-fp", "x-device-proof":
+		case "cookie", "host", "content-length", "accept-encoding", "connection", "upgrade", "proxy-connection",
+			"x-device-fp", "x-device-proof",
+			"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
+			"x-real-ip", "forwarded", "via", "true-client-ip",
+			"cf-connecting-ip", "cf-ray", "cf-ipcountry", "cf-visitor", "cdn-loop",
+			"sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user":
 			continue
 		}
 		for _, v := range values {
