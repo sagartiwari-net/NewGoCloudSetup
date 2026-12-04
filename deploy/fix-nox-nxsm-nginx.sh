@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
-# Force original nxsm1-5 (+ nnxsm2) hosts → their ports on upays.
-# Map alone often left $tool_port=0 → nginx 404. Buttons stay on nxsm*.upays.in.
+# Method B + pin for nxsm1-5 and nnxsm1-5 (map alone → nginx 404).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAP_SRC="${ROOT}/deploy/nginx-host-port.map.conf"
 UPAYS_VHOST="${UPAYS_VHOST:-/www/server/panel/vhost/nginx/upays.in.conf}"
 VHOST_DIR="/www/server/panel/vhost/nginx"
 
-# subdomain → port (original button hosts)
 declare -A PORTS=(
-  [nxsm1]=6310
-  [nxsm2]=6311
-  [nxsm3]=6312
-  [nxsm4]=6313
-  [nxsm5]=6314
-  [nnxsm2]=6318
+  [nxsm1]=6310  [nnxsm1]=6319
+  [nxsm2]=6311  [nnxsm2]=6318
+  [nxsm3]=6312  [nnxsm3]=6320
+  [nxsm4]=6313  [nnxsm4]=6321
+  [nxsm5]=6314  [nnxsm5]=6322
 )
+HOSTS=(nxsm1 nnxsm1 nxsm2 nnxsm2 nxsm3 nnxsm3 nxsm4 nnxsm4 nxsm5 nnxsm5)
 
 echo "=== sync map copies ==="
-grep -E 'nxsm[1-5]\.upays|nnxsm2\.upays' "$MAP_SRC" || true
+grep -E 'n+xsm[1-5]\.upays' "$MAP_SRC" || true
 for dest in \
   /www/server/panel/vhost/nginx/gt4rents-host-port.map.conf \
   /www/server/panel/vhost/nginx/nginx-host-port.map.conf \
@@ -43,19 +41,18 @@ path = pathlib.Path(sys.argv[1])
 txt = path.read_text()
 
 HOSTS = [
-    ("nxsm1", 6310),
-    ("nxsm2", 6311),
-    ("nxsm3", 6312),
-    ("nxsm4", 6313),
-    ("nxsm5", 6314),
-    ("nnxsm2", 6318),
+    ("nxsm1", 6310), ("nnxsm1", 6319),
+    ("nxsm2", 6311), ("nnxsm2", 6318),
+    ("nxsm3", 6312), ("nnxsm3", 6320),
+    ("nxsm4", 6313), ("nnxsm4", 6321),
+    ("nxsm5", 6314), ("nnxsm5", 6322),
 ]
 ifs = "\n".join(
     f"    if ($host = {h}.upays.in) {{ set $gt4_port {p}; }}\n"
     f"    if ($host = {h}.gt4rents.com) {{ set $gt4_port {p}; }}"
     for h, p in HOSTS
 )
-PIN = f"""    # gt4 nxsm pin — Semrush hosts (buttons keep nxsm*.upays.in)
+PIN = f"""    # gt4 nxsm pin — Semrush nxsm + nnxsm hosts
     set $gt4_port $tool_port;
 {ifs}
 """
@@ -94,7 +91,6 @@ for start, end in sorted(find_servers(txt), reverse=True):
         continue
     if "proxy_pass http://127.0.0.1:$tool_port" not in block and "proxy_pass http://127.0.0.1:$gt4_port" not in block:
         continue
-    # strip prior nnxsm2 / nxsm pins
     block = re.sub(r"(?m)^[ \t]*# gt4 nnxsm2 pin[^\n]*\n", "", block)
     block = re.sub(r"(?m)^[ \t]*# gt4 nxsm pin[^\n]*\n", "", block)
     block = re.sub(r"(?m)^[ \t]*set \$gt4_port \$tool_port;[ \t]*\n", "", block)
@@ -134,12 +130,12 @@ SSL_CERT=$(grep -E '^\s*ssl_certificate\s+' "${UPAYS_VHOST}" | head -1 | awk '{p
 SSL_KEY=$(grep -E '^\s*ssl_certificate_key\s+' "${UPAYS_VHOST}" | head -1 | awk '{print $2}' | tr -d ';' || true)
 
 echo "=== Method B dedicated vhosts ==="
-for sub in nxsm1 nxsm2 nxsm3 nxsm4 nxsm5 nnxsm2; do
+for sub in "${HOSTS[@]}"; do
   port="${PORTS[$sub]}"
   conf="${VHOST_DIR}/${sub}.upays.in.conf"
   {
     cat <<EOF
-# ${sub} — Method B exact name → :${port} (button URL unchanged)
+# ${sub} — Method B exact name → :${port}
 server {
     listen 80;
     listen [::]:80;
@@ -186,8 +182,8 @@ echo "== nginx -t && reload =="
 nginx -t
 nginx -s reload
 
-echo "== probe (expect dedicated + home 403, not nginx 404) =="
-for sub in nxsm1 nxsm2 nxsm3 nxsm4 nxsm5; do
+echo "== probe =="
+for sub in nnxsm1 nnxsm2 nnxsm3 nnxsm4 nnxsm5 nxsm2; do
   h="${sub}.upays.in"
   port="${PORTS[$sub]}"
   dbg="$(curl -sk --http1.1 --max-time 5 --resolve "${h}:443:127.0.0.1" "https://${h}/__gt4port" || true)"

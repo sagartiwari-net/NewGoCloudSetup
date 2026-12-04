@@ -817,6 +817,13 @@
       "fqdn": "nxsm1.upays.in"
     },
     {
+      "tool": "nnxsm1",
+      "folder": "recloud/noxtools/nxsm1",
+      "subdomain": "nnxsm1",
+      "port": 6319,
+      "fqdn": "nnxsm1.upays.in"
+    },
+    {
       "tool": "nxsm2",
       "folder": "recloud/noxtools/nxsm2",
       "subdomain": "nxsm2",
@@ -838,6 +845,13 @@
       "fqdn": "nxsm3.upays.in"
     },
     {
+      "tool": "nnxsm3",
+      "folder": "recloud/noxtools/nxsm3",
+      "subdomain": "nnxsm3",
+      "port": 6320,
+      "fqdn": "nnxsm3.upays.in"
+    },
+    {
       "tool": "nxsm4",
       "folder": "recloud/noxtools/nxsm4",
       "subdomain": "nxsm4",
@@ -845,11 +859,25 @@
       "fqdn": "nxsm4.upays.in"
     },
     {
+      "tool": "nnxsm4",
+      "folder": "recloud/noxtools/nxsm4",
+      "subdomain": "nnxsm4",
+      "port": 6321,
+      "fqdn": "nnxsm4.upays.in"
+    },
+    {
       "tool": "nxsm5",
       "folder": "recloud/noxtools/nxsm5",
       "subdomain": "nxsm5",
       "port": 6314,
       "fqdn": "nxsm5.upays.in"
+    },
+    {
+      "tool": "nnxsm5",
+      "folder": "recloud/noxtools/nxsm5",
+      "subdomain": "nnxsm5",
+      "port": 6322,
+      "fqdn": "nnxsm5.upays.in"
     },
     {
       "tool": "nxaud1",
