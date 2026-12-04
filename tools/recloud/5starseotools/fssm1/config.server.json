@@ -1,0 +1,12 @@
+{
+  "port": "6600",
+  "public_host": "fssm1.upays.in",
+  "public_scheme": "https",
+  "target_url": "https://sem1.5starseotools.com",
+  "home_path": "/home/",
+  "tool_name": "5StarSeoTools Semrush 1",
+  "panel_db": "/www/wwwroot/gt4rents.com/panel/data/panel.db",
+  "local_test_mode": false,
+  "bypass_auth": false,
+  "session_duration_minutes": 30
+}

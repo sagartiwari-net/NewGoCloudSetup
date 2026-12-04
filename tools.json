@@ -880,6 +880,20 @@
       "fqdn": "nnxsm5.upays.in"
     },
     {
+      "tool": "fssm1",
+      "folder": "recloud/5starseotools/fssm1",
+      "subdomain": "fssm1",
+      "port": 6600,
+      "fqdn": "fssm1.upays.in"
+    },
+    {
+      "tool": "fssm2",
+      "folder": "recloud/5starseotools/fssm2",
+      "subdomain": "fssm2",
+      "port": 6601,
+      "fqdn": "fssm2.upays.in"
+    },
+    {
       "tool": "nxaud1",
       "folder": "recloud/noxtools/nxaud1",
       "subdomain": "nxaud1",
