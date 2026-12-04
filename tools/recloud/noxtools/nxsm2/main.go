@@ -39,6 +39,26 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
+
+// isPanelPublicAsset covers browser fetches that often omit cookies
+// (PWA manifest, favicons). Without this, panel returns 403 access_denied
+// while local bypass_auth looks fine.
+func isPanelPublicAsset(r *http.Request) bool {
+	dest := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")))
+	switch dest {
+	case "manifest", "image", "favicon":
+		return true
+	}
+	p := strings.ToLower(r.URL.Path)
+	if strings.HasPrefix(p, "/_static/") || strings.HasPrefix(p, "/favicon") {
+		return true
+	}
+	if strings.HasSuffix(p, ".webmanifest") || strings.Contains(p, "__manifest") {
+		return true
+	}
+	return false
+}
+
 func handle(w http.ResponseWriter, r *http.Request) {
 	cfg := loadConfig()
 	switch r.URL.Path {
@@ -57,8 +77,11 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		renderAccessDeniedPage(w, cfg)
 		return
 	}
-	if usesPanelAccountMode(cfg) {
+	publicAsset := isPanelPublicAsset(r)
+	if usesPanelAccountMode(cfg) && !publicAsset {
 		if _, err := panelSessionUsername(r); err != nil {
+			hasSess := sessionTokenFromRequest(r) != ""
+			log.Printf("[REQ] %s %s dest=%s sess=%v → 403 access_denied", r.Method, r.URL.Path, r.Header.Get("Sec-Fetch-Dest"), hasSess)
 			if isDocumentNavigation(r) || strings.Contains(r.Header.Get("Accept"), "text/html") {
 				renderAccessDeniedPage(w, cfg)
 			} else {
@@ -76,13 +99,18 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	token := sessionTokenFromRequest(r)
 	var acc ToolAccount
 	if usesPanelAccountMode(cfg) {
-		loaded, err := loadPanelSessionAccount(cfg, token)
+		var err error
+		if publicAsset && token == "" {
+			// <link rel="manifest"> often omits cookies; still proxy with site cookie.
+			acc, err = claimPanelAccount(cfg)
+		} else {
+			acc, err = loadPanelSessionAccount(cfg, token)
+		}
 		if err != nil {
-			log.Printf("[PANEL] account load failed: %v", err)
+			log.Printf("[PANEL] account load failed path=%s err=%v", r.URL.Path, err)
 			renderNoActiveAccountsPage(w, cfg)
 			return
 		}
-		acc = loaded
 	} else {
 		acc = loadLocalCookieAccount()
 	}
