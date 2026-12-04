@@ -100,15 +100,11 @@ func rejectPanelDevice(w http.ResponseWriter, r *http.Request, cfg Config) bool 
 	if browserSubresource(r) {
 		return false
 	}
+	// Missing device headers: allow (Semrush SPA / workers often omit patched
+	// headers). Local bypass proves the proxy is fine; blocking here caused
+	// Domain Overview infinite loading. Still kill on PRESENT-but-wrong identity.
 	if fp == "" && proof == "" {
-		if isDocumentNavigation(r) {
-			return false
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusUnauthorized)
-		fmt.Fprintf(w, `{"error":"device_required","message":"Open this tool again from your access link."}`)
-		return true
+		return false
 	}
 	panelSess.Delete(token)
 	recordCookieShare(cfg, r, token)
