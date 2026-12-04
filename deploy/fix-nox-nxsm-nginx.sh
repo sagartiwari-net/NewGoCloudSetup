@@ -6,14 +6,15 @@ MAP_SRC="${ROOT}/deploy/nginx-host-port.map.conf"
 UPAYS_VHOST="${UPAYS_VHOST:-/www/server/panel/vhost/nginx/upays.in.conf}"
 VHOST_DIR="/www/server/panel/vhost/nginx"
 
+# Production Semrush hosts are nnxsm* (old nxsm* retired).
 declare -A PORTS=(
-  [nxsm1]=6310  [nnxsm1]=6319
-  [nxsm2]=6311  [nnxsm2]=6318
-  [nxsm3]=6312  [nnxsm3]=6320
-  [nxsm4]=6313  [nnxsm4]=6321
-  [nxsm5]=6314  [nnxsm5]=6322
+  [nnxsm1]=6319
+  [nnxsm2]=6318
+  [nnxsm3]=6320
+  [nnxsm4]=6321
+  [nnxsm5]=6322
 )
-HOSTS=(nxsm1 nnxsm1 nxsm2 nnxsm2 nxsm3 nnxsm3 nxsm4 nnxsm4 nxsm5 nnxsm5)
+HOSTS=(nnxsm1 nnxsm2 nnxsm3 nnxsm4 nnxsm5)
 
 echo "=== sync map copies ==="
 grep -E 'n+xsm[1-5]\.upays' "$MAP_SRC" || true
@@ -41,11 +42,11 @@ path = pathlib.Path(sys.argv[1])
 txt = path.read_text()
 
 HOSTS = [
-    ("nxsm1", 6310), ("nnxsm1", 6319),
-    ("nxsm2", 6311), ("nnxsm2", 6318),
-    ("nxsm3", 6312), ("nnxsm3", 6320),
-    ("nxsm4", 6313), ("nnxsm4", 6321),
-    ("nxsm5", 6314), ("nnxsm5", 6322),
+    ("nnxsm1", 6319),
+    ("nnxsm2", 6318),
+    ("nnxsm3", 6320),
+    ("nnxsm4", 6321),
+    ("nnxsm5", 6322),
 ]
 ifs = "\n".join(
     f"    if ($host = {h}.upays.in) {{ set $gt4_port {p}; }}\n"
@@ -183,7 +184,7 @@ nginx -t
 nginx -s reload
 
 echo "== probe =="
-for sub in nnxsm1 nnxsm2 nnxsm3 nnxsm4 nnxsm5 nxsm2; do
+for sub in "${HOSTS[@]}"; do
   h="${sub}.upays.in"
   port="${PORTS[$sub]}"
   dbg="$(curl -sk --http1.1 --max-time 5 --resolve "${h}:443:127.0.0.1" "https://${h}/__gt4port" || true)"
