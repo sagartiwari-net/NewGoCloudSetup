@@ -27,7 +27,7 @@ func main() {
 	if usesPanelAccountMode(cfg) {
 		ensureRecloudSite(cfg)
 	}
-	cdncache.ImmutablePrefixes = []string{"/__static__/", "/static-semrush-com/"}
+	cdncache.ImmutablePrefixes = []string{"/__static__/", "/_static/", "/static-semrush-com/", "/___sd/"}
 	cdncache.StartSweep()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handle)
@@ -47,7 +47,8 @@ func isPanelPublicAsset(r *http.Request) bool {
 		return true
 	}
 	p := strings.ToLower(r.URL.Path)
-	if strings.HasPrefix(p, "/_static/") || strings.HasPrefix(p, "/__static__/") || strings.HasPrefix(p, "/favicon") {
+	if strings.HasPrefix(p, "/_static/") || strings.HasPrefix(p, "/__static__/") ||
+		strings.HasPrefix(p, "/___sd/") || strings.HasPrefix(p, "/favicon") {
 		return true
 	}
 	if strings.HasSuffix(p, ".webmanifest") || strings.Contains(p, "__manifest") {

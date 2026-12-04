@@ -32,9 +32,11 @@ var (
 		},
 	}
 	// 5StarSeoTools gateway + Semrush CDN/app hosts.
-	fiveStarHost  = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*5starseotools\.com`)
-	semrushInHost = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*semrush\.com\.in`)
-	semrushHost   = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*semrush\.com`)
+	fiveStarHost     = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*5starseotools\.com`)
+	fiveStarProtoRel = regexp.MustCompile(`(?i)//(?:[a-z0-9-]+\.)*5starseotools\.com`)
+	semrushInHost    = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*semrush\.com\.in`)
+	semrushHost      = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*semrush\.com`)
+	cookieDomainJSON = regexp.MustCompile(`(?i)("cookie_domain"\s*:\s*")\.[^"]+(")`)
 )
 
 func publicOrigin(r *http.Request, cfg Config) string {
@@ -102,19 +104,17 @@ func rewriteText(body []byte, upstreamHost, origin string) []byte {
 	// Keep member/login portal host intact so logout 302s don't loop onto us.
 	s = strings.ReplaceAll(s, "member.5starseotools.com", "__TM_MEMBER_HOST__")
 	s = fiveStarHost.ReplaceAllString(s, origin)
+	s = fiveStarProtoRel.ReplaceAllString(s, "//"+hostOnly)
 	s = strings.ReplaceAll(s, "__TM_MEMBER_HOST__", "member.5starseotools.com")
 	s = strings.ReplaceAll(s, upstreamHost, hostOnly)
 	s = semrushInHost.ReplaceAllString(s, origin)
-	if hostIsIP(cookieDomain) {
-		s = semrushHost.ReplaceAllString(s, origin)
-		return []byte(rewriteFiveStarBrand(s))
-	}
-	s = strings.ReplaceAll(s, "member.5starseotools.com", "__TM_MEMBER_HOST__")
-	s = strings.ReplaceAll(s, ".5starseotools.com", "."+cookieDomain)
-	s = strings.ReplaceAll(s, "__TM_MEMBER_HOST__", "member.5starseotools.com")
-	s = strings.ReplaceAll(s, ".semrush.com.in", "."+cookieDomain)
 	s = semrushHost.ReplaceAllString(s, origin)
-	s = strings.ReplaceAll(s, ".semrush.com", "."+cookieDomain)
+	// NEVER blanket-replace ".semrush.com" / ".5starseotools.com" — that turns
+	// gateway paths like /___sd/static.semrush.com/... into broken hosts and
+	// only happens on real DNS public_host (local IP skips it → local looked fine).
+	if !hostIsIP(cookieDomain) {
+		s = cookieDomainJSON.ReplaceAllString(s, "${1}."+cookieDomain+"${2}")
+	}
 	return []byte(rewriteFiveStarBrand(s))
 }
 
@@ -256,7 +256,8 @@ func isCacheableStaticPath(path string) bool {
 		p = p[:i]
 	}
 	p = strings.ToLower(p)
-	if strings.HasPrefix(p, "/__static__/") || strings.HasPrefix(p, "/static-semrush-com/") {
+	if strings.HasPrefix(p, "/__static__/") || strings.HasPrefix(p, "/_static/") ||
+		strings.HasPrefix(p, "/static-semrush-com/") || strings.HasPrefix(p, "/___sd/") {
 		return true
 	}
 	for _, ext := range []string{".js", ".css", ".woff2", ".woff", ".ttf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp"} {

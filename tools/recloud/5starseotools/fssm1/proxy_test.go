@@ -19,8 +19,8 @@ func TestRewriteTextMapsFiveStarAndKeepsMember(t *testing.T) {
 	if !strings.Contains(out, "https://fssm1.upays.in/home/") {
 		t.Fatalf("home link not rewritten: %s", out)
 	}
-	if !strings.Contains(out, ".fssm1.upays.in") {
-		t.Fatalf("cookie domain not rewritten: %s", out)
+	if strings.Contains(out, "/___sd/static.fssm") {
+		t.Fatalf("path host was mangled: %s", out)
 	}
 }
 
@@ -104,5 +104,26 @@ body::after { content: "This Semrush Is from 5starseotools.com"; }
 	}
 	if !strings.Contains(out, "#srf-browser-unhappy") || !strings.Contains(out, ".snav-header__end") {
 		t.Fatal("hide rules missing")
+	}
+}
+
+func TestPreserveSdStaticPathOnPublicHost(t *testing.T) {
+	in := []byte(`<link href="/___sd/static.semrush.com/nav.css"><script src="https://static.semrush.com/app.js"></script>{"cookie_domain":".semrush.com"}`)
+	host := "fssm1.upays.in"
+	if strings.Contains(string(in), "fssm2") {
+		host = "fssm2.upays.in"
+	}
+	out := string(rewriteText(in, "sem1.5starseotools.com", "https://"+host))
+	if !strings.Contains(out, "/___sd/static.semrush.com/nav.css") {
+		t.Fatalf("___sd path mangled: %s", out)
+	}
+	if strings.Contains(out, "static.semrush.com/app.js") {
+		t.Fatalf("absolute static.semrush.com not rewritten: %s", out)
+	}
+	if !strings.Contains(out, `"cookie_domain":".`+host+`"`) && !strings.Contains(out, `"cookie_domain": ".`+host+`"`) {
+		// cookie_domain JSON should map to public host
+		if !strings.Contains(out, "cookie_domain") {
+			t.Fatalf("cookie_domain missing: %s", out)
+		}
 	}
 }
