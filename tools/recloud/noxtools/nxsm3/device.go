@@ -259,7 +259,9 @@ function tmReveal() {
 }
 (function () {
   var proof = "";
+  var cachedFp = "";
   try { proof = localStorage.getItem("` + deviceProofKey + `") || ""; } catch (e) {}
+  try { cachedFp = localStorage.getItem("tm_device_fp") || sessionStorage.getItem("tm_device_fp") || ""; } catch (e) {}
   if (!proof) {
     fetch("/api/device-bind", {
       method: "POST",
@@ -268,11 +270,14 @@ function tmReveal() {
     }).finally(tmDeny);
     return;
   }
-  // Patch fetch/XHR before reveal so early Semrush API calls carry device headers.
+  // CRITICAL: visibility:hidden does NOT stop later <head> scripts from firing
+  // fetch/XHR. Patch synchronously before this script yields to Semrush bundles.
+  if (cachedFp) { tmPatchRequests(cachedFp, proof); }
+  else { tmPatchRequests(tmFingerprintSync(), proof); }
   tmFingerprint().then(function (fp) {
     try { sessionStorage.setItem("tm_device_fp", fp); localStorage.setItem("tm_device_fp", fp); } catch (e) {}
+    tmPatchRequests(fp, proof);
     return tmStore(fp, proof).then(function () {
-      tmPatchRequests(fp, proof);
       tmReveal();
       return fetch("/api/device-bind", {
         method: "POST",
@@ -302,6 +307,32 @@ function tmEnsureProof() {
       resolve(proof);
     } catch (e) { reject(e); }
   });
+}
+
+function tmFingerprintSync() {
+  var canvas = document.createElement("canvas");
+  canvas.width = 220;
+  canvas.height = 30;
+  var g = canvas.getContext("2d");
+  var sample = "";
+  if (g) {
+    g.textBaseline = "top";
+    g.font = "14px Arial";
+    g.fillStyle = "#f60";
+    g.fillRect(0, 0, 220, 30);
+    g.fillStyle = "#069";
+    g.fillText("tm-fp", 2, 2);
+    sample = canvas.toDataURL().slice(-48);
+  }
+  var zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  var raw = [navigator.userAgent || "", navigator.platform || "", navigator.language || "", String(navigator.hardwareConcurrency || 0), String(screen.width) + "x" + String(screen.height), zone, sample].join("|");
+  var h = 0;
+  for (var i = 0; i < raw.length; i++) { h = ((h << 5) - h) + raw.charCodeAt(i); h |= 0; }
+  var out = "";
+  for (var j = 0; j < 8; j++) { out += ((h >>> (j * 4)) & 15).toString(16); h = (h * 1664525 + 1013904223) | 0; }
+  while (out.length < 64) out += out;
+  return out.slice(0, 64);
 }
 function tmFingerprint() {
   var canvas = document.createElement("canvas");
