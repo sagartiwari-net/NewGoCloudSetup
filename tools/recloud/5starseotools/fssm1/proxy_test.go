@@ -56,6 +56,12 @@ func TestRewriteSetCookieDropsDomainOnIP(t *testing.T) {
 }
 
 func TestMemberLogoutDetect(t *testing.T) {
+	if !bodyLooksLoggedOut([]byte("Access Denied.\n")) {
+		t.Fatal("plain Access Denied must count as logged out")
+	}
+	if !bodyLooksLoggedOut([]byte("All Semrush account slots are currently disabled or empty. Admin has been notified.")) {
+		t.Fatal("disabled Semrush slots must count as logged out")
+	}
 	if !isMemberLogout("https://member.5starseotools.com?return_url=https%3A%2F%2Fexample%2F") {
 		t.Fatal("expected member logout")
 	}

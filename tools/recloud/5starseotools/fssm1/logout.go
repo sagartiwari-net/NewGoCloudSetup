@@ -17,6 +17,14 @@ func isLogoutPath(path string) bool {
 
 func bodyLooksLoggedOut(body []byte) bool {
 	text := strings.ToLower(string(body))
+	// Upstream WAF / dead Semrush slot: plain "Access Denied." (text/plain, ~15 bytes).
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "access denied." || trimmed == "access denied" {
+		return true
+	}
+	if strings.Contains(text, "all semrush account slots are currently disabled") {
+		return true
+	}
 	// NoxTools gateway page: "Session expired, access again from Dashboard"
 	// Do not treat Semrush SPA console "Session expired" scripts alone as logout.
 	if strings.Contains(text, "access again from dashboard") {

@@ -86,6 +86,10 @@ func (Recipe) Login(ctx context.Context, username, password string) ([]automatio
 	if err != nil {
 		return nil, err
 	}
+	if captchaBlocked(body) {
+		log.Printf("[automation] 5starseotools login blocked by captcha page=%s", automation.Where(landed))
+		return nil, automation.At(automation.ErrRejected, landed)
+	}
 	if rejected(body) {
 		return nil, automation.At(automation.ErrRejected, landed)
 	}
@@ -430,6 +434,16 @@ func rejected(html string) bool {
 		strings.Contains(lower, "user name or password is incorrect") ||
 		strings.Contains(lower, "authentication failed") ||
 		strings.Contains(lower, "login failed")
+}
+
+func captchaBlocked(html string) bool {
+	lower := strings.ToLower(html)
+	if strings.Contains(lower, "recaptcha") || strings.Contains(lower, "g-recaptcha") ||
+		strings.Contains(lower, "hcaptcha") || strings.Contains(lower, "cf-turnstile") {
+		return true
+	}
+	// aMember may keep the login form and only enable captcha after abuse.
+	return strings.Contains(lower, "captcha") && strings.Contains(lower, "amember_login")
 }
 
 func memberBounce(pageURL string) bool {

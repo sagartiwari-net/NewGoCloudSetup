@@ -27,6 +27,9 @@ func TestFiveStarLoginAndMemberSignals(t *testing.T) {
 	if !rejected(`<div class="am-error">Invalid username or password</div>`) {
 		t.Fatal("invalid password must reject")
 	}
+	if !captchaBlocked(`<div class="g-recaptcha"></div><input name="amember_login">`) {
+		t.Fatal("recaptcha login wall must block")
+	}
 }
 
 func TestFiveStarPortalCookieSeed(t *testing.T) {
