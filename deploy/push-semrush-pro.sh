@@ -87,8 +87,8 @@ if [[ -f "${BASE}/_secrets/mysql.env" ]]; then
   "${MYSQL_CMD[@]}" -e "
 SET @sem_tool_id := (SELECT id FROM tools WHERE LOWER(name) LIKE '%semrush%' ORDER BY id ASC LIMIT 1);
 SET @sem_tool_id := COALESCE(@sem_tool_id, 1);
-INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, is_active, kind, upstream_url)
-SELECT @sem_tool_id, 'Semrush Pro', '${PRO_DOMAIN}', LOWER(REPLACE(UUID(), '-', '')), 30, '{\"credits\":50,\"per_min_limit\":10}', 1, 'auto_pool', ''
+INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, kind, upstream_url, access_slug)
+SELECT @sem_tool_id, 'Semrush Pro', '${PRO_DOMAIN}', LOWER(REPLACE(UUID(), '-', '')), 30, '{\"credits\":50,\"per_min_limit\":10}', 1, 'auto_pool', '', 'smrspro'
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM websites WHERE LOWER(TRIM(domain)) = LOWER('${PRO_DOMAIN}'));
 SELECT id, name, domain, kind, session_duration FROM websites WHERE LOWER(TRIM(domain)) = LOWER('${PRO_DOMAIN}');
