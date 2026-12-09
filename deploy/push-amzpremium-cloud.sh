@@ -29,24 +29,31 @@ if [[ -f /www/wwwroot/gt4rents.com/_secrets/mysql.env ]]; then
   set -a
   source /www/wwwroot/gt4rents.com/_secrets/mysql.env
   set +a
-  mysql -h"${GT4RENTS_MYSQL_HOST:-127.0.0.1}" -P"${GT4RENTS_MYSQL_PORT:-3306}" \
-    -u"${GT4RENTS_MYSQL_USER:-gt4rents}" -p"${GT4RENTS_MYSQL_PASSWORD}" \
-    "${GT4RENTS_MYSQL_DB:-gt4rents}" < "${ROOT}/deploy/add-amzpremium-cloud.sql"
+  for sql in add-amzpremium-cloud.sql add-amzpremium-cloud-accounts.sql; do
+    mysql -h"${GT4RENTS_MYSQL_HOST:-127.0.0.1}" -P"${GT4RENTS_MYSQL_PORT:-3306}" \
+      -u"${GT4RENTS_MYSQL_USER:-gt4rents}" -p"${GT4RENTS_MYSQL_PASSWORD}" \
+      "${GT4RENTS_MYSQL_DB:-gt4rents}" < "${ROOT}/deploy/${sql}"
+  done
   mysql -h"${GT4RENTS_MYSQL_HOST:-127.0.0.1}" -P"${GT4RENTS_MYSQL_PORT:-3306}" \
     -u"${GT4RENTS_MYSQL_USER:-gt4rents}" -p"${GT4RENTS_MYSQL_PASSWORD}" \
     "${GT4RENTS_MYSQL_DB:-gt4rents}" -e "
-SELECT w.id, w.name, w.domain, w.access_slug
+SELECT w.id, w.name, w.domain, w.access_slug,
+       (SELECT COUNT(*) FROM accounts a WHERE a.website_id = w.id) AS accounts
 FROM websites w
 WHERE w.domain LIKE '%.amzpremium.com' AND COALESCE(w.kind,'') != 'recloud'
 ORDER BY w.id;
 "
 else
-  echo "WARN: mysql.env missing — run deploy/add-amzpremium-cloud.sql manually"
+  echo "WARN: mysql.env missing — run deploy/add-amzpremium-cloud.sql and add-amzpremium-cloud-accounts.sql manually"
 fi
 
-echo "== 3. rebuild + restart selleramp (manifest + tenant allowlist for *.amzpremium.com) =="
-"${ROOT}/deploy/build-one.sh" selleramp
-"${ROOT}/deploy/start-tool.sh" selleramp
+echo "== 3. rebuild + restart cloud tools that bake extension zips per host =="
+# selleramp: manifest + tenant allowlist. helium-learning + canva: zip host follows request host (tenantPublicHost).
+for tool in selleramp helium-learning canva; do
+  echo "--- $tool ---"
+  "${ROOT}/deploy/build-one.sh" "$tool"
+  "${ROOT}/deploy/start-tool.sh" "$tool"
+done
 
 echo "== 4. verify HTTPS routing =="
 HOSTS=(hhlm cgpt ernk hlml jngl sllr zknl cnva grmm envt)

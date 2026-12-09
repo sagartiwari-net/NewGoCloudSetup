@@ -18,7 +18,8 @@ const extensionTemplateDir = "extension"
 // publicOriginFromRequest resolves the public origin/host this extension should
 // talk to. Prefers config.json public_host/scheme, falls back to request host.
 func publicOriginFromRequest(r *http.Request, cfg Config) (origin, host string) {
-	host = strings.TrimSpace(cfg.PublicHost)
+	// Bake the zip for the host nginx routed here (e.g. cnva.amzpremium.com), not only cfg.PublicHost.
+	host = strings.TrimSpace(tenantPublicHost(r, cfg))
 	if host == "" {
 		host = r.Host
 		if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {

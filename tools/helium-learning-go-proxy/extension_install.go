@@ -16,7 +16,8 @@ import (
 const extensionTemplateDir = "extension"
 
 func publicOriginFromRequest(r *http.Request, cfg Config) (origin, host string) {
-	host = strings.TrimSpace(cfg.PublicHost)
+	// Bake the zip for the host nginx routed here (e.g. hlml.amzpremium.com), not only cfg.PublicHost.
+	host = strings.TrimSpace(tenantPublicHost(r, cfg))
 	if host == "" {
 		host = r.Host
 		if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
