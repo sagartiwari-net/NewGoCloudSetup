@@ -37,7 +37,7 @@ function credentialSchema(creating: boolean) {
       password: z.string(),
     })
     .superRefine((value, ctx) => {
-      if (creating && value.provider !== "ahrefs" && value.password.trim() === "") {
+      if (creating && value.provider !== "ahrefs" && value.provider !== "chatgpt" && value.password.trim() === "") {
         ctx.addIssue({ code: "custom", path: ["password"], message: "Enter a password" })
       }
     })
@@ -269,6 +269,10 @@ function CredentialForm({
           <Input id="credential-password" type="password" autoComplete="new-password" {...form.register("password")} />
           {provider === "ahrefs" ? (
             <FieldDescription>Leave this blank. Paste the saved Ahrefs cookie on the Storage page.</FieldDescription>
+          ) : provider === "chatgpt" ? (
+            <FieldDescription>
+              Leave this blank. Create one credential per ChatGPT site so cookies stay isolated. Paste that site&apos;s cookie on Storage (or on the linked account).
+            </FieldDescription>
           ) : credential ? (
             <FieldDescription>Leave blank to keep the current password.</FieldDescription>
           ) : null}

@@ -172,6 +172,11 @@ function StorageForm({ detail, onDone }: { detail: AutomationStorageDetail; onDo
           {detail.provider === "ahrefs" ? (
             <FieldDescription>Paste the cookie array only. The job uses the user agent already saved on that account.</FieldDescription>
           ) : null}
+          {detail.provider === "chatgpt" ? (
+            <FieldDescription>
+              Paste this site&apos;s ChatGPT cookie array only. Keep a separate credential per site so AmzPremium, SeoGroupBuy, T4, and others never share cookies.
+            </FieldDescription>
+          ) : null}
           <FieldError errors={[errors.cookie]} />
         </Field>
       </FieldGroup>

@@ -454,10 +454,10 @@ function JobForm({
   const credentials = options.credentials.filter((item) => item.provider === provider)
   const jobKind = form.watch("job_kind")
   const showAccount = jobKind !== "session" && Boolean(website) && website?.kind !== "recloud"
-  const toolOnly = provider === "ahrefs" || provider === "zikaanalytics" || provider === "erank"
+  const toolOnly = provider === "ahrefs" || provider === "chatgpt" || provider === "zikaanalytics" || provider === "erank"
   const wakeSites = options.websites.filter((item) => {
     if (String(item.id) === websiteId) return false
-    if (provider === "ahrefs") return website != null && item.tool_id === website.tool_id
+    if (provider === "ahrefs" || provider === "chatgpt") return website != null && item.tool_id === website.tool_id
     return item.kind === "recloud"
   })
   const selectedWakes = form.watch("wake_website_ids")
@@ -499,8 +499,11 @@ function JobForm({
             value={provider}
             onValueChange={(value) => {
               form.setValue("provider", value, { shouldValidate: true })
-              if (value === "ahrefs" || value === "zikaanalytics" || value === "erank") {
+              if (value === "ahrefs" || value === "chatgpt" || value === "zikaanalytics" || value === "erank") {
                 form.setValue("job_kind", "tool", { shouldValidate: true })
+              }
+              if (value === "chatgpt" && !job) {
+                form.setValue("interval_minutes", 5, { shouldValidate: true })
               }
               const still = options.credentials.find(
                 (item) => String(item.id) === form.getValues("credential_id") && item.provider === value,
@@ -529,6 +532,11 @@ function JobForm({
               Create an Ahrefs credential first. Leave the password blank, then paste only the cookie array on Storage. The account already has the user agent.
             </FieldDescription>
           ) : null}
+          {provider === "chatgpt" && credentials.length === 0 ? (
+            <FieldDescription>
+              Create one ChatGPT credential per site (AmzPremium, SeoGroupBuy, T4, …). Leave the password blank, paste that site&apos;s cookie on Storage or the linked account, then point this job at that website only.
+            </FieldDescription>
+          ) : null}
         </Field>
         <Field>
           <FieldLabel htmlFor="job-kind">Job</FieldLabel>
@@ -548,7 +556,9 @@ function JobForm({
           <FieldDescription>
             {provider === "ahrefs"
               ? "Refreshes the cookie saved in Storage and writes it to the target and the Ahrefs sites you tick below."
-              : "Homepage only keeps the portal login. A tool job uses that cookie and writes one tool."}
+              : provider === "chatgpt"
+                ? "Reads the cookie from Storage or the linked account, refreshes it on chatgpt.com every few minutes, and writes it back to that same account only."
+                : "Homepage only keeps the portal login. A tool job uses that cookie and writes one tool."}
           </FieldDescription>
         </Field>
         {jobKind === "session" ? null : (
@@ -587,7 +597,9 @@ function JobForm({
           <FieldLabel htmlFor="job-interval">Interval (minutes)</FieldLabel>
           <Input id="job-interval" type="number" min={0} max={1440} {...form.register("interval_minutes", { valueAsNumber: true })} />
           <FieldDescription>
-            0 turns the timer off. Logout and Run now still run while Enabled is on. Turn Enabled off to stop the timer, logout, and Run now.
+            {provider === "chatgpt"
+              ? "Use 5 minutes so the session rotates before ChatGPT expires it (~10 min). 0 turns the timer off."
+              : "0 turns the timer off. Logout and Run now still run while Enabled is on. Turn Enabled off to stop the timer, logout, and Run now."}
           </FieldDescription>
           <FieldError errors={[errors.interval_minutes]} />
         </Field>
@@ -597,7 +609,9 @@ function JobForm({
             <FieldDescription>
               {provider === "ahrefs"
                 ? "Tick the other websites of this same Ahrefs tool. Each run writes this cookie onto their first account."
-                : "Leave this empty while this is the only job for the provider. Every matching recloud tool will wake it. Choose sites when one provider has more than one job."}
+                : provider === "chatgpt"
+                  ? "Leave empty to keep each ChatGPT site isolated. Only tick another ChatGPT site if you intentionally want the same refreshed cookie written there too."
+                  : "Leave this empty while this is the only job for the provider. Every matching recloud tool will wake it. Choose sites when one provider has more than one job."}
             </FieldDescription>
             <div className="flex max-h-48 flex-col gap-2 overflow-auto rounded-md border p-3">
               {wakeSites.map((item) => {

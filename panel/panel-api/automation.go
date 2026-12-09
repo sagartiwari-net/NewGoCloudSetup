@@ -17,6 +17,7 @@ import (
 	"panel-api/automation/ahrefs"
 	"panel-api/automation/amz"
 	"panel-api/automation/azad"
+	"panel-api/automation/chatgpt"
 	"panel-api/automation/erank"
 	"panel-api/automation/fivestar"
 	"panel-api/automation/markhor"
@@ -61,6 +62,7 @@ var (
 		"toolbaazar":         toolbaazar.Recipe{},
 		"amztoolsconsultant": amz.Recipe{},
 		"ahrefs":             ahrefs.Recipe{},
+		"chatgpt":            chatgpt.Recipe{},
 		"zikaanalytics":      zik.Recipe{},
 		"erank":              erank.Recipe{},
 		"noxtools":           noxtools.Recipe{},
@@ -71,6 +73,7 @@ var (
 		"markhor": "Markhor", "azad": "Azad", "toolbaazar": "Toolbaazar",
 		"amztoolsconsultant": "Amz Tools Consultant",
 		"ahrefs":             "Ahrefs",
+		"chatgpt":            "ChatGPT",
 		"zikaanalytics":      "ZikAnalytics",
 		"erank":              "eRank",
 		"noxtools":           "NoxTools",
@@ -929,7 +932,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" {
+	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" {
 		log.Printf("[automation] job %d credential could not be decrypted", job.ID)
 		s.failAutomation(job, errAutomationDecrypt, nil)
 		return
@@ -955,10 +958,21 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
+	if job.Provider == "chatgpt" && job.Kind != "session" {
+		if accountID <= 0 {
+			accountID = s.firstAutomationAccount(site.ID)
+		}
+		userAgent = s.readAccountUserAgent(accountID)
+	}
 	ctx = automation.WithUserAgent(ctx, userAgent)
 	stored := s.readAutomationCookies(job.CredentialID)
 	if job.Provider == "ahrefs" && !cookieNamed(stored, "BSSESSID") {
 		if fromAccount := s.readAccountCookies(accountID); cookieNamed(fromAccount, "BSSESSID") {
+			stored = fromAccount
+		}
+	}
+	if job.Provider == "chatgpt" && !cookieHasChatGPTSession(stored) {
+		if fromAccount := s.readAccountCookies(accountID); cookieHasChatGPTSession(fromAccount) {
 			stored = fromAccount
 		}
 	}
@@ -1356,6 +1370,18 @@ func cookieNamed(cookies []cookieJSON, name string) bool {
 	return false
 }
 
+func cookieHasChatGPTSession(cookies []cookieJSON) bool {
+	for _, cookie := range cookies {
+		name := strings.TrimSpace(cookie.Name)
+		if name == "__Secure-next-auth.session-token" || strings.HasPrefix(name, "__Secure-next-auth.session-token.") {
+			if strings.TrimSpace(cookie.Value) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *server) readAccountCookies(accountID int) []cookieJSON {
 	if accountID <= 0 {
 		return nil
@@ -1571,7 +1597,7 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 	if body.ID == 0 {
 		enc := ""
 		if strings.TrimSpace(body.Password) == "" {
-			if body.Provider != "ahrefs" {
+			if body.Provider != "ahrefs" && body.Provider != "chatgpt" {
 				writeErr(w, 400, "Enter a password")
 				return
 			}
@@ -1862,7 +1888,7 @@ func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
 	if body.JobKind != "session" {
 		body.JobKind = "tool"
 	}
-	if body.JobKind == "session" && (body.Provider == "ahrefs" || body.Provider == "zikaanalytics" || body.Provider == "erank") {
+	if body.JobKind == "session" && (body.Provider == "ahrefs" || body.Provider == "chatgpt" || body.Provider == "zikaanalytics" || body.Provider == "erank") {
 		writeErr(w, 400, "This provider only updates a tool")
 		return
 	}
