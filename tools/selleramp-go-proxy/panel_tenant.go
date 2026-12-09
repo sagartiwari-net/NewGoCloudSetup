@@ -39,6 +39,7 @@ func panelWebsiteSameTool(db *sql.DB, publicHost string, websiteID int) bool {
 		JOIN websites owner ON owner.tool_id = w.tool_id
 		WHERE w.id = ? AND t.name = 'SellerAmp'
 		  AND (lower(trim(owner.domain)) LIKE '%.upays.in' OR lower(trim(owner.domain)) LIKE '%.amzpremiumsoftware.com'
+		       OR lower(trim(owner.domain)) LIKE '%.amzpremium.com'
 		       OR lower(trim(owner.domain)) LIKE '%.seogbtools.com' OR lower(trim(owner.domain)) LIKE '%.gt4rents.com')`,
 		websiteID).Scan(&n)
 	return err == nil && n > 0

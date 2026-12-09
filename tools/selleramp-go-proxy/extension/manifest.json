@@ -84,6 +84,7 @@
       "*://*.seogbtools.com/*",
       "*://*.toolwaly.com/*",
       "*://*.amzpremiumsoftware.com/*",
+      "*://*.amzpremium.com/*",
       "*://*.t4toolz.com/*",
       "__SAS_PROXY_MATCH__"
     ]
