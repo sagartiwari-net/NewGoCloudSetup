@@ -145,6 +145,21 @@ func (pc *poolCache) failover(host string, failedID int, reason string) (poolAcc
 	return pr.Account, nil
 }
 
+func normalizeProxyAddr(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if strings.Contains(p, "://") {
+		return p
+	}
+	parts := strings.Split(p, ":")
+	if len(parts) == 4 {
+		return fmt.Sprintf("http://%s:%s@%s:%s", url.QueryEscape(parts[2]), url.QueryEscape(parts[3]), parts[0], parts[1])
+	}
+	return "http://" + p
+}
+
 func transportForProxy(proxyRaw string) *http.Transport {
 	tr := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -153,10 +168,7 @@ func transportForProxy(proxyRaw string) *http.Transport {
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
-	if p := strings.TrimSpace(proxyRaw); p != "" {
-		if !strings.Contains(p, "://") {
-			p = "http://" + p
-		}
+	if p := normalizeProxyAddr(proxyRaw); p != "" {
 		if pu, err := url.Parse(p); err == nil {
 			tr.Proxy = http.ProxyURL(pu)
 		}
@@ -203,10 +215,16 @@ func doUpstream(r *http.Request, bodyBytes []byte, acc poolAccount) (*http.Respo
 	}
 	for k, vals := range r.Header {
 		lk := strings.ToLower(k)
-		if lk == "host" || lk == "cookie" || lk == "accept-encoding" || lk == "connection" || lk == "content-length" {
+		if lk == "host" || lk == "cookie" || lk == "accept-encoding" || lk == "connection" || lk == "content-length" ||
+			lk == "x-real-ip" || lk == "forwarded" || lk == "via" || lk == "true-client-ip" ||
+			strings.HasPrefix(lk, "x-forwarded-") || strings.HasPrefix(lk, "cf-") || strings.HasPrefix(lk, "x-device-") {
 			continue
 		}
 		for _, v := range vals {
+			if lk == "referer" {
+				v = strings.ReplaceAll(v, "https://"+r.Host, upstreamBase)
+				v = strings.ReplaceAll(v, "http://"+r.Host, upstreamBase)
+			}
 			upReq.Header.Add(k, v)
 		}
 	}
