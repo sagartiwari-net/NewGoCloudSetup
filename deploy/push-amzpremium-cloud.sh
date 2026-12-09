@@ -56,7 +56,7 @@ for tool in selleramp heliumlearning cnva; do
 done
 
 echo "== 4. verify HTTPS routing =="
-HOSTS=(hhlm cgpt ernk hlml jngl sllr zknl cnva grmm envt)
+HOSTS=(hhlm cgpt ernk hlml jngl sas1 zknl cnva grmm envt)
 for sub in "${HOSTS[@]}"; do
   h="${sub}.amzpremium.com"
   code=$(curl -sk -o /dev/null -w '%{http_code}' --http1.1 --resolve "$h:443:127.0.0.1" "https://$h/" || true)

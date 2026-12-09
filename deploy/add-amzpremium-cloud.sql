@@ -19,7 +19,7 @@ SELECT t.id,
         UNION ALL SELECT 'eRank', 'AmzPremium eRank', 'ernk.amzpremium.com', 'ernk.upays.in', 'ampernk'
         UNION ALL SELECT 'Helium Learning', 'AmzPremium Helium Learning', 'hlml.amzpremium.com', 'hlml.upays.in', 'amphlml'
         UNION ALL SELECT 'Jungle Scout', 'AmzPremium Jungle Scout', 'jngl.amzpremium.com', 'jngl.upays.in', 'ampjngl'
-        UNION ALL SELECT 'SellerAmp', 'AmzPremium SellerAmp Cloud', 'sllr.amzpremium.com', 'sllr.upays.in', 'ampsllr'
+        UNION ALL SELECT 'SellerAmp', 'AmzPremium SellerAmp Cloud', 'sas1.amzpremium.com', 'sllr.upays.in', 'ampsllr'
         UNION ALL SELECT 'Zik Analytics', 'AmzPremium Zik Analytics', 'zknl.amzpremium.com', 'zknl.upays.in', 'ampzknl'
         UNION ALL SELECT 'Canva', 'AmzPremium Canva', 'cnva.amzpremium.com', 'cnva.upays.in', 'ampcnva'
         UNION ALL SELECT 'Grammarly', 'AmzPremium Grammarly', 'grmm.amzpremium.com', 'grmm.upays.in', 'ampgrmm'
