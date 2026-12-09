@@ -2364,7 +2364,7 @@ func patcherScript(cfg Config) string {
         if (C && C !== T) u = u.split('https://'+C).join(O+'/e-assets').split('http://'+C).join(O+'/e-assets');
         if (u.indexOf('//'+T) === 0) u = O + u.slice(('//'+T).length);
         if (C && C !== T && u.indexOf('//'+C) === 0) u = O + '/e-assets' + u.slice(('//'+C).length);
-        if (P) {
+        if (P && u.indexOf(O) !== 0) {
             u = u.split('https://'+P+'/cdn-proxy').join(O+'/e-assets');
             u = u.split('http://'+P+'/cdn-proxy').join(O+'/e-assets');
             u = u.split('https://'+P).join(O);
@@ -3267,6 +3267,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	upstreamReq.Header.Del("X-Device-Proof")
 	upstreamReq.Header.Del("X-Forwarded-For")
 	upstreamReq.Header.Del("X-Real-IP")
+	// eRank's Axios interceptor encodes window.location.host into X-Correlation-Id
+	// and rejects any non-members.erank.com host with 403 {"message":"Forbidden."}.
+	upstreamReq.Header.Del("X-Correlation-Id")
 	upstreamReq.Header.Del("Origin")
 	upstreamReq.Header.Set("Origin", cfg.TargetURL)
 	referer := cfg.TargetURL + path

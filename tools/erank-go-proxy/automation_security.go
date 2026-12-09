@@ -519,7 +519,7 @@ func buildLogoutAutomationJS(cfg Config) string {
         o.id = 'tm-logout-overlay';
         o.style.cssText = 'position:fixed;inset:0;background:#eef3f8;z-index:2147483647;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:24px;color:#0f172a;';
         o.innerHTML = '<div style="width:min(440px,92vw);background:#fff;border-radius:28px;box-shadow:0 24px 60px rgba(15,23,42,.08);padding:48px 36px 36px;text-align:center;">' +
-            '<div style="width:78px;height:78px;margin:0 auto 22px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#3b82f6 0 70deg,#e7eef8 70deg 360deg);animation:tmSpin .9s linear infinite;"><div style="width:64px;height:64px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:26px;animation:tmSpin .9s linear infinite reverse;">&#128274;</div></div>' +
+            '<div style="width:78px;height:78px;margin:0 auto 22px;border-radius:50%%;display:grid;place-items:center;background:conic-gradient(#3b82f6 0 70deg,#e7eef8 70deg 360deg);animation:tmSpin .9s linear infinite;"><div style="width:64px;height:64px;border-radius:50%%;background:#fff;display:grid;place-items:center;font-size:26px;animation:tmSpin .9s linear infinite reverse;">&#128274;</div></div>' +
             '<h1 style="font-size:28px;line-height:1.2;font-weight:800;letter-spacing:-.03em;margin:0 0 12px;">' + OVERLAY_TITLE + '</h1>' +
             '<p style="font-size:15px;color:#64748b;line-height:1.55;margin:0;">' + OVERLAY_MSG + '</p>' +
             '<p id="tm-logout-countdown" style="margin:18px 0 0;color:#94a3b8;font-size:13px;">Refreshing in ' + (REFRESH_MS/1000) + ' seconds...</p></div>';
