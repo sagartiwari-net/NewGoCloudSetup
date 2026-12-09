@@ -267,6 +267,7 @@ func ensureAutomationTables(db *sql.DB) {
 	ensureNoxtoolsJobs(db)
 	ensureRankytoolsJobs(db)
 	ensure5starseotoolsJobs(db)
+	ensureChatGPTAmzPremiumJob(db)
 	if strings.TrimSpace(os.Getenv("GT4RENTS_MYSQL_PASSWORD")) == "" {
 		return
 	}
@@ -591,6 +592,51 @@ func (s *server) writeRankytoolsCookies(portal []cookieJSON) (string, error) {
 	}
 	s.shareCookieFrom(accountID)
 	return "wrote portal cookie to " + strings.TrimSpace(site.Name), nil
+}
+
+// ensureChatGPTAmzPremiumJob seeds one isolated ChatGPT credential + tool job
+// for cht.amzpremiumsoftware.com only (never touches recloud websites).
+// Idempotent: once a ChatGPT job exists for that website, user edits stay untouched.
+func ensureChatGPTAmzPremiumJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	var websiteID int
+	if err := db.QueryRow(`SELECT id FROM websites
+		WHERE lower(domain)='cht.amzpremiumsoftware.com' AND COALESCE(kind,'') != 'recloud'
+		ORDER BY id LIMIT 1`).Scan(&websiteID); err != nil || websiteID <= 0 {
+		return
+	}
+	var existingJob int
+	if db.QueryRow(`SELECT id FROM automation_jobs WHERE provider='chatgpt' AND target_website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&existingJob) == nil && existingJob > 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	next := time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339)
+
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='chatgpt' AND lower(username)='amzpremium' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
+			"ChatGPT AmzPremium", "chatgpt", "amzpremium", "", now, now)
+		if err != nil {
+			log.Printf("[automation] chatgpt amzpremium credential: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		credID = int(id)
+	}
+	if credID <= 0 {
+		return
+	}
+	var accountID int
+	_ = db.QueryRow(`SELECT id FROM accounts WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&accountID)
+	if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+		VALUES (?,?,?,?,?,?,?,?,?,'','','',?,?, 'tool')`,
+		"ChatGPT AmzPremium", "chatgpt", credID, websiteID, accountID, 5, 1, 0, next, now, now); err != nil {
+		log.Printf("[automation] chatgpt amzpremium job: %v", err)
+		return
+	}
+	log.Printf("[automation] added ChatGPT AmzPremium job (website=%d account=%d interval=5m)", websiteID, accountID)
 }
 
 // ensure5starseotoolsJobs keeps a single Home/session job for 5StarSeoTools:
