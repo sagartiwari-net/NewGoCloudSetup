@@ -195,7 +195,7 @@ func restorePanelSession(token string) (*panelGateSession, error) {
 	var websiteID int
 	err = db.QueryRow(`SELECT s.username, s.expires_at, s.website_id FROM live_sessions s
 		JOIN websites w ON w.id = s.website_id
-		WHERE s.session_token = ? AND w.domain = ?`, token, cfg.PublicHost).Scan(&username, &expires, &websiteID)
+		WHERE s.session_token = ? AND (w.domain = ? OR w.tool_id = (SELECT tool_id FROM websites WHERE domain = ? LIMIT 1))`, token, cfg.PublicHost, cfg.PublicHost).Scan(&username, &expires, &websiteID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +222,7 @@ func panelLiveSessionExists(sessionToken string) bool {
 	var n int
 	err = db.QueryRow(`SELECT COUNT(*) FROM live_sessions s
 		JOIN websites w ON w.id = s.website_id
-		WHERE s.session_token = ? AND w.domain = ?`, sessionToken, cfg.PublicHost).Scan(&n)
+		WHERE s.session_token = ? AND (w.domain = ? OR w.tool_id = (SELECT tool_id FROM websites WHERE domain = ? LIMIT 1))`, sessionToken, cfg.PublicHost, cfg.PublicHost).Scan(&n)
 	return err == nil && n > 0
 }
 
