@@ -48,14 +48,14 @@ SELECT w.id, w.name, '["amzpremium"]'
  WHERE w.domain LIKE '%.amzpremium.com'
    AND NOT EXISTS (SELECT 1 FROM products p WHERE p.website_id = w.id);
 
--- Create 1 account row per *.amzpremium.com recloud site (needed for "Use from account" UI)
--- and copy the current cookie from the matching amzc*.upays.in account.
+-- Create 1 account row per *.amzpremium.com recloud site (needed for "Use from account" UI).
+-- Cookie pooling is left empty so you can choose the source account manually in the panel.
 INSERT INTO accounts (website_id, name, cookie, user_agent_id, user_agent, proxy_id, proxy, status, show_limit, description, automation_task_uid, automation_ingest_key, cookie_updated_at, last_used_at)
 SELECT dst.id,
        dst.name,
-       COALESCE(src_acc.cookie, ''),
+       '',
        NULL,
-       COALESCE(src_acc.user_agent, ''),
+       '',
        NULL,
        '',
        'active',
@@ -63,29 +63,9 @@ SELECT dst.id,
        '',
        '',
        '',
-       COALESCE(src_acc.cookie_updated_at, ''),
+       '',
        ''
   FROM websites dst
-  JOIN websites src ON src.domain = REPLACE(dst.domain, '.amzpremium.com', '.upays.in')
-  LEFT JOIN accounts src_acc ON src_acc.id = (
-       SELECT a2.id FROM accounts a2 WHERE a2.website_id = src.id ORDER BY a2.id ASC LIMIT 1
-  )
  WHERE dst.domain LIKE 'amzc%.amzpremium.com'
    AND dst.kind = 'recloud'
    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.website_id = dst.id);
-
--- Link each *.amzpremium.com account to its matching amzc*.upays.in account (cookie pool).
-INSERT IGNORE INTO account_cookie_links (follower_account_id, source_account_id, created_at)
-SELECT dst_acc.id,
-       src_acc.id,
-       DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ')
-  FROM websites dst
-  JOIN websites src ON src.domain = REPLACE(dst.domain, '.amzpremium.com', '.upays.in')
-  JOIN accounts dst_acc ON dst_acc.id = (
-       SELECT a1.id FROM accounts a1 WHERE a1.website_id = dst.id ORDER BY a1.id ASC LIMIT 1
-  )
-  JOIN accounts src_acc ON src_acc.id = (
-       SELECT a2.id FROM accounts a2 WHERE a2.website_id = src.id ORDER BY a2.id ASC LIMIT 1
-  )
- WHERE dst.domain LIKE 'amzc%.amzpremium.com'
-   AND dst.kind = 'recloud';
