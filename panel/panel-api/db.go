@@ -111,6 +111,7 @@ func openDB(path string) *sql.DB {
 	ensureAccessAlertSettings(db)
 	ensureAhrefsBarTables(db)
 	ensureAhrefsBarOperatorFlags(db)
+	ensureAccountPoolTable(db, false)
 	return db
 }
 
@@ -169,6 +170,7 @@ func openMySQL() *sql.DB {
 	ensureAccessAlertSettings(db)
 	ensureAhrefsBarTables(db)
 	ensureAhrefsBarOperatorFlags(db)
+	ensureAccountPoolTable(db, true)
 	return db
 }
 

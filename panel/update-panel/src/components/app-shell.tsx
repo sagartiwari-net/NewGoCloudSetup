@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { getAccountPoolAccess } from "@/lib/api/client"
 import { useTheme } from "next-themes"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -93,6 +94,7 @@ const nav: Array<{
     masterOnly?: boolean
     /** Only master + resellers with Ahrefs Bar access */
     ahrefsBarOnly?: boolean
+    autoPoolOnly?: boolean
   }>
 }> = [
   {
@@ -146,6 +148,13 @@ const nav: Array<{
       { href: "/ahrefs-bar/usage", label: "Usage", icon: ScrollTextIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/cache", label: "File cache", icon: DatabaseIcon, ahrefsBarOnly: true },
       { href: "/ahrefs-bar/download", label: "Download", icon: PackageIcon, ahrefsBarOnly: true },
+    ],
+  },
+  {
+    label: "Auto-Pool Tools",
+    items: [
+      { href: "/account-pool", label: "Pool Accounts", icon: DatabaseIcon, autoPoolOnly: true },
+      { href: "/account-pool/analytics", label: "Analytics & Logs", icon: ChartColumnIcon, autoPoolOnly: true },
     ],
   },
   {
@@ -232,6 +241,17 @@ function ShellFrame({
   const pathname = usePathname()
   const router = useRouter()
   const motionRef = useRef<HTMLDivElement>(null)
+  const [autoPoolAllowed, setAutoPoolAllowed] = useState(role === "master" || accountRole === "master")
+
+  useEffect(() => {
+    if (role === "master" || accountRole === "master") {
+      setAutoPoolAllowed(true)
+      return
+    }
+    getAccountPoolAccess()
+      .then((res) => setAutoPoolAllowed(!!res.allowed))
+      .catch(() => setAutoPoolAllowed(false))
+  }, [role, accountRole])
 
   useGSAP(
     () => {
@@ -264,9 +284,11 @@ function ShellFrame({
         <SidebarContent>
           {nav.map((group) => {
             const barOk = role === "master" || accountRole === "master" || !!ahrefsBarEnabled
+            const poolOk = role === "master" || accountRole === "master" || autoPoolAllowed
             const items = group.items.filter((item) => {
               if (item.masterOnly && role !== "master") return false
               if (item.ahrefsBarOnly && !barOk) return false
+              if (item.autoPoolOnly && !poolOk) return false
               return true
             })
             if (items.length === 0) return null

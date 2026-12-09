@@ -1324,3 +1324,145 @@ export async function downloadAhrefsBarTMCheck(): Promise<void> {
   await downloadAuthenticated("/api/ahrefs-bar/tm-check.php", "tm-check.php")
 }
 
+// --- Auto-Pool Tools ---
+export type AccountPoolItem = {
+  id: number
+  website_id: number
+  website_name: string
+  website_domain: string
+  tool_name: string
+  email: string
+  password: string
+  proxy: string
+  status: string
+  has_cookie: boolean
+  cookie_updated_at: string
+  last_error: string
+  last_used_at: string
+  cooldown_until: string
+  notes: string
+  created_at: string
+}
+
+export type AccountPoolListResp = {
+  items: AccountPoolItem[]
+  counts: Record<string, number>
+  page: number
+  page_size: number
+  total: number
+}
+
+export type AccountPoolOptionsResp = {
+  websites: { id: number; name: string; domain: string; tool_name: string }[]
+  resellers: { id: number; username: string }[]
+  is_master: boolean
+}
+
+export type AccountPoolEvent = {
+  id: number
+  website_id: number
+  website_name: string
+  website_domain: string
+  tool_name: string
+  event_type: string
+  from_email: string
+  to_email: string
+  reason: string
+  created_at: string
+}
+
+export function getAccountPoolAccess() {
+  return api<{ allowed: boolean }>("/api/account-pool/access")
+}
+
+export function listPoolWebsites() {
+  return api<{ items: { id: number; name: string; domain: string }[] }>(
+    "/api/websites/options",
+  )
+}
+
+export function getAccountPoolOptions() {
+  return api<AccountPoolOptionsResp>("/api/account-pool/options")
+}
+
+export function listAccountPool(query: {
+  website_id?: string
+  reseller_id?: string
+  tab?: string
+  q?: string
+  page?: number
+  page_size?: number
+}) {
+  return api<AccountPoolListResp>(`/api/account-pool${qs(query)}`)
+}
+
+export function saveAccountPool(body: {
+  id?: number
+  website_id: number
+  tool_name?: string
+  email: string
+  password: string
+  proxy?: string
+  notes?: string
+}) {
+  return api<{ id: number; ok: boolean }>("/api/account-pool", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function bulkAddAccountPool(body: {
+  website_id: number
+  tool_name?: string
+  proxy?: string
+  lines: string
+}) {
+  return api<{ added: number; skipped: number }>("/api/account-pool/bulk", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteAccountPool(id: number) {
+  return api<{ ok: boolean }>(`/api/account-pool?id=${id}`, { method: "DELETE" })
+}
+
+export function testAccountPool(id: number) {
+  return api<{
+    ok: boolean
+    status: string
+    user_id?: number
+    cookie_len?: number
+    message_code?: string
+    message?: string
+  }>(`/api/account-pool/${id}/test`, { method: "POST" })
+}
+
+export function switchAccountPool(body: {
+  website_id: number
+  tool_name: string
+  mark_status?: string
+  reason?: string
+}) {
+  return api<{ ok: boolean; account?: AccountPoolItem; error?: string }>(
+    "/api/account-pool/switch",
+    { method: "POST", body: JSON.stringify(body) },
+  )
+}
+
+export function getAccountPoolAnalytics(query: {
+  website_id?: string
+  reseller_id?: string
+  page?: number
+  page_size?: number
+}) {
+  return api<{
+    counts: Record<string, number>
+    events: AccountPoolEvent[]
+    page: number
+    page_size: number
+    total: number
+  }>(`/api/account-pool/analytics${qs(query)}`)
+}
+
+
