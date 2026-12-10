@@ -1571,6 +1571,7 @@ export function listSemrushOfficialPool(websiteId?: number | string) {
     auto_login_slots: number
     items: SemrushOfficialSlot[]
     websites: { id: number; name: string; domain: string }[]
+    logs?: { time: string; website_id: number; level: string; message: string }[]
   }>(`/api/semrush-official-pool${q}`)
 }
 

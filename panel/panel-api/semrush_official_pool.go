@@ -22,7 +22,43 @@ var (
 	rankySyncMu      sync.Mutex
 	rankySyncRunning = map[int]bool{}
 	rankySyncLast    = map[int]time.Time{}
+
+	smoLogsMu sync.Mutex
+	smoLogs   = []smoLogEntry{}
 )
+
+type smoLogEntry struct {
+	Time      string `json:"time"`
+	WebsiteID int    `json:"website_id"`
+	Level     string `json:"level"`
+	Message   string `json:"message"`
+}
+
+func appendSMOLog(websiteID int, level, msg string) {
+	smoLogsMu.Lock()
+	defer smoLogsMu.Unlock()
+	smoLogs = append([]smoLogEntry{{
+		Time:      time.Now().UTC().Format(time.RFC3339),
+		WebsiteID: websiteID,
+		Level:     level,
+		Message:   msg,
+	}}, smoLogs...)
+	if len(smoLogs) > 40 {
+		smoLogs = smoLogs[:40]
+	}
+}
+
+func getSMOLogs(websiteID int) []smoLogEntry {
+	smoLogsMu.Lock()
+	defer smoLogsMu.Unlock()
+	out := make([]smoLogEntry, 0, len(smoLogs))
+	for _, e := range smoLogs {
+		if websiteID <= 0 || e.WebsiteID == websiteID {
+			out = append(out, e)
+		}
+	}
+	return out
+}
 
 func ensureSemrushOfficialPoolTable(db *sql.DB, isMySQL bool) {
 	if isMySQL {
@@ -271,6 +307,7 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 	portalCookie, err := s.getRankyPortalCookieHeader(ctx)
 	if err != nil {
 		log.Printf("[semrush-official] ranky sync website=%d portal error: %v", websiteID, err)
+		appendSMOLog(websiteID, "error", fmt.Sprintf("RankyTools auth error: %v", err))
 		return 0, 0, 0, err
 	}
 
@@ -305,11 +342,14 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 		} `json:"lbs"`
 	}
 	if err := json.Unmarshal(listBody, &lbData); err != nil || !lbData.OK || len(lbData.LBs) == 0 {
+		appendSMOLog(websiteID, "error", "RankyTools _rt-lb-list failed or returned 0 LBs")
 		return 0, 0, 0, fmt.Errorf("failed to read live LB list from rankytools")
 	}
 
 	liveUIDs := map[string]bool{}
 	now := time.Now().UTC().Format(time.RFC3339)
+	skippedNoCookie := 0
+	skippedGuest := 0
 
 	for _, lb := range lbData.LBs {
 		swPayload, _ := json.Marshal(map[string]int{"lbId": lb.ID})
@@ -322,12 +362,21 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 			continue
 		}
 		swBody, _ := io.ReadAll(io.LimitReader(swResp.Body, 32*1024))
+		swCookies := swResp.Cookies()
 		swResp.Body.Close()
 		var swRes struct {
 			OK bool `json:"ok"`
 		}
 		if json.Unmarshal(swBody, &swRes) != nil || !swRes.OK {
 			continue
+		}
+
+		// Merge any cookies set by _rt-lb-switch (e.g. LB routing cookie) into the request Cookie header
+		lbCookieHdr := portalCookie
+		for _, c := range swCookies {
+			if c != nil && strings.TrimSpace(c.Name) != "" && strings.TrimSpace(c.Value) != "" {
+				lbCookieHdr += "; " + c.Name + "=" + c.Value
+			}
 		}
 
 		var phpSess, ssoJWT string
@@ -340,6 +389,7 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 				}
 			}
 		}
+		collectCookies(swCookies)
 		lbClient := &http.Client{
 			Timeout:   15 * time.Second,
 			Transport: client.Transport,
@@ -350,14 +400,17 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 				if len(via) >= 5 {
 					return http.ErrUseLastResponse
 				}
-				req.Header.Set("Cookie", portalCookie)
+				req.Header.Set("Cookie", lbCookieHdr)
 				req.Header.Set("User-Agent", ua)
 				return nil
 			},
 		}
-		for try := 0; try < 2 && (phpSess == "" || ssoJWT == ""); try++ {
-			ovReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://sr.rankytools.com/analytics/overview/", nil)
-			ovReq.Header.Set("Cookie", portalCookie)
+		for _, probePath := range []string{"/analytics/overview/", "/home/"} {
+			if phpSess != "" && ssoJWT != "" && decodeJWTUid(ssoJWT) != "" {
+				break
+			}
+			ovReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://sr.rankytools.com"+probePath, nil)
+			ovReq.Header.Set("Cookie", lbCookieHdr)
 			ovReq.Header.Set("User-Agent", ua)
 			ovResp, oerr := lbClient.Do(ovReq)
 			if oerr != nil {
@@ -368,12 +421,15 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 			collectCookies(ovResp.Cookies())
 		}
 		if phpSess == "" || ssoJWT == "" {
+			skippedNoCookie++
 			log.Printf("[semrush-official] ranky lb=%d (%s) skipped: missing PHPSESSID/SSO-JWT", lb.ID, lb.Name)
 			continue
 		}
 		uid := decodeJWTUid(ssoJWT)
 		if uid == "" {
-			uid = fmt.Sprintf("lb_%d", lb.ID)
+			skippedGuest++
+			log.Printf("[semrush-official] ranky lb=%d (%s) skipped: guest/logged-out SSO-JWT (no numeric uid)", lb.ID, lb.Name)
+			continue
 		}
 		if liveUIDs[uid] {
 			continue // Deduplicate identical Semrush account across LBs
@@ -424,7 +480,14 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 		}
 	}
 
-	log.Printf("[semrush-official] ranky sync website=%d done: live=%d added=%d updated=%d removed=%d", websiteID, len(liveUIDs), added, updated, removed)
+	log.Printf("[semrush-official] ranky sync website=%d done: total_lbs=%d live=%d added=%d updated=%d removed=%d no_cookie=%d guest=%d",
+		websiteID, len(lbData.LBs), len(liveUIDs), added, updated, removed, skippedNoCookie, skippedGuest)
+	lvl := "info"
+	if len(liveUIDs) == 0 {
+		lvl = "warn"
+	}
+	appendSMOLog(websiteID, lvl, fmt.Sprintf("RankyTools sync: %d LBs scanned -> %d live (+%d added, %d updated, -%d removed, %d no-cookie, %d guest)",
+		len(lbData.LBs), len(liveUIDs), added, updated, removed, skippedNoCookie, skippedGuest))
 	return added, updated, removed, nil
 }
 
@@ -621,11 +684,18 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	filterWid := 0
+	if widStr := strings.TrimSpace(r.URL.Query().Get("website_id")); widStr != "" && widStr != "all" {
+		if wid, err := strconv.Atoi(widStr); err == nil && wid > 0 {
+			filterWid = wid
+		}
+	}
 	writeJSON(w, 200, map[string]any{
 		"items":            items,
 		"websites":         websites,
 		"is_master":        isMaster,
 		"auto_login_slots": autoLoginSlots,
+		"logs":             getSMOLogs(filterWid),
 	})
 }
 

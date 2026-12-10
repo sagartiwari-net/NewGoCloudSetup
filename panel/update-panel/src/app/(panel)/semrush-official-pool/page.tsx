@@ -40,6 +40,7 @@ import {
 export default function SemrushOfficialPoolPage() {
   const [items, setItems] = useState<SemrushOfficialSlot[]>([])
   const [websites, setWebsites] = useState<{ id: number; name: string; domain: string }[]>([])
+  const [logs, setLogs] = useState<{ time: string; website_id: number; level: string; message: string }[]>([])
   const [websiteFilter, setWebsiteFilter] = useState<string>("all")
   const [autoLoginSlots, setAutoLoginSlots] = useState<string>("1")
   const [savingConfig, setSavingConfig] = useState(false)
@@ -105,6 +106,7 @@ export default function SemrushOfficialPoolPage() {
       const res = await listSemrushOfficialPool(websiteFilter)
       setItems(res.items || [])
       setWebsites(res.websites || [])
+      setLogs(res.logs || [])
       if (typeof res.auto_login_slots === "number") {
         setAutoLoginSlots(String(res.auto_login_slots))
       }
@@ -404,6 +406,31 @@ export default function SemrushOfficialPoolPage() {
           </TableBody>
         </Table>
       </Card>
+
+      {logs.length > 0 && (
+        <Card className="p-4">
+          <div className="mb-2 text-sm font-semibold">Recent Sync &amp; Failover Logs</div>
+          <div className="max-h-56 space-y-1.5 overflow-y-auto font-mono text-xs">
+            {logs.map((entry, idx) => (
+              <div
+                key={`${entry.time}-${idx}`}
+                className={`flex items-start gap-2 rounded px-2 py-1 ${
+                  entry.level === "error"
+                    ? "bg-red-50 text-red-700"
+                    : entry.level === "warn"
+                      ? "bg-amber-50 text-amber-800"
+                      : "bg-muted/50 text-muted-foreground"
+                }`}
+              >
+                <span className="shrink-0 opacity-75">
+                  {new Date(entry.time).toLocaleTimeString()}
+                </span>
+                <span className="break-all">{entry.message}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <FormOverlay
         open={cookieViewOpen}
