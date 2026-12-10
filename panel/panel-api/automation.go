@@ -1017,7 +1017,9 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			stored = fromAccount
 		}
 	}
-	if job.Provider == "chatgpt" && !cookieHasChatGPTSession(stored) {
+	if job.Provider == "chatgpt" {
+		// Always prefer the linked Mapped Account cookie so whenever a reseller pastes a fresh cookie
+		// in Accounts, the next automation run immediately picks it up instead of retrying an expired Storage copy.
 		if fromAccount := s.readAccountCookies(accountID); cookieHasChatGPTSession(fromAccount) {
 			stored = fromAccount
 		}
