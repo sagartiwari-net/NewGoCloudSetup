@@ -183,6 +183,65 @@ func getTransport(proxyStr string) *http.Transport {
 	return tr
 }
 
+func sanitizeSlotCookie(raw string) string {
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
+	if s == "" {
+		return ""
+	}
+	clean := func(v string) string {
+		r := strings.NewReplacer("\r", "", "\n", "", "\x00", "", "\t", " ")
+		return strings.TrimSpace(r.Replace(v))
+	}
+	parseArr := func(rawJSON []byte) string {
+		var arr []struct {
+			Name   string `json:"name"`
+			Value  any    `json:"value"`
+			Domain string `json:"domain"`
+		}
+		if json.Unmarshal(rawJSON, &arr) != nil || len(arr) == 0 {
+			return ""
+		}
+		parts := make([]string, 0, len(arr))
+		for _, c := range arr {
+			name := clean(c.Name)
+			if name == "" {
+				continue
+			}
+			dom := strings.ToLower(clean(c.Domain))
+			if dom != "" && !strings.Contains(dom, "semrush.com") {
+				continue
+			}
+			val := ""
+			if c.Value != nil {
+				val = clean(fmt.Sprint(c.Value))
+			}
+			parts = append(parts, name+"="+val)
+		}
+		return strings.Join(parts, "; ")
+	}
+	if strings.HasPrefix(s, "[") {
+		if out := parseArr([]byte(s)); out != "" {
+			return out
+		}
+	}
+	if strings.HasPrefix(s, "{") {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal([]byte(s), &obj) == nil {
+			for _, k := range []string{"cookies", "Cookies", "data"} {
+				if rawArr, ok := obj[k]; ok {
+					if out := parseArr(rawArr); out != "" {
+						return out
+					}
+				}
+			}
+		}
+	}
+	if len(s) > 7 && strings.EqualFold(s[:7], "cookie:") {
+		s = strings.TrimSpace(s[7:])
+	}
+	return clean(s)
+}
+
 func refreshSlotsFromPanel() {
 	endpoint := fmt.Sprintf("%s/api/internal/semrush-official-pool/slots?website_id=%d", strings.TrimRight(panelAPIURL, "/"), websiteID)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -221,6 +280,7 @@ func refreshSlotsFromPanel() {
 	nextMap := make(map[int]*slotRuntime, len(payload.Slots))
 	now := time.Now()
 	for _, s := range payload.Slots {
+		s.Cookie = sanitizeSlotCookie(s.Cookie)
 		if strings.TrimSpace(s.Cookie) == "" {
 			continue
 		}

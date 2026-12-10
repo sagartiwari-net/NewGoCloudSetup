@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"panel-api/automation"
 	"panel-api/automation/rankytools"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,31 +134,126 @@ func decodeJWTUid(jwtToken string) string {
 	return ""
 }
 
-// normalizeCookieInput accepts either Cookie-Editor JSON array or raw "k=v; k2=v2" header string.
+// normalizeCookieInput accepts Cookie-Editor JSON array, J2TEAM/GoAuto JSON object
+// ({"url":"...","cookies":[...]} or {"cookie":"..."}), double-encoded JSON, Netscape format,
+// or a raw "k=v; k2=v2" header string, and always returns a sanitized single-line Cookie header.
 func normalizeCookieInput(raw string) string {
-	s := strings.TrimSpace(raw)
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
 	if s == "" {
 		return ""
 	}
-	if strings.HasPrefix(s, "[") {
-		var arr []struct {
-			Name  string `json:"name"`
-			Value string `json:"value"`
+	cleanVal := func(v string) string {
+		r := strings.NewReplacer("\r", "", "\n", "", "\x00", "", "\t", " ")
+		return strings.TrimSpace(r.Replace(v))
+	}
+	// Handle double-encoded JSON string: "\"[...]\""
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		var unquoted string
+		if json.Unmarshal([]byte(s), &unquoted) == nil && strings.TrimSpace(unquoted) != "" {
+			return normalizeCookieInput(unquoted)
 		}
-		if json.Unmarshal([]byte(s), &arr) == nil && len(arr) > 0 {
-			parts := make([]string, 0, len(arr))
-			for _, c := range arr {
-				name := strings.TrimSpace(c.Name)
-				if name != "" {
-					parts = append(parts, name+"="+c.Value)
-				}
+	}
+	extractFromArray := func(items []map[string]any) string {
+		if len(items) == 0 {
+			return ""
+		}
+		type entry struct {
+			name   string
+			val    string
+			prio   int
+			order  int
+		}
+		byName := make(map[string]entry, len(items))
+		order := 0
+		for _, item := range items {
+			name := ""
+			if v, ok := item["name"]; ok {
+				name = cleanVal(fmt.Sprint(v))
+			} else if v, ok := item["Name"]; ok {
+				name = cleanVal(fmt.Sprint(v))
 			}
-			if len(parts) > 0 {
-				return strings.Join(parts, "; ")
+			if name == "" {
+				continue
+			}
+			val := ""
+			if v, ok := item["value"]; ok && v != nil {
+				val = cleanVal(fmt.Sprint(v))
+			} else if v, ok := item["Value"]; ok && v != nil {
+				val = cleanVal(fmt.Sprint(v))
+			}
+			domain := ""
+			if v, ok := item["domain"]; ok && v != nil {
+				domain = strings.ToLower(cleanVal(fmt.Sprint(v)))
+			} else if v, ok := item["Domain"]; ok && v != nil {
+				domain = strings.ToLower(cleanVal(fmt.Sprint(v)))
+			}
+			// Skip unrelated third-party domains when domain metadata is present
+			if domain != "" && !strings.Contains(domain, "semrush.com") {
+				continue
+			}
+			prio := 1
+			if domain == "www.semrush.com" || domain == ".semrush.com" || domain == "semrush.com" {
+				prio = 3
+			} else if domain == "" {
+				prio = 2
+			}
+			if prev, exists := byName[name]; !exists || prio >= prev.prio {
+				idx := order
+				if exists {
+					idx = prev.order
+				} else {
+					order++
+				}
+				byName[name] = entry{name: name, val: val, prio: prio, order: idx}
+			}
+		}
+		if len(byName) == 0 {
+			return ""
+		}
+		ordered := make([]entry, 0, len(byName))
+		for _, e := range byName {
+			ordered = append(ordered, e)
+		}
+		sort.Slice(ordered, func(i, j int) bool { return ordered[i].order < ordered[j].order })
+		parts := make([]string, 0, len(ordered))
+		for _, e := range ordered {
+			parts = append(parts, e.name+"="+e.val)
+		}
+		return strings.Join(parts, "; ")
+	}
+	if strings.HasPrefix(s, "[") {
+		var items []map[string]any
+		if json.Unmarshal([]byte(s), &items) == nil && len(items) > 0 {
+			if out := extractFromArray(items); out != "" {
+				return out
 			}
 		}
 	}
-	return s
+	if strings.HasPrefix(s, "{") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(s), &obj) == nil && len(obj) > 0 {
+			for _, key := range []string{"cookies", "Cookies", "data"} {
+				if rawArr, ok := obj[key]; ok {
+					if b, err := json.Marshal(rawArr); err == nil {
+						var items []map[string]any
+						if json.Unmarshal(b, &items) == nil && len(items) > 0 {
+							if out := extractFromArray(items); out != "" {
+								return out
+							}
+						}
+					}
+				}
+			}
+			if rawStr, ok := obj["cookie"].(string); ok && strings.TrimSpace(rawStr) != "" {
+				return normalizeCookieInput(rawStr)
+			}
+		}
+	}
+	// Strip optional leading "Cookie:" header label
+	if len(s) > 7 && strings.EqualFold(s[:7], "cookie:") {
+		s = strings.TrimSpace(s[7:])
+	}
+	return cleanVal(s)
 }
 
 func (s *server) getAutoLoginSlotLimit(websiteID int) int {
@@ -1011,6 +1107,7 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	appendSMOLog(body.WebsiteID, "warn", fmt.Sprintf("Failover slot=%d (%s): %s", body.SlotID, body.SourceType, strings.TrimSpace(body.Reason)))
 
 	// Strictly isolated failover by source_type!
 	switch {
