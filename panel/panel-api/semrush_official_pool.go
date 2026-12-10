@@ -500,7 +500,7 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	maRows, _ := s.db.Query(`SELECT a.id, a.website_id, COALESCE(w.name,''), COALESCE(w.domain,''),
-		a.name, COALESCE(a.cookie,''), COALESCE(NULLIF(a.proxy,''), COALESCE(p.url,'')), a.status, COALESCE(a.cookie_updated_at,'')
+		a.name, COALESCE(a.cookie,''), COALESCE(NULLIF(a.proxy,''), COALESCE(p.endpoint,'')), a.status, COALESCE(a.cookie_updated_at,'')
 		FROM accounts a
 		LEFT JOIN websites w ON w.id = a.website_id
 		LEFT JOIN proxies p ON p.id = a.proxy_id
@@ -868,7 +868,7 @@ func (s *server) internalSemrushOfficialSlots(w http.ResponseWriter, r *http.Req
 	}
 
 	// 2. Mapped Accounts (accounts table — supports JSON cookies & reseller proxies natively!)
-	maRows, err := s.db.Query(`SELECT a.id, a.name, COALESCE(a.cookie,''), COALESCE(NULLIF(a.proxy,''), COALESCE(p.url,'')), COALESCE(a.show_limit,1)
+	maRows, err := s.db.Query(`SELECT a.id, a.name, COALESCE(a.cookie,''), COALESCE(NULLIF(a.proxy,''), COALESCE(p.endpoint,'')), COALESCE(a.show_limit,1)
 		FROM accounts a LEFT JOIN proxies p ON p.id = a.proxy_id
 		WHERE a.website_id=? AND LOWER(a.status)='active' AND LENGTH(COALESCE(a.cookie,''))>10 AND COALESCE(a.description,'') NOT LIKE 'Active: %'
 		ORDER BY a.id ASC`, wid)
