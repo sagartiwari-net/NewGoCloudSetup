@@ -271,7 +271,7 @@ function CredentialForm({
             <FieldDescription>Leave this blank. Paste the saved Ahrefs cookie on the Storage page.</FieldDescription>
           ) : provider === "chatgpt" ? (
             <FieldDescription>
-              Leave this blank. Create one credential per ChatGPT site so cookies stay isolated. Paste that site&apos;s cookie on Storage (or on the linked account).
+              Enter your ChatGPT email &amp; password for automatic re-login when the cookie expires (or leave password blank for cookie-only refresh).
             </FieldDescription>
           ) : credential ? (
             <FieldDescription>Leave blank to keep the current password.</FieldDescription>

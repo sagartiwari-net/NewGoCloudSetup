@@ -1,14 +1,19 @@
 package chatgpt
 
-// Recipe refreshes a saved ChatGPT NextAuth cookie. It does not log in with a password.
-// Paste the cookie in Storage (or on the linked account). Each run hits /api/auth/session
-// and writes the rotated __Secure-next-auth.session-token family back.
+// Recipe refreshes a saved ChatGPT NextAuth cookie first via /api/auth/session.
+// If the cookie is logged out / expired and email+password are saved on the credential,
+// Login() performs a pure-HTTP OpenAI OAuth + Sentinel password login and returns fresh cookies.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"panel-api/automation"
 	"strings"
 	"time"
@@ -18,8 +23,14 @@ var (
 	sessionURL        = "https://chatgpt.com/api/auth/session"
 	sessionRefreshURL = "https://chatgpt.com/api/auth/session?refresh=true"
 	homeURL           = "https://chatgpt.com/"
+	csrfURL           = "https://chatgpt.com/api/auth/csrf"
+	signinURL         = "https://chatgpt.com/api/auth/signin/openai"
+	sentinelURL       = "https://sentinel.openai.com/backend-api/sentinel/req"
+	authContinueURL   = "https://auth.openai.com/api/accounts/authorize/continue"
+	authPasswordPage  = "https://auth.openai.com/log-in/password"
+	authPasswordURL   = "https://auth.openai.com/api/accounts/password/verify"
 	httpWait          = 25 * time.Second
-	defaultUserAgent  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	defaultUserAgent  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 type Recipe struct{}
@@ -32,16 +43,223 @@ func (Recipe) Check(ctx context.Context, cookies []automation.Cookie) (bool, []a
 	}
 	updated, err := refresh(ctx, cookies)
 	if err != nil {
+		if errors.Is(err, automation.ErrCookieRejected) {
+			// Cookie expired/logged out -> return false, nil so automation.go falls back to Login()
+			return false, nil, nil
+		}
 		return false, nil, err
 	}
 	if !hasSessionToken(updated) {
-		return false, nil, automation.ErrCookieRejected
+		return false, nil, nil
 	}
 	return true, updated, nil
 }
 
-func (Recipe) Login(context.Context, string, string) ([]automation.Cookie, error) {
-	return nil, automation.ErrStoredCookie
+func (Recipe) Login(ctx context.Context, email, password string) ([]automation.Cookie, error) {
+	email = strings.TrimSpace(email)
+	password = strings.TrimSpace(password)
+	if email == "" || password == "" {
+		return nil, automation.ErrStoredCookie
+	}
+	agent := strings.TrimSpace(automation.UserAgent(ctx))
+	if agent == "" {
+		agent = defaultUserAgent
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{
+		Timeout: httpWait,
+		Jar:     jar,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 12 {
+				return http.ErrUseLastResponse
+			}
+			req.Header.Set("User-Agent", agent)
+			return nil
+		},
+	}
+
+	doJSON := func(method, rawURL string, body []byte, contentType, origin, referer, sentinelToken string) (int, []byte, error) {
+		var rdr io.Reader
+		if len(body) > 0 {
+			rdr = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, rdr)
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("User-Agent", agent)
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if referer != "" {
+			req.Header.Set("Referer", referer)
+		}
+		if sentinelToken != "" {
+			req.Header.Set("openai-sentinel-token", sentinelToken)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		return resp.StatusCode, b, nil
+	}
+
+	// 1. CSRF token
+	st, b, err := doJSON(http.MethodGet, csrfURL, nil, "", "", homeURL, "")
+	if err != nil || st != http.StatusOK {
+		return nil, fmt.Errorf("chatgpt csrf failed (status=%d): %v", st, err)
+	}
+	var csrfRes struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if json.Unmarshal(b, &csrfRes) != nil || strings.TrimSpace(csrfRes.CSRFToken) == "" {
+		return nil, fmt.Errorf("chatgpt csrf token missing")
+	}
+
+	// 2. Start OAuth signin -> auth.openai.com authorize URL
+	form := url.Values{
+		"callbackUrl": {homeURL},
+		"csrfToken":   {csrfRes.CSRFToken},
+		"json":        {"true"},
+	}.Encode()
+	st, b, err = doJSON(http.MethodPost, signinURL, []byte(form), "application/x-www-form-urlencoded", "https://chatgpt.com", homeURL, "")
+	if err != nil || st != http.StatusOK {
+		return nil, fmt.Errorf("chatgpt signin init failed (status=%d): %v", st, err)
+	}
+	var signinRes struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(b, &signinRes) != nil || strings.TrimSpace(signinRes.URL) == "" {
+		return nil, fmt.Errorf("chatgpt authorize url missing")
+	}
+
+	// 3. Follow authorize URL to establish auth.openai.com session + oai-did
+	st, _, err = doJSON(http.MethodGet, signinRes.URL, nil, "", "", homeURL, "")
+	if err != nil || st >= 400 {
+		return nil, fmt.Errorf("chatgpt authorize page failed (status=%d): %v", st, err)
+	}
+
+	// Extract oai-did from auth.openai.com or chatgpt.com cookies
+	did := ""
+	for _, rawU := range []string{"https://auth.openai.com/", "https://chatgpt.com/"} {
+		if pu, perr := url.Parse(rawU); perr == nil {
+			for _, c := range jar.Cookies(pu) {
+				if c.Name == "oai-did" && strings.TrimSpace(c.Value) != "" {
+					did = strings.TrimSpace(c.Value)
+					break
+				}
+			}
+		}
+		if did != "" {
+			break
+		}
+	}
+	if did == "" {
+		did = fmt.Sprintf("oai-%d", time.Now().UnixNano())
+	}
+
+	getSentinel := func(flow string) (string, error) {
+		p, _ := json.Marshal(map[string]string{"p": "", "id": did, "flow": flow})
+		sst, sb, serr := doJSON(http.MethodPost, sentinelURL, p, "text/plain;charset=UTF-8", "https://sentinel.openai.com", "https://sentinel.openai.com/backend-api/sentinel/frame.html", "")
+		if serr != nil || sst != http.StatusOK {
+			return "", fmt.Errorf("sentinel %s failed (status=%d): %v", flow, sst, serr)
+		}
+		var sres struct {
+			Token string `json:"token"`
+		}
+		if json.Unmarshal(sb, &sres) != nil || sres.Token == "" {
+			return "", fmt.Errorf("sentinel %s token empty", flow)
+		}
+		hdr, _ := json.Marshal(map[string]string{"p": "", "t": "", "c": sres.Token, "id": did, "flow": flow})
+		return string(hdr), nil
+	}
+
+	// 4. Submit email with Sentinel token
+	s1, err := getSentinel("authorize_continue")
+	if err != nil {
+		return nil, err
+	}
+	emailBody, _ := json.Marshal(map[string]any{
+		"username": map[string]string{"value": email, "kind": "email"},
+	})
+	st, b, err = doJSON(http.MethodPost, authContinueURL, emailBody, "application/json", "https://auth.openai.com", "https://auth.openai.com/log-in", s1)
+	if err != nil || st != http.StatusOK {
+		return nil, fmt.Errorf("chatgpt email continue failed (status=%d): %v", st, err)
+	}
+
+	// 5. Visit /log-in/password + verify password with Sentinel token
+	_, _, _ = doJSON(http.MethodGet, authPasswordPage, nil, "", "", "https://auth.openai.com/log-in", "")
+	s2, err := getSentinel("password_verify")
+	if err != nil {
+		return nil, err
+	}
+	pwBody, _ := json.Marshal(map[string]string{"password": password})
+	st, b, err = doJSON(http.MethodPost, authPasswordURL, pwBody, "application/json", "https://auth.openai.com", authPasswordPage, s2)
+	if err != nil || st != http.StatusOK {
+		return nil, fmt.Errorf("chatgpt password login failed (status=%d)", st)
+	}
+	var pwRes struct {
+		ContinueURL string `json:"continue_url"`
+	}
+	if json.Unmarshal(b, &pwRes) != nil || strings.TrimSpace(pwRes.ContinueURL) == "" {
+		return nil, fmt.Errorf("chatgpt login missing continue_url")
+	}
+
+	// 6. Follow OAuth callback to chatgpt.com
+	st, _, err = doJSON(http.MethodGet, pwRes.ContinueURL, nil, "", "", authPasswordPage, "")
+	if err != nil || st >= 400 {
+		return nil, fmt.Errorf("chatgpt callback failed (status=%d): %v", st, err)
+	}
+
+	// 7. Verify /api/auth/session
+	st, b, err = doJSON(http.MethodGet, sessionURL, nil, "", "", homeURL, "")
+	if err != nil || st != http.StatusOK {
+		return nil, fmt.Errorf("chatgpt session verify failed (status=%d): %v", st, err)
+	}
+	var sessPayload struct {
+		AccessToken string `json:"accessToken"`
+		User        struct {
+			ID    string `json:"id"`
+			Email string `json:"email"`
+		} `json:"user"`
+	}
+	if json.Unmarshal(b, &sessPayload) != nil || (strings.TrimSpace(sessPayload.AccessToken) == "" && strings.TrimSpace(sessPayload.User.ID) == "") {
+		return nil, automation.ErrCookieRejected
+	}
+
+	// 8. Export chatgpt.com cookies from jar
+	uChat, _ := url.Parse(homeURL)
+	jarCookies := jar.Cookies(uChat)
+	out := make([]automation.Cookie, 0, len(jarCookies))
+	for _, hc := range jarCookies {
+		if hc == nil || strings.TrimSpace(hc.Name) == "" || hc.Value == "" {
+			continue
+		}
+		out = append(out, automation.Cookie{
+			Domain:   ".chatgpt.com",
+			HostOnly: false,
+			HTTPOnly: strings.HasPrefix(hc.Name, "__Secure-") || strings.HasPrefix(hc.Name, "__Host-") || hc.Name == "__cf_bm" || hc.Name == "_cfuvid" || hc.Name == "__cflb",
+			Name:     hc.Name,
+			Path:     "/",
+			Secure:   true,
+			Session:  false,
+			Value:    hc.Value,
+		})
+	}
+	if !hasSessionToken(out) {
+		return nil, automation.ErrCookieRejected
+	}
+	return widen(out), nil
 }
 
 func (Recipe) Capture(ctx context.Context, portal []automation.Cookie, _ string) ([]automation.Cookie, error) {
