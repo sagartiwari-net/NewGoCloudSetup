@@ -276,6 +276,9 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 
 	client := &http.Client{
 		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 		Transport: &http.Transport{
 			MaxIdleConns:        10,
 			MaxIdleConnsPerHost: 10,
@@ -327,25 +330,28 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 			continue
 		}
 
-		ovReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://sr.rankytools.com/analytics/overview/", nil)
-		ovReq.Header.Set("Cookie", portalCookie)
-		ovReq.Header.Set("User-Agent", ua)
-		ovResp, oerr := client.Do(ovReq)
-		if oerr != nil {
-			continue
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(ovResp.Body, 64*1024))
-		ovResp.Body.Close()
-
 		var phpSess, ssoJWT string
-		for _, c := range ovResp.Cookies() {
-			if c.Name == "PHPSESSID" && strings.TrimSpace(c.Value) != "" {
-				phpSess = c.Value
-			} else if c.Name == "SSO-JWT" && strings.TrimSpace(c.Value) != "" {
-				ssoJWT = c.Value
+		for try := 0; try < 2 && (phpSess == "" || ssoJWT == ""); try++ {
+			ovReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://sr.rankytools.com/analytics/overview/", nil)
+			ovReq.Header.Set("Cookie", portalCookie)
+			ovReq.Header.Set("User-Agent", ua)
+			ovResp, oerr := client.Do(ovReq)
+			if oerr != nil {
+				continue
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(ovResp.Body, 64*1024))
+			ovResp.Body.Close()
+
+			for _, c := range ovResp.Cookies() {
+				if c.Name == "PHPSESSID" && strings.TrimSpace(c.Value) != "" {
+					phpSess = c.Value
+				} else if c.Name == "SSO-JWT" && strings.TrimSpace(c.Value) != "" {
+					ssoJWT = c.Value
+				}
 			}
 		}
 		if phpSess == "" || ssoJWT == "" {
+			log.Printf("[semrush-official] ranky lb=%d (%s) skipped: missing PHPSESSID/SSO-JWT", lb.ID, lb.Name)
 			continue
 		}
 		uid := decodeJWTUid(ssoJWT)
