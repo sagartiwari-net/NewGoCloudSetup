@@ -14,6 +14,7 @@ import {
   ChartColumnIcon,
   CalendarClockIcon,
   CloudIcon,
+  LayersIcon,
   DatabaseIcon,
   FileTextIcon,
   GlobeIcon,
@@ -155,6 +156,8 @@ const nav: Array<{
     items: [
       { href: "/account-pool", label: "Pool Accounts", icon: DatabaseIcon, autoPoolOnly: true },
       { href: "/account-pool/analytics", label: "Analytics & Logs", icon: ChartColumnIcon, autoPoolOnly: true },
+      { href: "/recloud-pool", label: "Recloud Pool", icon: CloudIcon, autoPoolOnly: true },
+      { href: "/semrush-official-pool", label: "Semrush Official Pool", icon: LayersIcon, masterOnly: true },
     ],
   },
   {

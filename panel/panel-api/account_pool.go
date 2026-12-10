@@ -57,6 +57,12 @@ func (s *server) listRotationProxies(websiteID int, accountProxy string) []strin
 	// Strictly isolate proxies to the reseller who owns this website!
 	var ownerOpID int
 	_ = s.db.QueryRow(`SELECT operator_id FROM operator_websites WHERE website_id=? LIMIT 1`, websiteID).Scan(&ownerOpID)
+	isResellerOwned := false
+	if ownerOpID > 0 {
+		var role string
+		_ = s.db.QueryRow(`SELECT LOWER(COALESCE(role,'')) FROM operators WHERE id=?`, ownerOpID).Scan(&role)
+		isResellerOwned = (role != "master")
+	}
 	var rows *sql.Rows
 	var err error
 	if ownerOpID > 0 {
@@ -75,19 +81,32 @@ func (s *server) listRotationProxies(websiteID int, accountProxy string) []strin
 		}
 		rows.Close()
 	}
-	// Fallback to direct IP last
-	add("")
+	// Strict reseller proxy enforcement: resellers NEVER fall back to direct VPS IP!
+	if !isResellerOwned {
+		add("")
+	}
 	return out
 }
+
+var semrushLoginSem = make(chan struct{}, 3)
 
 // semrushLoginWithRotation tries each non-cooled-down proxy (HTTP/HTTPS/SOCKS5) in order.
 // If a proxy hits recaptcha or network/proxy error, that IP is cooled down for 10 min
 // and the next proxy is tried immediately for the SAME account.
 func (s *server) semrushLoginWithRotation(websiteID int, email, password, accountProxy string) (semrushLoginResult, string, error) {
+	semrushLoginSem <- struct{}{}
+	defer func() { <-semrushLoginSem }()
+
 	candidates := s.listRotationProxies(websiteID, accountProxy)
+	if len(candidates) == 0 {
+		msg := "No active proxy configured — add an active proxy first (direct server IP login disabled)"
+		go s.notifyPoolStatus(websiteID, "no_proxy", email, "", msg)
+		return semrushLoginResult{NextStatus: "standby", Message: msg}, "", fmt.Errorf("%s", msg)
+	}
 	var lastRes semrushLoginResult
 	var lastErr error
 	triedAny := false
+	allProxyFailures := true
 	for _, p := range candidates {
 		if isProxyInCooldown(p) {
 			continue
@@ -103,10 +122,18 @@ func (s *server) semrushLoginWithRotation(websiteID int, email, password, accoun
 			continue
 		}
 		// Account-level error (disabled, bad_creds) — no need to try other proxies.
+		allProxyFailures = false
 		return res, p, err
 	}
 	if !triedAny {
-		return semrushLoginResult{NextStatus: "cooldown", Message: "All login proxies/IPs are in 10m cooldown"}, "", fmt.Errorf("all proxies in cooldown")
+		msg := "All saved proxies are in 10m cooldown (failed/captcha) — please update your proxy"
+		go s.notifyPoolStatus(websiteID, "proxy_failed", email, "", msg)
+		return semrushLoginResult{NextStatus: "standby", Message: msg}, "", fmt.Errorf("%s", msg)
+	}
+	if allProxyFailures {
+		msg := "All saved proxies failed/not working (" + strings.TrimSpace(lastRes.Message) + ") — please update your proxy"
+		go s.notifyPoolStatus(websiteID, "proxy_failed", email, "", msg)
+		return semrushLoginResult{NextStatus: "standby", Message: msg}, "", fmt.Errorf("%s", msg)
 	}
 	return lastRes, "", lastErr
 }
@@ -448,6 +475,9 @@ func (s *server) saveAccountPool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id, _ := res.LastInsertId()
+		if strings.EqualFold(body.ToolName, "semrush") {
+			go s.autoWakeAccountPool(body.WebsiteID)
+		}
 		writeJSON(w, 200, map[string]any{"id": id, "ok": true})
 		return
 	}
@@ -523,6 +553,9 @@ func (s *server) bulkAddAccountPool(w http.ResponseWriter, r *http.Request) {
 		} else {
 			skipped++
 		}
+	}
+	if added > 0 && strings.EqualFold(body.ToolName, "semrush") {
+		go s.autoWakeAccountPool(body.WebsiteID)
 	}
 	writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped})
 }
@@ -760,6 +793,30 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 	return poolActiveAccount{}, attempts, fmt.Errorf("no working standby semrush accounts left for website_id=%d", websiteID)
 }
 
+func (s *server) autoWakeAccountPool(websiteID int) {
+	if websiteID <= 0 {
+		return
+	}
+	targetActive := s.getAutoLoginSlotLimit(websiteID)
+	if targetActive <= 0 {
+		return
+	}
+	var activeCount int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(cookie)>0`, websiteID).Scan(&activeCount)
+	if activeCount < targetActive {
+		if _, _, err := s.activateNextSemrushPool(websiteID, 0, "", "auto_wake_on_add"); err != nil {
+			fmt.Printf("[account-pool] auto-wake website=%d: %v\n", websiteID, err)
+		}
+		return
+	}
+	// Already have an active account — pre-warm 1 standby if none is warm yet
+	var warmStandby int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='standby' AND LENGTH(cookie)>0`, websiteID).Scan(&warmStandby)
+	if warmStandby == 0 {
+		s.prewarmNextStandby(websiteID)
+	}
+}
+
 func (s *server) prewarmNextStandby(websiteID int) {
 	var id int
 	var email, password, proxy string
@@ -798,6 +855,18 @@ func (s *server) notifyPoolStatus(websiteID int, evType, fromEmail, toEmail, rea
 
 	var text string
 	switch {
+	case evType == "no_proxy":
+		if !shouldSendPoolAlert(fmt.Sprintf("no_proxy:%d", websiteID), 15*time.Minute) {
+			return
+		}
+		text = fmt.Sprintf("⚠️ [Auto-Pool] %s\nNo active proxy configured!\nDirect server IP login is disabled for resellers.\nFix: Add an active proxy in Proxy Manager to auto-login.\nStandby Waiting: %d",
+			siteName, standbyCount)
+	case evType == "proxy_failed":
+		if !shouldSendPoolAlert(fmt.Sprintf("proxy_failed:%d", websiteID), 15*time.Minute) {
+			return
+		}
+		text = fmt.Sprintf("🛑 [Auto-Pool] %s\nAll saved proxies failed/not working while logging in %s.\nReason: %s\nFix: Update your proxy in Proxy Manager. Standby accounts kept SAFE (%d).",
+			siteName, fromEmail, reason, standbyCount)
 	case evType == "exhausted":
 		if !shouldSendPoolAlert(fmt.Sprintf("exhausted:%d", websiteID), 30*time.Minute) {
 			return

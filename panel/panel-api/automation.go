@@ -961,6 +961,13 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			s.failAutomation(job, errAutomationUpstream, nil)
 			return
 		}
+		if site.Kind == "recloud_pool" && strings.TrimSpace(site.Upstream) == "" {
+			var slotUpstream string
+			_ = s.db.QueryRow(`SELECT upstream_url FROM recloud_pool_slots WHERE automation_job_id=? ORDER BY id ASC LIMIT 1`, job.ID).Scan(&slotUpstream)
+			if strings.TrimSpace(slotUpstream) != "" {
+				site.Upstream = strings.TrimSpace(slotUpstream)
+			}
+		}
 	}
 	var username, passwordEnc string
 	err := s.db.QueryRow(`SELECT username, password_enc FROM automation_credentials WHERE id=?`, job.CredentialID).Scan(&username, &passwordEnc)
@@ -1110,13 +1117,26 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		s.failAutomation(job, errAutomationLoginPage, append(secrets, cookieValues(tool)...))
 		return
 	}
-	accountID, err = s.writeAutomationAccountCookie(site, accountID, raw)
-	if err != nil {
-		s.failAutomation(job, errAutomationLoginPage, append(secrets, raw))
-		return
+	poolUpdated := s.writeRecloudPoolCookiesForJob(job.ID, raw)
+	var message string
+	if site.Kind == "recloud_pool" {
+		if poolUpdated == 0 {
+			s.failAutomation(job, errAutomationUpstream, append(secrets, raw))
+			return
+		}
+		message = "updated " + strconv.Itoa(poolUpdated) + " recloud pool slot(s)"
+	} else {
+		accountID, err = s.writeAutomationAccountCookie(site, accountID, raw)
+		if err != nil {
+			s.failAutomation(job, errAutomationLoginPage, append(secrets, raw))
+			return
+		}
+		s.shareCookieFrom(accountID)
+		message = "wrote cookie to " + strings.TrimSpace(site.Name)
+		if poolUpdated > 0 {
+			message = message + "; updated " + strconv.Itoa(poolUpdated) + " recloud pool slot(s)"
+		}
 	}
-	s.shareCookieFrom(accountID)
-	message := "wrote cookie to " + strings.TrimSpace(site.Name)
 	s.writeAutomationLog(job, "info", message, append(secrets, raw))
 	if job.Provider == "ahrefs" {
 		if extra := s.writeAhrefsCopies(job, site, raw, recipe.PortalHost()); extra != "" {
@@ -1351,6 +1371,7 @@ func (s *server) failAutomation(job automationJobRow, err error, secrets []strin
 	triggerAt := automationTriggerStamp(s.db, job.ID, stamp)
 	_, _ = s.db.Exec(`UPDATE automation_jobs SET last_run_at=?, last_result='failed', last_reason=?, next_run_at=?, run_requested=0, running=0, run_cause='', wake_website_id=0, last_trigger_at=?, updated_at=? WHERE id=?`,
 		stamp, reason, next, triggerAt, stamp, job.ID)
+	s.markRecloudPoolSlotsFailedForJob(job, err, reason)
 	log.Printf("[automation] job %d failed: %s", job.ID, reason)
 }
 
@@ -1690,6 +1711,10 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	// Fresh credential updated -> clear stale portal cookies and re-enable any blocked recloud pool slots linked to this credential
+	_, _ = s.db.Exec(`DELETE FROM automation_storage WHERE credential_id=?`, body.ID)
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='healthy', last_error='', cooldown_until=''
+		WHERE status='down' AND automation_job_id IN (SELECT id FROM automation_jobs WHERE credential_id=?)`, body.ID)
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 
@@ -1953,7 +1978,7 @@ func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.JobKind == "session" || site.Kind == "recloud" {
+	if body.JobKind == "session" || site.Kind == "recloud" || site.Kind == "recloud_pool" {
 		body.TargetAccountID = 0
 	} else {
 		var accountWebsite int

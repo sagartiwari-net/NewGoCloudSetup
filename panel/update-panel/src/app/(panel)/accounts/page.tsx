@@ -49,7 +49,7 @@ export default function AccountsPage() {
   const { data, loading, reload } = useResource(
     `${session?.role ?? "none"}-${page}-${pageSize}-${query}-${websiteFilter}`,
     async () => {
-      const [accounts, websites] = await Promise.all([
+      const [accounts, rawWebsites] = await Promise.all([
         listAccounts({
           page,
           pageSize,
@@ -58,6 +58,7 @@ export default function AccountsPage() {
         }),
         listAccountWebsites(),
       ])
+      const websites = rawWebsites.filter((w) => !w.name.toLowerCase().includes("recloud pool"))
       return { accounts, websites }
     },
   )

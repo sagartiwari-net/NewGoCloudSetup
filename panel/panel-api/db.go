@@ -112,6 +112,8 @@ func openDB(path string) *sql.DB {
 	ensureAhrefsBarTables(db)
 	ensureAhrefsBarOperatorFlags(db)
 	ensureAccountPoolTable(db, false)
+	ensureRecloudPoolTable(db, false)
+	ensureSemrushOfficialPoolTable(db, false)
 	return db
 }
 
@@ -171,6 +173,8 @@ func openMySQL() *sql.DB {
 	ensureAhrefsBarTables(db)
 	ensureAhrefsBarOperatorFlags(db)
 	ensureAccountPoolTable(db, true)
+	ensureRecloudPoolTable(db, true)
+	ensureSemrushOfficialPoolTable(db, true)
 	return db
 }
 

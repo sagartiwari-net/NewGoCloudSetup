@@ -286,7 +286,11 @@ func azadRejected(html string) bool {
 	lower := strings.ToLower(html)
 	return strings.Contains(lower, "user name or password is incorrect") ||
 		strings.Contains(lower, "username or password is incorrect") ||
-		strings.Contains(lower, "invalid username or password")
+		strings.Contains(lower, "invalid username or password") ||
+		strings.Contains(lower, "authentication problem") ||
+		strings.Contains(lower, "contact website administrator") ||
+		strings.Contains(lower, "account is disabled") ||
+		strings.Contains(lower, "account has been disabled")
 }
 
 func azadShowsLogin(html, pageURL string) bool {

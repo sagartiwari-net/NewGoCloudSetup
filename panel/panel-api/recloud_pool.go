@@ -1,0 +1,844 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"panel-api/automation"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	recloudAutoMu       sync.Mutex
+	recloudAutoInFlight = map[int]bool{}
+)
+
+func ensureRecloudPoolTable(db *sql.DB, isMySQL bool) {
+	if isMySQL {
+		_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS recloud_pool_slots (
+			id INT PRIMARY KEY AUTO_INCREMENT,
+			website_id INT NOT NULL DEFAULT 0,
+			label VARCHAR(120) NOT NULL DEFAULT '',
+			upstream_url VARCHAR(512) NOT NULL DEFAULT '',
+			cookie MEDIUMTEXT NOT NULL,
+			proxy VARCHAR(255) NOT NULL DEFAULT '',
+			automation_job_id INT NOT NULL DEFAULT 0,
+			status VARCHAR(32) NOT NULL DEFAULT 'healthy',
+			last_error TEXT NOT NULL,
+			active_users INT NOT NULL DEFAULT 0,
+			cooldown_until VARCHAR(64) NOT NULL DEFAULT '',
+			last_checked_at VARCHAR(64) NOT NULL DEFAULT '',
+			created_at VARCHAR(64) NOT NULL DEFAULT '',
+			INDEX idx_rcp_site_status (website_id, status)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+		_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN cooldown_until VARCHAR(64) NOT NULL DEFAULT ''`)
+		_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_group VARCHAR(64) NOT NULL DEFAULT ''`)
+		_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_source_id INT NOT NULL DEFAULT 0`)
+		return
+	}
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS recloud_pool_slots (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		website_id INTEGER NOT NULL DEFAULT 0,
+		label TEXT NOT NULL DEFAULT '',
+		upstream_url TEXT NOT NULL DEFAULT '',
+		cookie TEXT NOT NULL DEFAULT '',
+		proxy TEXT NOT NULL DEFAULT '',
+		automation_job_id INTEGER NOT NULL DEFAULT 0,
+		pool_group TEXT NOT NULL DEFAULT '',
+		pool_source_id INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL DEFAULT 'healthy',
+		last_error TEXT NOT NULL DEFAULT '',
+		active_users INTEGER NOT NULL DEFAULT 0,
+		cooldown_until TEXT NOT NULL DEFAULT '',
+		last_checked_at TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT ''
+	)`)
+	_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN cooldown_until TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_group TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_source_id INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_rcp_site_status ON recloud_pool_slots(website_id, status)`)
+}
+
+func normalizeUpstreamURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		u = "https://" + u
+	}
+	return strings.TrimRight(u, "/")
+}
+
+func (s *server) listRecloudPool(w http.ResponseWriter, r *http.Request) {
+	op, ok := s.auth(w, r)
+	if !ok {
+		return
+	}
+	where, args := s.scope(op, "rp.website_id")
+	if widStr := strings.TrimSpace(r.URL.Query().Get("website_id")); widStr != "" && widStr != "all" {
+		if wid, err := strconv.Atoi(widStr); err == nil && wid > 0 {
+			where += " AND rp.website_id = ?"
+			args = append(args, wid)
+		}
+	}
+	rows, err := s.db.Query(`SELECT rp.id, rp.website_id, COALESCE(w.name,''), COALESCE(w.domain,''),
+		rp.label, rp.upstream_url, LENGTH(COALESCE(rp.cookie,'')), rp.proxy, rp.automation_job_id,
+		COALESCE(rp.pool_group,''), COALESCE(rp.pool_source_id,0), COALESCE(src.label,''),
+		(SELECT COUNT(*) FROM recloud_pool_slots c WHERE c.pool_source_id = rp.id),
+		rp.status, rp.last_error, rp.active_users, COALESCE(rp.cooldown_until,''), rp.last_checked_at, rp.created_at
+		FROM recloud_pool_slots rp
+		LEFT JOIN websites w ON w.id = rp.website_id
+		LEFT JOIN recloud_pool_slots src ON src.id = rp.pool_source_id
+		WHERE `+where+` ORDER BY rp.website_id ASC, rp.id ASC`, args...)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	items := []map[string]any{}
+	for rows.Next() {
+		var id, wid, cookieLen, jobID, poolSourceID, pooledCount, activeUsers int
+		var wName, wDomain, label, upURL, proxy, poolGroup, poolSourceLabel, status, lastErr, cooldownUntil, lastChecked, createdAt string
+		if rows.Scan(&id, &wid, &wName, &wDomain, &label, &upURL, &cookieLen, &proxy, &jobID, &poolGroup, &poolSourceID, &poolSourceLabel, &pooledCount, &status, &lastErr, &activeUsers, &cooldownUntil, &lastChecked, &createdAt) == nil {
+			items = append(items, map[string]any{
+				"id":                id,
+				"website_id":        wid,
+				"website_name":      wName,
+				"website_domain":    wDomain,
+				"label":             label,
+				"upstream_url":      upURL,
+				"has_cookie":        cookieLen > 10,
+				"cookie_len":        cookieLen,
+				"proxy":             proxy,
+				"automation_job_id": jobID,
+				"pool_group":        poolGroup,
+				"pool_source_id":    poolSourceID,
+				"pool_source_label": poolSourceLabel,
+				"pooled_count":      pooledCount,
+				"status":            status,
+				"last_error":        lastErr,
+				"active_users":      activeUsers,
+				"cooldown_until":    cooldownUntil,
+				"last_checked_at":   lastChecked,
+				"created_at":        createdAt,
+			})
+		}
+	}
+	rows.Close()
+	// Also return recloud_pool websites for dropdown
+	wWhere, wArgs := s.scope(op, "id")
+	wWhere += ` AND (LOWER(COALESCE(kind,'')) = 'recloud_pool' OR EXISTS (SELECT 1 FROM recloud_pool_slots rp WHERE rp.website_id = websites.id))`
+	wRows, _ := s.db.Query(`SELECT id, name, domain FROM websites WHERE `+wWhere+` ORDER BY name ASC`, wArgs...)
+	websites := []map[string]any{}
+	if wRows != nil {
+		for wRows.Next() {
+			var id int
+			var name, dom string
+			if wRows.Scan(&id, &name, &dom) == nil {
+				websites = append(websites, map[string]any{"id": id, "name": name, "domain": dom})
+			}
+		}
+		wRows.Close()
+	}
+	// Also return automation tool jobs for linking dropdown
+	s.ensureAutomationTables()
+	jRows, _ := s.db.Query(`SELECT id, name, provider, COALESCE(job_kind,'tool'), interval_minutes, enabled FROM automation_jobs WHERE COALESCE(job_kind,'tool')='tool' ORDER BY name ASC`)
+	autoJobs := []map[string]any{}
+	if jRows != nil {
+		for jRows.Next() {
+			var jid, iv, en int
+			var jname, jprov, jkind string
+			if jRows.Scan(&jid, &jname, &jprov, &jkind, &iv, &en) == nil {
+				autoJobs = append(autoJobs, map[string]any{
+					"id":               jid,
+					"name":             jname,
+					"provider":         jprov,
+					"job_kind":         jkind,
+					"interval_minutes": iv,
+					"enabled":          en == 1,
+				})
+			}
+		}
+		jRows.Close()
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "websites": websites, "automation_jobs": autoJobs})
+}
+
+func (s *server) saveRecloudPoolSlot(w http.ResponseWriter, r *http.Request) {
+	op, ok := s.auth(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		ID              int    `json:"id"`
+		WebsiteID       int    `json:"website_id"`
+		Label           string `json:"label"`
+		UpstreamURL     string `json:"upstream_url"`
+		Cookie          string `json:"cookie"`
+		Proxy           string `json:"proxy"`
+		AutomationJobID int    `json:"automation_job_id"`
+		PoolGroup       string `json:"pool_group"`
+		PoolSourceID    int    `json:"pool_source_id"`
+		Status          string `json:"status"`
+	}
+	if err := readBody(r, &body); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	if body.WebsiteID <= 0 || !s.canAccessPoolWebsite(op, body.WebsiteID) {
+		writeErr(w, 403, "invalid or forbidden website_id")
+		return
+	}
+	upURL := normalizeUpstreamURL(body.UpstreamURL)
+	if upURL == "" {
+		writeErr(w, 400, "upstream_url is required")
+		return
+	}
+	label := strings.TrimSpace(body.Label)
+	if label == "" {
+		label = upURL
+	}
+	status := strings.TrimSpace(body.Status)
+	if status == "" {
+		status = "healthy"
+	}
+	poolGroup := strings.TrimSpace(body.PoolGroup)
+	poolSourceID := body.PoolSourceID
+	if poolSourceID == body.ID {
+		poolSourceID = 0
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if body.ID > 0 {
+		cookieToSave := strings.TrimSpace(body.Cookie)
+		if cookieToSave == "" && poolSourceID > 0 {
+			// Immediately inherit current cookie from the selected pool source server
+			_ = s.db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=? AND website_id=?`, poolSourceID, body.WebsiteID).Scan(&cookieToSave)
+		}
+		if cookieToSave != "" {
+			_, err := s.db.Exec(`UPDATE recloud_pool_slots SET label=?, upstream_url=?, cookie=?, proxy=?, automation_job_id=?, pool_group=?, pool_source_id=?, status='healthy', last_error='', cooldown_until='', last_checked_at=? WHERE id=? AND website_id=?`,
+				label, upURL, cookieToSave, strings.TrimSpace(body.Proxy), body.AutomationJobID, poolGroup, poolSourceID, now, body.ID, body.WebsiteID)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+			// Propagate fresh cookie to all servers pooled to this server
+			_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET cookie=?, status='healthy', last_error='', cooldown_until='', last_checked_at=? WHERE website_id=? AND pool_source_id=?`,
+				cookieToSave, now, body.WebsiteID, body.ID)
+		} else {
+			_, err := s.db.Exec(`UPDATE recloud_pool_slots SET label=?, upstream_url=?, proxy=?, automation_job_id=?, pool_group=?, pool_source_id=?, status=?, last_error=CASE WHEN ?='healthy' THEN '' ELSE last_error END, last_checked_at=? WHERE id=? AND website_id=?`,
+				label, upURL, strings.TrimSpace(body.Proxy), body.AutomationJobID, poolGroup, poolSourceID, status, status, now, body.ID, body.WebsiteID)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "id": body.ID})
+		return
+	}
+	cookieToSave := strings.TrimSpace(body.Cookie)
+	if cookieToSave == "" && poolSourceID > 0 {
+		_ = s.db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=? AND website_id=?`, poolSourceID, body.WebsiteID).Scan(&cookieToSave)
+	}
+	res, err := s.db.Exec(`INSERT INTO recloud_pool_slots (website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,'',0,?,?)`,
+		body.WebsiteID, label, upURL, cookieToSave, strings.TrimSpace(body.Proxy), body.AutomationJobID, poolGroup, poolSourceID, status, now, now)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	id64, _ := res.LastInsertId()
+	writeJSON(w, 200, map[string]any{"ok": true, "id": id64})
+}
+
+func (s *server) getRecloudPoolSlotCookie(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.master(w, r); !ok {
+		return
+	}
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	if id <= 0 {
+		writeErr(w, 400, "invalid id")
+		return
+	}
+	var cookie string
+	if err := s.db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=?`, id).Scan(&cookie); err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "cookie": cookie})
+}
+
+func (s *server) deleteRecloudPoolSlot(w http.ResponseWriter, r *http.Request) {
+	op, ok := s.auth(w, r)
+	if !ok {
+		return
+	}
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	if id <= 0 {
+		writeErr(w, 400, "invalid id")
+		return
+	}
+	var wid int
+	if err := s.db.QueryRow(`SELECT website_id FROM recloud_pool_slots WHERE id=?`, id).Scan(&wid); err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	if !s.canAccessPoolWebsite(op, wid) {
+		writeErr(w, 403, "forbidden")
+		return
+	}
+	var pooledCount int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM recloud_pool_slots WHERE pool_source_id=?`, id).Scan(&pooledCount)
+	if pooledCount > 0 {
+		writeErr(w, 400, fmt.Sprintf("Cannot delete: %d other server(s) share cookies from this server. Unlink them first.", pooledCount))
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM recloud_pool_slots WHERE id=?`, id)
+	s.renumberRecloudPoolLabels(wid)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *server) renumberRecloudPoolLabels(websiteID int) {
+	rows, err := s.db.Query(`SELECT id, label FROM recloud_pool_slots WHERE website_id=? ORDER BY id ASC`, websiteID)
+	if err != nil {
+		return
+	}
+	type pair struct {
+		id    int
+		label string
+	}
+	var list []pair
+	for rows.Next() {
+		var p pair
+		if rows.Scan(&p.id, &p.label) == nil {
+			list = append(list, p)
+		}
+	}
+	rows.Close()
+	seq := 1
+	for _, p := range list {
+		trimmed := strings.TrimSpace(p.label)
+		if strings.HasPrefix(trimmed, "Server ") {
+			newLabel := fmt.Sprintf("Server %d", seq)
+			if trimmed != newLabel {
+				_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET label=? WHERE id=?`, newLabel, p.id)
+			}
+			seq++
+		}
+	}
+}
+
+func (s *server) internalRecloudPoolSlots(w http.ResponseWriter, r *http.Request) {
+	wid, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("website_id")))
+	if wid <= 0 {
+		host := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("host")))
+		if host != "" {
+			_ = s.db.QueryRow(`SELECT id FROM websites WHERE LOWER(TRIM(domain))=? LIMIT 1`, host).Scan(&wid)
+		}
+	}
+	if wid <= 0 {
+		writeErr(w, 400, "website_id or host required")
+		return
+	}
+	// Cooldown slots recover automatically via the 30s silent background prober once actually working
+	rows, err := s.db.Query(`SELECT id, label, upstream_url, cookie, proxy, automation_job_id, status, active_users
+		FROM recloud_pool_slots
+		WHERE website_id=? AND status='healthy' AND TRIM(COALESCE(cookie,'')) <> ''
+		ORDER BY active_users ASC, id ASC`, wid)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	defer rows.Close()
+	slots := []map[string]any{}
+	for rows.Next() {
+		var id, jobID, activeUsers int
+		var label, upURL, cookie, proxy, status string
+		if rows.Scan(&id, &label, &upURL, &cookie, &proxy, &jobID, &status, &activeUsers) == nil {
+			slots = append(slots, map[string]any{
+				"id":                id,
+				"label":             label,
+				"upstream_url":      upURL,
+				"cookie":            cookie,
+				"proxy":             proxy,
+				"automation_job_id": jobID,
+				"status":            status,
+				"active_users":      activeUsers,
+			})
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "website_id": wid, "slots": slots})
+}
+
+func (s *server) internalRecloudPoolFailover(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		WebsiteID int    `json:"website_id"`
+		SlotID    int    `json:"slot_id"`
+		Kind      string `json:"kind"` // "upstream_logged_out" (10m temp cooldown, no automation) vs "provider_expired" (down/refreshing)
+		Reason    string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SlotID <= 0 {
+		writeErr(w, 400, "slot_id required")
+		return
+	}
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
+	var wid, jobID, poolSourceID int
+	var label string
+	_ = s.db.QueryRow(`SELECT website_id, label, automation_job_id, COALESCE(pool_source_id,0) FROM recloud_pool_slots WHERE id=?`, body.SlotID).Scan(&wid, &label, &jobID, &poolSourceID)
+	if wid <= 0 {
+		wid = body.WebsiteID
+	}
+	// If this server is pooled to another source server, inherit the source server's automation_job_id!
+	if jobID <= 0 && poolSourceID > 0 {
+		_ = s.db.QueryRow(`SELECT automation_job_id FROM recloud_pool_slots WHERE id=?`, poolSourceID).Scan(&jobID)
+	}
+	if strings.EqualFold(strings.TrimSpace(body.Kind), "upstream_logged_out") {
+		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`,
+			humanizeRecloudError("upstream_logged_out", body.Reason), now, body.SlotID)
+	} else {
+		newStatus := "down"
+		errMsg := humanizeRecloudError("provider_expired", body.Reason)
+		if jobID > 0 {
+			newStatus = "refreshing"
+			errMsg = "Refreshing cookie on-demand via linked automation job..."
+		}
+		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status=?, cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`,
+			newStatus, errMsg, now, body.SlotID)
+		if jobID > 0 {
+			go s.triggerRecloudSlotAutomation(jobID, body.SlotID)
+		}
+	}
+
+	// Return next healthy slot
+	var nextID int
+	var nextLabel, nextURL, nextCookie, nextProxy string
+	err := s.db.QueryRow(`SELECT id, label, upstream_url, cookie, proxy
+		FROM recloud_pool_slots
+		WHERE website_id=? AND id<>? AND status='healthy' AND TRIM(COALESCE(cookie,'')) <> ''
+		ORDER BY active_users ASC, id ASC LIMIT 1`, wid, body.SlotID).
+		Scan(&nextID, &nextLabel, &nextURL, &nextCookie, &nextProxy)
+	if err != nil && jobID > 0 {
+		// No other healthy slot available right now — wait up to 8s for on-demand refresh to complete!
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			err = s.db.QueryRow(`SELECT id, label, upstream_url, cookie, proxy
+				FROM recloud_pool_slots
+				WHERE website_id=? AND status='healthy' AND TRIM(COALESCE(cookie,'')) <> ''
+				ORDER BY active_users ASC, id ASC LIMIT 1`, wid).
+				Scan(&nextID, &nextLabel, &nextURL, &nextCookie, &nextProxy)
+			if err == nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "no healthy recloud slots left"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true,
+		"slot": map[string]any{
+			"id":           nextID,
+			"label":        nextLabel,
+			"upstream_url": nextURL,
+			"cookie":       nextCookie,
+			"proxy":        nextProxy,
+		},
+	})
+}
+
+func humanizeRecloudError(kind, raw string) string {
+	r := strings.TrimSpace(raw)
+	r = strings.TrimPrefix(r, "manual_switch_check:")
+	r = strings.TrimPrefix(r, "temp_cooldown_10m:")
+	r = strings.TrimSpace(r)
+	low := strings.ToLower(r)
+
+	if kind == "upstream_logged_out" || strings.Contains(low, "semrush_") || strings.Contains(low, "register to get") || strings.Contains(low, "logged_out") {
+		return "Semrush Logged Out (silent auto-check every 30s)"
+	}
+	if strings.HasPrefix(low, "redirect_auth:") || strings.HasPrefix(low, "redirect_external:") {
+		idx := strings.Index(r, ":")
+		target := ""
+		if idx != -1 {
+			target = strings.TrimSpace(r[idx+1:])
+		}
+		if u, err := url.Parse(target); err == nil && u.Host != "" {
+			return fmt.Sprintf("Provider Cookie Expired (redirected to %s%s — update cookie)", u.Host, u.Path)
+		}
+		return "Provider Cookie Expired (redirected to provider login — update cookie)"
+	}
+	if strings.Contains(low, "session expired") || strings.Contains(low, "access again from dashboard") || strings.Contains(low, "amember") || strings.Contains(low, "protect/new-rewrite") {
+		return "Provider Cookie Expired (provider showed session expired — update cookie)"
+	}
+	if strings.HasPrefix(low, "status_401") || strings.HasPrefix(low, "status_403") {
+		return "Provider Auth Rejected (HTTP 401/403 — update cookie or proxy)"
+	}
+	if strings.Contains(low, "timeout") || strings.Contains(low, "eof") || strings.Contains(low, "connection refused") || strings.Contains(low, "no such host") || strings.Contains(low, "dial tcp") {
+		return "Network / Proxy Error (" + r + " — auto-rechecks every 5m)"
+	}
+	if r == "" {
+		return "Provider Cookie Expired (update cookie)"
+	}
+	return r
+}
+
+func parsePoolCookieHeader(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "[") {
+		var arr []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		}
+		if json.Unmarshal([]byte(raw), &arr) == nil && len(arr) > 0 {
+			parts := make([]string, 0, len(arr))
+			for _, c := range arr {
+				if strings.TrimSpace(c.Name) != "" {
+					parts = append(parts, c.Name+"="+c.Value)
+				}
+			}
+			return strings.Join(parts, "; ")
+		}
+	}
+	if strings.HasPrefix(raw, "{") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(raw), &obj) == nil {
+			if rawCookies, ok := obj["cookies"]; ok {
+				if b, err := json.Marshal(rawCookies); err == nil {
+					if hdr := parsePoolCookieHeader(string(b)); hdr != "" {
+						return hdr
+					}
+				}
+			}
+			if s, ok := obj["cookie"].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return raw
+}
+
+func normalizePoolProxy(raw string) *url.URL {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if !strings.Contains(s, "://") {
+		parts := strings.Split(s, ":")
+		if len(parts) == 4 {
+			s = fmt.Sprintf("http://%s:%s@%s:%s", url.QueryEscape(parts[2]), url.QueryEscape(parts[3]), parts[0], parts[1])
+		} else {
+			s = "http://" + s
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+func probeRecloudSlot(upstreamURL, cookieRaw, proxyRaw string) (healthy bool, kind string, reason string) {
+	upURL := normalizeUpstreamURL(upstreamURL)
+	if upURL == "" {
+		return false, "provider_expired", "Invalid upstream URL"
+	}
+	cookieHdr := parsePoolCookieHeader(cookieRaw)
+	if cookieHdr == "" {
+		return false, "provider_expired", "Missing Cookie (paste cookie to activate)"
+	}
+	targetParsed, err := url.Parse(upURL)
+	if err != nil {
+		return false, "provider_expired", "Invalid upstream URL"
+	}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+	if pu := normalizePoolProxy(proxyRaw); pu != nil {
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequest(http.MethodGet, upURL+"/", nil)
+	if err != nil {
+		return false, "network", "Request error: " + err.Error()
+	}
+	req.Header.Set("Cookie", cookieHdr)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, "network", humanizeRecloudError("network", err.Error())
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	bodyLow := strings.ToLower(string(bodyBytes))
+
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return false, "provider_expired", humanizeRecloudError("provider_expired", fmt.Sprintf("status_%d", resp.StatusCode))
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		if loc != "" {
+			if lu, lerr := url.Parse(loc); lerr == nil && lu.Host != "" && !strings.EqualFold(lu.Host, targetParsed.Host) {
+				return false, "provider_expired", humanizeRecloudError("provider_expired", "redirect_external:"+loc)
+			}
+			locLow := strings.ToLower(loc)
+			for _, bad := range []string{"/login", "/signin", "/amember", "/protect/new-rewrite", "session_expired", "auth/login"} {
+				if strings.Contains(locLow, bad) {
+					return false, "provider_expired", humanizeRecloudError("provider_expired", "redirect_auth:"+loc)
+				}
+			}
+		}
+		return true, "", ""
+	}
+	for _, pat := range []string{"session expired", "access again from dashboard", "/protect/new-rewrite", "amember_redirect", "please login to continue"} {
+		if strings.Contains(bodyLow, pat) {
+			return false, "provider_expired", humanizeRecloudError("provider_expired", "body:"+pat)
+		}
+	}
+	if strings.Contains(bodyLow, `setdefaults("user_type", "unlogged")`) || strings.Contains(bodyLow, `"usertype": "unlogged"`) {
+		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_unlogged")
+	}
+	if idx := strings.Index(bodyLow, "<title"); idx != -1 {
+		end := strings.Index(bodyLow[idx:], "</title>")
+		if end != -1 {
+			title := bodyLow[idx : idx+end]
+			if strings.Contains(title, "log in") || strings.Contains(title, "login") || strings.Contains(title, "sign up") || strings.Contains(title, "register") {
+				return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_guest_title")
+			}
+		}
+	}
+	if resp.StatusCode >= 500 {
+		return false, "network", fmt.Sprintf("Upstream Server Error (HTTP %d — auto-rechecks every 5m)", resp.StatusCode)
+	}
+	return true, "", ""
+}
+
+func (s *server) recheckRecloudSlotByID(slotID int) (string, string, error) {
+	var upURL, cookie, proxy, curStatus string
+	var jobID int
+	err := s.db.QueryRow(`SELECT upstream_url, COALESCE(cookie,''), COALESCE(proxy,''), status, automation_job_id FROM recloud_pool_slots WHERE id=?`, slotID).
+		Scan(&upURL, &cookie, &proxy, &curStatus, &jobID)
+	if err != nil {
+		return "", "", err
+	}
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
+	ok, kind, reason := probeRecloudSlot(upURL, cookie, proxy)
+	if ok {
+		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='healthy', cooldown_until='', last_error='', last_checked_at=? WHERE id=?`, now, slotID)
+		return "healthy", "", nil
+	}
+	if kind == "upstream_logged_out" {
+		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`, reason, now, slotID)
+		return "cooldown", reason, nil
+	}
+	newStatus := "down"
+	if jobID > 0 && kind == "provider_expired" {
+		newStatus = "refreshing"
+	}
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status=?, cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`, newStatus, reason, now, slotID)
+	return newStatus, reason, nil
+}
+
+func (s *server) pollRecloudPool() {
+	// Wait briefly on startup, then auto-recheck down/cooldown slots every 5 minutes
+	time.Sleep(15 * time.Second)
+	runOnce := func() {
+		// Only auto-probe manual slots (automation_job_id=0); on-demand automation slots refresh on real user demand!
+		rows, err := s.db.Query(`SELECT id, label FROM recloud_pool_slots WHERE status='down' AND COALESCE(automation_job_id,0)=0 AND TRIM(COALESCE(cookie,'')) <> '' ORDER BY id ASC`)
+		if err != nil {
+			return
+		}
+		type item struct {
+			id    int
+			label string
+		}
+		var list []item
+		for rows.Next() {
+			var it item
+			if rows.Scan(&it.id, &it.label) == nil {
+				list = append(list, it)
+			}
+		}
+		rows.Close()
+		for _, it := range list {
+			st, rsn, err := s.recheckRecloudSlotByID(it.id)
+			if err == nil && st == "healthy" {
+				log.Printf("[recloud-pool] auto-recovered slot #%d (%s) -> healthy", it.id, it.label)
+			} else if err == nil {
+				log.Printf("[recloud-pool] recheck slot #%d (%s) still %s: %s", it.id, it.label, st, rsn)
+			}
+		}
+	}
+	runOnce()
+	// Silent 30-second checker for cooldown slots (very lightweight HTTP probe; recovers immediately when provider Semrush is back)
+	go func() {
+		cdTicker := time.NewTicker(30 * time.Second)
+		defer cdTicker.Stop()
+		for range cdTicker.C {
+			rows, err := s.db.Query(`SELECT id, label FROM recloud_pool_slots WHERE status='cooldown' AND TRIM(COALESCE(cookie,'')) <> '' ORDER BY id ASC`)
+			if err != nil {
+				continue
+			}
+			type item struct {
+				id    int
+				label string
+			}
+			var list []item
+			for rows.Next() {
+				var it item
+				if rows.Scan(&it.id, &it.label) == nil {
+					list = append(list, it)
+				}
+			}
+			rows.Close()
+			for _, it := range list {
+				if st, _, err := s.recheckRecloudSlotByID(it.id); err == nil && st == "healthy" {
+					log.Printf("[recloud-pool] silent cooldown check recovered slot #%d (%s) -> healthy", it.id, it.label)
+				}
+			}
+		}
+	}()
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for range ticker.C {
+		runOnce()
+	}
+}
+
+func (s *server) checkRecloudPoolSlots(w http.ResponseWriter, r *http.Request) {
+	op, ok := s.auth(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		SlotID    int `json:"slot_id"`
+		WebsiteID int `json:"website_id"`
+	}
+	_ = readBody(r, &body)
+	if body.SlotID > 0 {
+		var wid int
+		if err := s.db.QueryRow(`SELECT website_id FROM recloud_pool_slots WHERE id=?`, body.SlotID).Scan(&wid); err != nil {
+			writeErr(w, 404, "slot not found")
+			return
+		}
+		if !s.canAccessPoolWebsite(op, wid) {
+			writeErr(w, 403, "forbidden")
+			return
+		}
+		st, rsn, err := s.recheckRecloudSlotByID(body.SlotID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "slot_id": body.SlotID, "status": st, "last_error": rsn})
+		return
+	}
+	where, args := s.scope(op, "website_id")
+	if body.WebsiteID > 0 {
+		where += " AND website_id = ?"
+		args = append(args, body.WebsiteID)
+	}
+	rows, err := s.db.Query(`SELECT id FROM recloud_pool_slots WHERE `+where+` AND TRIM(COALESCE(cookie,'')) <> '' ORDER BY id ASC`, args...)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	var ids []int
+	for rows.Next() {
+		var id int
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	recovered := 0
+	for _, id := range ids {
+		if st, _, err := s.recheckRecloudSlotByID(id); err == nil && st == "healthy" {
+			recovered++
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "checked": len(ids), "healthy": recovered})
+}
+
+func (s *server) writeRecloudPoolCookiesForJob(jobID int, rawCookie string) int {
+	if jobID <= 0 || strings.TrimSpace(rawCookie) == "" {
+		return 0
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.Exec(`UPDATE recloud_pool_slots
+		SET cookie=?, status='healthy', cooldown_until='', last_error='', last_checked_at=?
+		WHERE automation_job_id=?
+		   OR pool_source_id IN (SELECT id FROM recloud_pool_slots WHERE automation_job_id=?)`,
+		strings.TrimSpace(rawCookie), now, jobID, jobID)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		log.Printf("[recloud-pool] automation job #%d updated %d pool slot(s) -> healthy", jobID, n)
+	}
+	return int(n)
+}
+
+func (s *server) markRecloudPoolSlotsFailedForJob(job automationJobRow, err error, reason string) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if errors.Is(err, automation.ErrRejected) || strings.Contains(strings.ToLower(reason), "authentication problem") || strings.Contains(strings.ToLower(reason), "rejected") {
+		msg := "Account Blocked (Authentication problem / invalid login — update credentials or re-enable)"
+		_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+			SET status='down', cooldown_until='', last_error=?, last_checked_at=?
+			WHERE automation_job_id=? OR automation_job_id IN (SELECT id FROM automation_jobs WHERE credential_id=?)`,
+			msg, now, job.ID, job.CredentialID)
+		return
+	}
+	msg := "Automation failed: " + strings.TrimSpace(reason)
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+		SET status='down', cooldown_until='', last_error=?, last_checked_at=?
+		WHERE automation_job_id=?`, msg, now, job.ID)
+}
+
+func (s *server) triggerRecloudSlotAutomation(jobID, slotID int) {
+	if jobID <= 0 {
+		return
+	}
+	recloudAutoMu.Lock()
+	if recloudAutoInFlight[jobID] {
+		recloudAutoMu.Unlock()
+		return
+	}
+	recloudAutoInFlight[jobID] = true
+	recloudAutoMu.Unlock()
+	defer func() {
+		recloudAutoMu.Lock()
+		delete(recloudAutoInFlight, jobID)
+		recloudAutoMu.Unlock()
+	}()
+
+	log.Printf("[recloud-pool] triggering on-demand automation job #%d for slot #%d", jobID, slotID)
+	_, _ = s.db.Exec(`UPDATE automation_jobs SET run_requested=1, queued_cause='recloud_pool_failover' WHERE id=? AND enabled=1 AND running=0`, jobID)
+	ctx, cancel := context.WithTimeout(context.Background(), automationJobTimeout)
+	defer cancel()
+	s.runAutomationJob(ctx, jobID)
+}

@@ -27,9 +27,11 @@ import { useResource } from "@/hooks/use-resource"
 import {
   deleteWebsite,
   fillButtonNames,
+  getSemrushOfficialConfig,
   listTools,
   getWebsite,
   listWebsites,
+  saveSemrushOfficialConfig,
   saveTool,
   saveWebsite,
   saveWebsiteSessions,
@@ -349,6 +351,15 @@ function SiteSettingsForm({
   })
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
+  const isSemrushSite = website.name.toLowerCase().includes("semrush") && !website.name.toLowerCase().includes("recloud")
+  const [autoLoginSlots, setAutoLoginSlots] = useState("1")
+
+  useEffect(() => {
+    if (!isSemrushSite) return
+    void getSemrushOfficialConfig(website.id)
+      .then((res) => setAutoLoginSlots(String(res.auto_login_slots ?? 1)))
+      .catch(() => {})
+  }, [isSemrushSite, website.id])
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -360,7 +371,12 @@ function SiteSettingsForm({
     setPending(true)
     setError("")
     const ok = await runMutation(
-      () => saveWebsiteSettings({ id: website.id, session_duration: sessionDuration, default_limits: defaults }),
+      async () => {
+        await saveWebsiteSettings({ id: website.id, session_duration: sessionDuration, default_limits: defaults })
+        if (isSemrushSite) {
+          await saveSemrushOfficialConfig(website.id, Number(autoLoginSlots))
+        }
+      },
       "Website updated",
     )
     setPending(false)
@@ -379,6 +395,24 @@ function SiteSettingsForm({
           <Input id="reseller-session" type="number" min={1} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
           {error ? <FieldError>{error}</FieldError> : null}
         </Field>
+        {isSemrushSite && (
+          <Field>
+            <FieldLabel>Email Auto-Login Servers</FieldLabel>
+            <ChoiceSelect
+              value={autoLoginSlots}
+              onValueChange={setAutoLoginSlots}
+              items={[
+                { value: "0", label: "0 (Off)" },
+                { value: "1", label: "1 Active Server (Recommended)" },
+                { value: "2", label: "2 Active Servers" },
+                { value: "3", label: "3 Active Servers" },
+                { value: "4", label: "4 Active Servers" },
+                { value: "5", label: "5 Active Servers" },
+              ]}
+            />
+            <FieldDescription>How many email/password Pool Accounts stay logged in simultaneously for this website.</FieldDescription>
+          </Field>
+        )}
         {limits.length === 0 ? (
           <Field>
             <FieldLabel>Default limits</FieldLabel>
@@ -525,12 +559,21 @@ function WebsiteForm({
   }, [selectedTool, website])
 
   const errors = form.formState.errors
+  const isSemrushEdit = Boolean(website && website.name.toLowerCase().includes("semrush") && !website.name.toLowerCase().includes("recloud"))
+  const [masterAutoSlots, setMasterAutoSlots] = useState("1")
+
+  useEffect(() => {
+    if (!isSemrushEdit || !website) return
+    void getSemrushOfficialConfig(website.id)
+      .then((res) => setMasterAutoSlots(String(res.auto_login_slots ?? 1)))
+      .catch(() => {})
+  }, [isSemrushEdit, website])
 
   async function onSubmit(values: WebsiteValues) {
     if (website && !secretReady) return
     const ok = await runMutation(
-      () =>
-        saveWebsite({
+      async () => {
+        await saveWebsite({
           id: website?.id,
           tool_id: Number(values.tool_id),
           name: values.name,
@@ -542,7 +585,11 @@ function WebsiteForm({
             (selectedTool?.limits ?? []).map((definition) => [definition.key, defaults[definition.key] ?? -1]),
           ),
           session_security_enabled: values.session_security_enabled,
-        }),
+        })
+        if (isSemrushEdit && website) {
+          await saveSemrushOfficialConfig(website.id, Number(masterAutoSlots))
+        }
+      },
       website ? "Website updated" : "Website saved"
     )
     if (ok) await onDone()
@@ -610,6 +657,24 @@ function WebsiteForm({
           <Input id="session_duration" type="number" aria-invalid={Boolean(errors.session_duration) || undefined} {...form.register("session_duration", { valueAsNumber: true })} />
           <FieldError errors={[errors.session_duration]} />
         </Field>
+        {isSemrushEdit && (
+          <Field>
+            <FieldLabel>Email Auto-Login Servers</FieldLabel>
+            <ChoiceSelect
+              value={masterAutoSlots}
+              onValueChange={setMasterAutoSlots}
+              items={[
+                { value: "0", label: "0 (Off)" },
+                { value: "1", label: "1 Active Server (Recommended)" },
+                { value: "2", label: "2 Active Servers" },
+                { value: "3", label: "3 Active Servers" },
+                { value: "4", label: "4 Active Servers" },
+                { value: "5", label: "5 Active Servers" },
+              ]}
+            />
+            <FieldDescription>How many email/password Pool Accounts stay logged in simultaneously for this website.</FieldDescription>
+          </Field>
+        )}
         {(selectedTool?.limits.length ?? 0) === 0 ? (
           <Field>
             <FieldLabel>Default limits</FieldLabel>

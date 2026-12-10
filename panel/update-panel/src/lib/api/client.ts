@@ -1465,4 +1465,169 @@ export function getAccountPoolAnalytics(query: {
   }>(`/api/account-pool/analytics${qs(query)}`)
 }
 
+export type RecloudPoolSlot = {
+  id: number
+  website_id: number
+  website_name: string
+  website_domain: string
+  label: string
+  upstream_url: string
+  has_cookie: boolean
+  cookie_len: number
+  proxy: string
+  automation_job_id: number
+  pool_group?: string
+  pool_source_id?: number
+  pool_source_label?: string
+  pooled_count?: number
+  status: string
+  last_error: string
+  active_users: number
+  cooldown_until?: string
+  last_checked_at: string
+  created_at: string
+}
+
+export type RecloudPoolAutoJob = {
+  id: number
+  name: string
+  provider: string
+  job_kind: string
+  interval_minutes: number
+  enabled: boolean
+}
+
+export function listRecloudPool(websiteId?: number | string) {
+  const q = websiteId && websiteId !== "all" ? `?website_id=${websiteId}` : ""
+  return api<{
+    items: RecloudPoolSlot[]
+    websites: { id: number; name: string; domain: string }[]
+    automation_jobs?: RecloudPoolAutoJob[]
+  }>(`/api/recloud-pool${q}`)
+}
+
+export function saveRecloudPoolSlot(payload: {
+  id?: number
+  website_id: number
+  label: string
+  upstream_url: string
+  cookie?: string
+  proxy?: string
+  automation_job_id?: number
+  pool_group?: string
+  pool_source_id?: number
+  status?: string
+}) {
+  return api<{ ok: boolean; id: number }>(`/api/recloud-pool`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteRecloudPoolSlot(id: number) {
+  return api<{ ok: boolean }>(`/api/recloud-pool/${id}`, { method: "DELETE" })
+}
+
+export function fetchRecloudPoolSlotCookie(id: number) {
+  return api<{ ok: boolean; cookie: string }>(`/api/recloud-pool/${id}/cookie`)
+}
+
+export function checkRecloudPoolSlots(payload: { slot_id?: number; website_id?: number }) {
+  return api<{ ok: boolean; slot_id?: number; status?: string; last_error?: string; checked?: number; healthy?: number }>(
+    `/api/recloud-pool/check`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export type SemrushOfficialSlot = {
+  id: number
+  account_id?: number
+  website_id: number
+  website_name: string
+  website_domain: string
+  source_type: "account_pool" | "mapped_account" | "manual" | "rankytools"
+  label: string
+  semrush_uid?: string
+  ranky_lb_id?: number
+  has_cookie: boolean
+  cookie_len: number
+  proxy: string
+  pool_source_id?: number
+  show_limit?: boolean
+  status: string
+  last_error: string
+  active_users: number
+  last_checked_at: string
+  created_at?: string
+}
+
+export function listSemrushOfficialPool(websiteId?: number | string) {
+  const q = websiteId && websiteId !== "all" ? `?website_id=${websiteId}` : ""
+  return api<{
+    is_master: boolean
+    auto_login_slots: number
+    items: SemrushOfficialSlot[]
+    websites: { id: number; name: string; domain: string }[]
+  }>(`/api/semrush-official-pool${q}`)
+}
+
+export function getSemrushOfficialConfig(websiteId: number) {
+  return api<{ ok: boolean; website_id: number; auto_login_slots: number }>(
+    `/api/semrush-official-pool/config?website_id=${websiteId}`,
+  )
+}
+
+export function saveSemrushOfficialConfig(websiteId: number, autoLoginSlots: number) {
+  return api<{ ok: boolean; website_id: number; auto_login_slots: number }>(
+    `/api/semrush-official-pool/config`,
+    {
+      method: "POST",
+      body: JSON.stringify({ website_id: websiteId, auto_login_slots: autoLoginSlots }),
+    },
+  )
+}
+
+export function saveSemrushOfficialSlot(payload: {
+  id?: number
+  website_id: number
+  label: string
+  cookie?: string
+  proxy?: string
+  pool_source_id?: number
+  status?: string
+}) {
+  return api<{ ok: boolean; id: number }>(`/api/semrush-official-pool`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteSemrushOfficialSlot(id: number) {
+  return api<{ ok: boolean }>(`/api/semrush-official-pool/${id}`, { method: "DELETE" })
+}
+
+export function fetchSemrushOfficialSlotCookie(id: number) {
+  return api<{ ok: boolean; cookie: string }>(`/api/semrush-official-pool/${id}/cookie`)
+}
+
+export function toggleSemrushOfficialShowLimit(id: number, showLimit: boolean) {
+  return api<{ ok: boolean; id: number; show_limit: boolean }>(`/api/semrush-official-pool/${id}/show-limit`, {
+    method: "POST",
+    body: JSON.stringify({ show_limit: showLimit }),
+  })
+}
+
+export function syncRankyToolsOfficialPool(websiteId: number, sync = true) {
+  return api<{ ok: boolean; added?: number; updated?: number; removed?: number; started?: boolean }>(
+    `/api/semrush-official-pool/sync-ranky`,
+    {
+      method: "POST",
+      body: JSON.stringify({ website_id: websiteId, sync }),
+    },
+  )
+}
+
 
