@@ -404,20 +404,23 @@ func (s *server) syncRankyToolsOfficialPool(websiteID int, force bool) (added in
 	}
 
 	// Remove dead/offline rankytools slots that are no longer working (never touches manual/account_pool!)
-	rows, err := s.db.Query(`SELECT id, semrush_uid FROM semrush_official_slots WHERE website_id=? AND source_type='rankytools'`, websiteID)
-	if err == nil {
-		var toDelete []int
-		for rows.Next() {
-			var id int
-			var uid string
-			if rows.Scan(&id, &uid) == nil && !liveUIDs[uid] {
-				toDelete = append(toDelete, id)
+	// Safety guard: if a transient RankyTools glitch returned 0 live UIDs, NEVER wipe existing working slots.
+	if len(liveUIDs) > 0 {
+		rows, err := s.db.Query(`SELECT id, semrush_uid FROM semrush_official_slots WHERE website_id=? AND source_type='rankytools'`, websiteID)
+		if err == nil {
+			var toDelete []int
+			for rows.Next() {
+				var id int
+				var uid string
+				if rows.Scan(&id, &uid) == nil && !liveUIDs[uid] {
+					toDelete = append(toDelete, id)
+				}
 			}
-		}
-		rows.Close()
-		for _, id := range toDelete {
-			_, _ = s.db.Exec(`DELETE FROM semrush_official_slots WHERE id=?`, id)
-			removed++
+			rows.Close()
+			for _, id := range toDelete {
+				_, _ = s.db.Exec(`DELETE FROM semrush_official_slots WHERE id=?`, id)
+				removed++
+			}
 		}
 	}
 
