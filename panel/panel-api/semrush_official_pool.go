@@ -537,6 +537,15 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 			var apID, wid, cookieLen int
 			var wName, wDomain, email, proxy, st, lastErr, updatedAt string
 			if apRows.Scan(&apID, &wid, &wName, &wDomain, &email, &cookieLen, &proxy, &st, &lastErr, &updatedAt) == nil {
+				slotStatus := "healthy"
+				slotErr := lastErr
+				if s.isAutoPoolMirrorInactive(wid) {
+					slotStatus = "inactive"
+					slotErr = "Marked inactive in Mapped Accounts"
+				} else if s.getAutoLoginSlotLimit(wid) <= 0 {
+					slotStatus = "inactive"
+					slotErr = "Auto-Login slots set to 0 in Website settings"
+				}
 				reserved = append(reserved, map[string]any{
 					"id":              -apID,
 					"website_id":      wid,
@@ -548,8 +557,8 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 					"has_cookie":      cookieLen > 10,
 					"cookie_len":      cookieLen,
 					"proxy":           proxy,
-					"status":          "healthy",
-					"last_error":      lastErr,
+					"status":          slotStatus,
+					"last_error":      slotErr,
 					"active_users":    0,
 					"last_checked_at": updatedAt,
 				})
@@ -782,6 +791,15 @@ func (s *server) toggleSemrushOfficialShowLimit(w http.ResponseWriter, r *http.R
 	writeJSON(w, 200, map[string]any{"ok": true, "id": id, "show_limit": body.ShowLimit})
 }
 
+func (s *server) isAutoPoolMirrorInactive(websiteID int) bool {
+	var st string
+	err := s.db.QueryRow(`SELECT COALESCE(status,'active') FROM accounts WHERE website_id=? AND description LIKE 'Active:%' ORDER BY id ASC LIMIT 1`, websiteID).Scan(&st)
+	if err != nil {
+		return false
+	}
+	return strings.ToLower(strings.TrimSpace(st)) != "active"
+}
+
 // internalSemrushOfficialSlots returns ALL healthy slots for a website across all 3 isolated sources
 // (1. account_pool active slot, 2. manual slots, 3. rankytools slots) for least-busy load balancing.
 func (s *server) internalSemrushOfficialSlots(w http.ResponseWriter, r *http.Request) {
@@ -805,7 +823,7 @@ func (s *server) internalSemrushOfficialSlots(w http.ResponseWriter, r *http.Req
 		apShowLim = apAccShow == 1
 	}
 	autoLimit := s.getAutoLoginSlotLimit(wid)
-	if autoLimit > 0 {
+	if autoLimit > 0 && !s.isAutoPoolMirrorInactive(wid) {
 		apRows, err := s.db.Query(`SELECT id, email, cookie, proxy FROM account_pool
 			WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>10
 			ORDER BY id ASC LIMIT ?`, wid, autoLimit)
