@@ -819,10 +819,13 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Copy safe client headers (NEVER forward browser cookies!)
+		// Copy safe client headers (NEVER forward browser cookies or Cloudflare/Nginx proxy headers!)
 		for k, vals := range r.Header {
 			lk := strings.ToLower(k)
-			if lk == "cookie" || lk == "host" || lk == "connection" || lk == "keep-alive" || lk == "proxy-connection" || lk == "upgrade" || lk == "accept-encoding" {
+			if lk == "cookie" || lk == "host" || lk == "connection" || lk == "keep-alive" ||
+				lk == "proxy-connection" || lk == "upgrade" || lk == "accept-encoding" || lk == "content-length" ||
+				lk == "x-real-ip" || lk == "forwarded" || lk == "via" || lk == "true-client-ip" || lk == "cdn-loop" ||
+				strings.HasPrefix(lk, "x-forwarded-") || strings.HasPrefix(lk, "cf-") || strings.HasPrefix(lk, "x-device-") {
 				continue
 			}
 			for _, v := range vals {
