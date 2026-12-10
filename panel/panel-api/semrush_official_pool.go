@@ -41,9 +41,11 @@ func ensureSemrushOfficialPoolTable(db *sql.DB, isMySQL bool) {
 			active_users INT NOT NULL DEFAULT 0,
 			last_checked_at VARCHAR(64) NOT NULL DEFAULT '',
 			created_at VARCHAR(64) NOT NULL DEFAULT '',
+			show_limit TINYINT(1) NOT NULL DEFAULT 0,
 			INDEX idx_smo_site_status (website_id, status),
 			INDEX idx_smo_source_uid (website_id, source_type, semrush_uid)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+		_, _ = db.Exec(`ALTER TABLE semrush_official_slots ADD COLUMN show_limit TINYINT(1) NOT NULL DEFAULT 0`)
 		return
 	}
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS semrush_official_slots (
