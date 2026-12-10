@@ -557,11 +557,7 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 	wRows, _ := s.db.Query(`SELECT id, name, domain FROM websites WHERE `+wWhere+` AND (
 		id IN (SELECT DISTINCT website_id FROM semrush_official_slots)
 		OR id IN (SELECT DISTINCT website_id FROM account_pool WHERE LOWER(tool_name)='semrush')
-		OR (
-			(LOWER(name) LIKE '%semrush%' OR LOWER(domain) LIKE '%smrs%' OR LOWER(domain) LIKE '%semrush%')
-			AND LOWER(name) NOT LIKE '%recloud%'
-			AND LOWER(domain) NOT LIKE '%recloud%'
-		)
+		OR LOWER(domain) LIKE '%smrspro%'
 	) ORDER BY name ASC`, wArgs...)
 	websites := []map[string]any{}
 	if wRows != nil {
