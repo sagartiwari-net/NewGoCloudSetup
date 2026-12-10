@@ -1001,3 +1001,32 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 		},
 	})
 }
+
+// pollSemrushOfficialRanky periodically refreshes RankyTools dynamic LBs every 10 minutes
+// for websites that already use RankyTools in semrush_official_slots.
+func (s *server) pollSemrushOfficialRanky() {
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+	for range ticker.C {
+		rows, err := s.db.Query(`SELECT DISTINCT website_id FROM semrush_official_slots WHERE source_type='rankytools' AND website_id > 0`)
+		if err != nil {
+			continue
+		}
+		var wids []int
+		for rows.Next() {
+			var wid int
+			if rows.Scan(&wid) == nil && wid > 0 {
+				wids = append(wids, wid)
+			}
+		}
+		rows.Close()
+		for _, wid := range wids {
+			added, updated, removed, serr := s.syncRankyToolsOfficialPool(wid, false)
+			if serr != nil {
+				log.Printf("[semrush-official] auto-sync website=%d err: %v", wid, serr)
+			} else if added > 0 || removed > 0 {
+				log.Printf("[semrush-official] auto-sync website=%d: +%d added, %d updated, -%d removed", wid, added, updated, removed)
+			}
+		}
+	}
+}

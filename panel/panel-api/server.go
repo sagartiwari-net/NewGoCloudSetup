@@ -37,6 +37,7 @@ func main() {
 	go s.pollAutomation()
 	go s.pollMaintenance()
 	go s.pollRecloudPool()
+	go s.pollSemrushOfficialRanky()
 	log.Printf("panel api on http://%s", addr)
 	log.Fatal(http.ListenAndServe(addr, s.withCORS(mux)))
 }
