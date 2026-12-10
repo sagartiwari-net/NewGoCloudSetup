@@ -1018,6 +1018,9 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		userAgent = s.readAccountUserAgent(accountID)
 	}
 	ctx = automation.WithUserAgent(ctx, userAgent)
+	if job.Provider == "chatgpt" {
+		ctx = chatgpt.WithLoginEmail(ctx, username)
+	}
 	stored := s.readAutomationCookies(job.CredentialID)
 	if job.Provider == "ahrefs" && !cookieNamed(stored, "BSSESSID") {
 		if fromAccount := s.readAccountCookies(accountID); cookieNamed(fromAccount, "BSSESSID") {

@@ -35,6 +35,22 @@ var (
 
 type Recipe struct{}
 
+type loginEmailKey struct{}
+
+// WithLoginEmail pins the OpenAI account that automation expects (credential username when it is an email).
+func WithLoginEmail(ctx context.Context, email string) context.Context {
+	email = strings.TrimSpace(strings.ToLower(email))
+	if email == "" || !strings.Contains(email, "@") {
+		return ctx
+	}
+	return context.WithValue(ctx, loginEmailKey{}, email)
+}
+
+func loginEmailFrom(ctx context.Context) string {
+	v, _ := ctx.Value(loginEmailKey{}).(string)
+	return v
+}
+
 func (Recipe) PortalHost() string { return "chatgpt.com" }
 
 func (Recipe) Check(ctx context.Context, cookies []automation.Cookie) (bool, []automation.Cookie, error) {
@@ -50,6 +66,9 @@ func (Recipe) Check(ctx context.Context, cookies []automation.Cookie) (bool, []a
 		return false, nil, err
 	}
 	if !hasSessionToken(updated) {
+		return false, nil, nil
+	}
+	if ok, _ := probePortalSession(ctx, updated); !ok {
 		return false, nil, nil
 	}
 	return true, updated, nil
@@ -263,18 +282,23 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 }
 
 func (Recipe) Capture(ctx context.Context, portal []automation.Cookie, _ string) ([]automation.Cookie, error) {
-	if hasSessionToken(portal) {
-		// Check already refreshed; keep the rotated tokens.
-		return widen(portal), nil
+	out := portal
+	if !hasSessionToken(out) {
+		updated, err := refresh(ctx, portal)
+		if err != nil {
+			return nil, err
+		}
+		if !hasSessionToken(updated) {
+			return nil, automation.ErrCookieRejected
+		}
+		out = updated
+	} else {
+		out = widen(portal)
 	}
-	updated, err := refresh(ctx, portal)
-	if err != nil {
-		return nil, err
+	if ok, _ := probePortalSession(ctx, out); !ok {
+		return nil, automation.ErrLoginPage
 	}
-	if !hasSessionToken(updated) {
-		return nil, automation.ErrCookieRejected
-	}
-	return updated, nil
+	return out, nil
 }
 
 func refresh(ctx context.Context, cookies []automation.Cookie) ([]automation.Cookie, error) {
@@ -329,7 +353,18 @@ func hitSession(ctx context.Context, client *http.Client, agent, rawURL string, 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
 	absorbSetCookie(store, resp)
+	text := string(body)
+	if resp.StatusCode == http.StatusUnauthorized {
+		return false, nil
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if resp.StatusCode == http.StatusForbidden && strings.Contains(ct, "json") {
+		return false, nil
+	}
 	if resp.StatusCode != http.StatusOK {
+		return false, nil
+	}
+	if !sessionBodyOK(text) {
 		return false, nil
 	}
 	var payload struct {
@@ -339,13 +374,88 @@ func hitSession(ctx context.Context, client *http.Client, agent, rawURL string, 
 			Email string `json:"email"`
 		} `json:"user"`
 	}
-	if json.Unmarshal(body, &payload) != nil {
-		return false, nil
-	}
-	if strings.TrimSpace(payload.AccessToken) == "" && strings.TrimSpace(payload.User.ID) == "" && strings.TrimSpace(payload.User.Email) == "" {
-		return false, nil
+	_ = json.Unmarshal(body, &payload)
+	if want := loginEmailFrom(ctx); want != "" {
+		got := strings.TrimSpace(strings.ToLower(payload.User.Email))
+		if got != "" && got != want {
+			return false, nil
+		}
 	}
 	return hasSessionToken(fromMap(store)), nil
+}
+
+// probePortalSession mirrors tools/chatgpt-go-proxy session probing: dead cookies can still refresh on paper.
+func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool, string) {
+	if !hasSessionToken(cookies) {
+		return false, "no_session_token"
+	}
+	agent := strings.TrimSpace(automation.UserAgent(ctx))
+	if agent == "" {
+		agent = defaultUserAgent
+	}
+	client := &http.Client{Timeout: httpWait}
+	store := cookieMap(cookies)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sessionURL, nil)
+	if err != nil {
+		return false, "build_request"
+	}
+	req.Header.Set("User-Agent", agent)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Referer", homeURL)
+	req.Header.Set("Cookie", cookieHeader(store))
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, "dial:" + err.Error()
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	text := string(body)
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if sessionBodyOK(text) {
+		var payload struct {
+			User struct {
+				Email string `json:"email"`
+			} `json:"user"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		if want := loginEmailFrom(ctx); want != "" {
+			got := strings.TrimSpace(strings.ToLower(payload.User.Email))
+			if got != "" && got != want {
+				return false, "email_mismatch"
+			}
+		}
+		return true, "ok"
+	}
+	if sessionBodyLoggedOut(text) || resp.StatusCode == http.StatusUnauthorized {
+		return false, "logged_out"
+	}
+	if resp.StatusCode == http.StatusForbidden && strings.Contains(ct, "json") {
+		return false, "logged_out_403"
+	}
+	return false, "no_access_token"
+}
+
+func sessionBodyLoggedOut(text string) bool {
+	t := strings.TrimSpace(text)
+	return t == "" || t == "{}" ||
+		strings.Contains(text, `"user":null`) ||
+		strings.Contains(text, `"user": null`) ||
+		strings.Contains(text, `"accessToken":null`) ||
+		strings.Contains(text, `"accessToken": null`)
+}
+
+func sessionBodyOK(text string) bool {
+	if sessionBodyLoggedOut(text) {
+		return false
+	}
+	// Match chatgpt-go-proxy: only a real JWT session counts (not merely the key name in HTML/JS).
+	if strings.Contains(text, `"accessToken":"ey`) || strings.Contains(text, `"accessToken": "ey`) {
+		return true
+	}
+	if strings.Contains(text, `"user":{`) || strings.Contains(text, `"user": {`) {
+		return true
+	}
+	return false
 }
 
 func hit(ctx context.Context, client *http.Client, agent, rawURL string, store map[string]automation.Cookie) error {

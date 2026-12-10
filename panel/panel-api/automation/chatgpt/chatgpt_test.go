@@ -112,8 +112,8 @@ func TestDeadSessionIsRejected(t *testing.T) {
 	ok, _, err := Recipe{}.Check(context.Background(), []automation.Cookie{
 		{Name: "__Secure-next-auth.session-token.0", Value: "dead", Domain: "chatgpt.com", Path: "/"},
 	})
-	if ok || err == nil || err.Error() != automation.ErrCookieRejected.Error() {
-		t.Fatalf("want cookie rejected, ok=%v err=%v", ok, err)
+	if ok || err != nil {
+		t.Fatalf("want dead session invalid (login fallback), ok=%v err=%v", ok, err)
 	}
 }
 
