@@ -504,7 +504,11 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 		FROM accounts a
 		LEFT JOIN websites w ON w.id = a.website_id
 		LEFT JOIN proxies p ON p.id = a.proxy_id
-		WHERE `+maWhere+` AND LOWER(COALESCE(w.name,'')) LIKE '%semrush%' AND LOWER(COALESCE(w.name,'')) NOT LIKE '%recloud%' AND COALESCE(a.description,'') NOT LIKE 'Active: %'
+		WHERE `+maWhere+` AND (
+			a.website_id IN (SELECT DISTINCT website_id FROM semrush_official_slots)
+			OR a.website_id IN (SELECT DISTINCT website_id FROM account_pool WHERE LOWER(tool_name)='semrush')
+			OR LOWER(COALESCE(w.domain,'')) LIKE '%smrspro%'
+		) AND COALESCE(a.description,'') NOT LIKE 'Active: %'
 		ORDER BY a.website_id ASC, a.id ASC`, maArgs...)
 	if maRows != nil {
 		var mapped []map[string]any
