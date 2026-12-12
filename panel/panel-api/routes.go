@@ -221,7 +221,22 @@ func (s *server) saveWebsite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid body")
 		return
 	}
-	raw, _ := json.Marshal(body.DefaultLimits)
+	limits := map[string]int{}
+	if body.ID > 0 {
+		var currentRaw string
+		_ = s.db.QueryRow(`SELECT COALESCE(default_limits_json,'{}') FROM websites WHERE id=?`, body.ID).Scan(&currentRaw)
+		_ = json.Unmarshal([]byte(currentRaw), &limits)
+	}
+	if limits == nil {
+		limits = map[string]int{}
+	}
+	for key, limit := range body.DefaultLimits {
+		if limit < -1 {
+			continue
+		}
+		limits[key] = limit
+	}
+	raw, _ := json.Marshal(limits)
 	sec := 0
 	if body.SessionSecurityEnabled {
 		sec = 1
@@ -245,7 +260,7 @@ func (s *server) saveWebsite(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.db.Exec(`UPDATE websites SET tool_id=?, name=?, domain=?, secret_key=?, session_duration=?, default_limits_json=?, session_security_enabled=?, access_slug=? WHERE id=?`,
 			body.ToolID, body.Name, body.Domain, body.SecretKey, body.SessionDuration, string(raw), sec, slug, body.ID)
 	}
-	s.syncWebsiteLimits(body.ID, body.DefaultLimits)
+	s.syncWebsiteLimits(body.ID, limits)
 	s.applySessionDuration(body.ID, body.SessionDuration)
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
@@ -278,7 +293,10 @@ func (s *server) saveWebsiteSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "Website not found")
 		return
 	}
-	allowed := map[string]bool{}
+	allowed := map[string]bool{
+		// Pool/recloud rate-limit key (not a tool meter definition).
+		"per_min_limit": true,
+	}
 	for _, def := range parseLimitDefs([]byte(limitsRaw)) {
 		allowed[def.Key] = true
 	}

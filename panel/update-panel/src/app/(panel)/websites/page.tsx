@@ -347,6 +347,7 @@ function SiteSettingsForm({
   const [defaults, setDefaults] = useState<Record<string, number>>(() => {
     const next: Record<string, number> = {}
     for (const definition of limits) next[definition.key] = website.default_limits[definition.key] ?? -1
+    next.per_min_limit = website.default_limits.per_min_limit ?? -1
     return next
   })
   const [error, setError] = useState("")
@@ -368,11 +369,20 @@ function SiteSettingsForm({
       setError("Use at least 1 minute")
       return
     }
+    const perMin = Number(defaults.per_min_limit ?? -1)
+    if (!Number.isInteger(perMin) || perMin < -1) {
+      setError("Per-minute limit must be -1 (unlimited), 0 (block), or a positive number")
+      return
+    }
     setPending(true)
     setError("")
     const ok = await runMutation(
       async () => {
-        await saveWebsiteSettings({ id: website.id, session_duration: sessionDuration, default_limits: defaults })
+        await saveWebsiteSettings({
+          id: website.id,
+          session_duration: sessionDuration,
+          default_limits: { ...defaults, per_min_limit: perMin },
+        })
         if (isSemrushSite) {
           await saveSemrushOfficialConfig(website.id, Number(autoLoginSlots))
         }
@@ -413,6 +423,21 @@ function SiteSettingsForm({
             <FieldDescription>How many email/password Pool Accounts stay logged in simultaneously for this website.</FieldDescription>
           </Field>
         )}
+        <Field>
+          <FieldLabel htmlFor="reseller-per-min">Searches per minute</FieldLabel>
+          <Input
+            id="reseller-per-min"
+            type="number"
+            min={-1}
+            value={defaults.per_min_limit ?? -1}
+            onChange={(event) =>
+              setDefaults((current) => ({ ...current, per_min_limit: Number(event.target.value) }))
+            }
+          />
+          <FieldDescription>
+            Rate limit shown as &quot;Per min&quot; on the tool. -1 unlimited, 0 blocks, positive number is the cap.
+          </FieldDescription>
+        </Field>
         {limits.length === 0 ? (
           <Field>
             <FieldLabel>Default limits</FieldLabel>
@@ -525,7 +550,10 @@ function WebsiteForm({
   const [secretReady, setSecretReady] = useState(!website)
   const watchedToolId = form.watch("tool_id")
   const selectedTool = tools.find((tool) => String(tool.id) === watchedToolId)
-  const [defaults, setDefaults] = useState<Record<string, number>>(website?.default_limits ?? {})
+  const [defaults, setDefaults] = useState<Record<string, number>>(() => ({
+    ...(website?.default_limits ?? {}),
+    per_min_limit: website?.default_limits?.per_min_limit ?? -1,
+  }))
 
   useEffect(() => {
     if (preferredToolId) form.setValue("tool_id", preferredToolId)
@@ -554,6 +582,7 @@ function WebsiteForm({
       for (const definition of selectedTool?.limits ?? []) {
         if (next[definition.key] === undefined) next[definition.key] = website?.default_limits[definition.key] ?? -1
       }
+      if (next.per_min_limit === undefined) next.per_min_limit = website?.default_limits?.per_min_limit ?? -1
       return next
     })
   }, [selectedTool, website])
@@ -571,6 +600,11 @@ function WebsiteForm({
 
   async function onSubmit(values: WebsiteValues) {
     if (website && !secretReady) return
+    const perMin = Number(defaults.per_min_limit ?? -1)
+    if (!Number.isInteger(perMin) || perMin < -1) {
+      toast.error("Per-minute limit must be -1 (unlimited), 0 (block), or a positive number")
+      return
+    }
     const ok = await runMutation(
       async () => {
         await saveWebsite({
@@ -581,9 +615,12 @@ function WebsiteForm({
           access_slug: values.access_slug,
           secret_key: values.secret_key,
           session_duration: website ? values.session_duration : 30,
-          default_limits: Object.fromEntries(
-            (selectedTool?.limits ?? []).map((definition) => [definition.key, defaults[definition.key] ?? -1]),
-          ),
+          default_limits: {
+            ...Object.fromEntries(
+              (selectedTool?.limits ?? []).map((definition) => [definition.key, defaults[definition.key] ?? -1]),
+            ),
+            per_min_limit: perMin,
+          },
           session_security_enabled: values.session_security_enabled,
         })
         if (isSemrushEdit && website) {
@@ -675,6 +712,21 @@ function WebsiteForm({
             <FieldDescription>How many email/password Pool Accounts stay logged in simultaneously for this website.</FieldDescription>
           </Field>
         )}
+        <Field>
+          <FieldLabel htmlFor="per_min_limit">Searches per minute</FieldLabel>
+          <Input
+            id="per_min_limit"
+            type="number"
+            min={-1}
+            value={defaults.per_min_limit ?? -1}
+            onChange={(event) =>
+              setDefaults((current) => ({ ...current, per_min_limit: Number(event.target.value) }))
+            }
+          />
+          <FieldDescription>
+            Rate limit shown as &quot;Per min&quot; on the tool. -1 unlimited, 0 blocks, positive number is the cap.
+          </FieldDescription>
+        </Field>
         {(selectedTool?.limits.length ?? 0) === 0 ? (
           <Field>
             <FieldLabel>Default limits</FieldLabel>
