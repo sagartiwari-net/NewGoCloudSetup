@@ -27,13 +27,9 @@ import {
   type RecloudPoolSlot,
 } from "@/lib/api/client"
 
-function slotHasAutomation(row: RecloudPoolSlot, items: RecloudPoolSlot[]) {
-  if (row.automation_job_id > 0) return true
-  if (row.pool_source_id && row.pool_source_id > 0) {
-    const src = items.find((x) => x.id === row.pool_source_id)
-    return Boolean(src && src.automation_job_id > 0)
-  }
-  return false
+/** Run Auto only on rows that themselves have a linked job (purple Auto badge). */
+function slotHasAutomation(row: RecloudPoolSlot) {
+  return row.automation_job_id > 0
 }
 
 function formatIssueBadge(row: RecloudPoolSlot) {
@@ -262,6 +258,7 @@ export default function RecloudPoolPage() {
   const healthyItems = items.filter((r) => r.status === "healthy" && r.has_cookie)
   const otherItems = items.filter((r) => !(r.status === "healthy" && r.has_cookie))
   const visibleItems = activeTab === "healthy" ? healthyItems : otherItems
+  const hasAnyAutomation = items.some((r) => slotHasAutomation(r))
 
   return (
     <div className="space-y-4">
@@ -285,7 +282,7 @@ export default function RecloudPoolPage() {
               <Activity className={`h-4 w-4 mr-1.5 ${checkingAll ? "animate-pulse" : ""}`} />
               {checkingAll ? "Checking..." : "Check All"}
             </Button>
-            {isMaster && (
+            {hasAnyAutomation && (
               <Button
                 variant="outline"
                 size="sm"
@@ -453,7 +450,7 @@ export default function RecloudPoolPage() {
                                 {checkingId === row.id ? "..." : "Test"}
                               </Button>
                             )}
-                            {isMaster && slotHasAutomation(row, items) && (
+                            {slotHasAutomation(row) && (
                               <Button
                                 variant="outline"
                                 size="sm"

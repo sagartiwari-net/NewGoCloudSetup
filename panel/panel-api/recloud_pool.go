@@ -1249,11 +1249,18 @@ func (s *server) wakeMissingCookieAutomationJobs() {
 }
 
 func (s *server) runRecloudPoolSlotAutomation(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.master(w, r); !ok {
+	op, ok := s.auth(w, r)
+	if !ok {
 		return
 	}
 	s.ensureAutomationTables()
 	slotID, _ := strconv.Atoi(r.PathValue("id"))
+	var websiteID int
+	_ = s.db.QueryRow(`SELECT website_id FROM recloud_pool_slots WHERE id=?`, slotID).Scan(&websiteID)
+	if websiteID <= 0 || !s.canAccessPoolWebsite(op, websiteID) {
+		writeErr(w, 403, "You cannot manage this server")
+		return
+	}
 	jobID, srcID, label, ok := s.resolveRecloudSlotAutomationJobID(slotID)
 	if !ok {
 		writeErr(w, 400, "No automation job linked to this server (or its pool source)")
@@ -1265,23 +1272,27 @@ func (s *server) runRecloudPoolSlotAutomation(w http.ResponseWriter, r *http.Req
 }
 
 func (s *server) runRecloudPoolAllAutomation(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.master(w, r); !ok {
+	op, ok := s.auth(w, r)
+	if !ok {
 		return
 	}
 	s.ensureAutomationTables()
 	var body struct {
-		WebsiteID int  `json:"website_id"`
+		WebsiteID   int  `json:"website_id"`
 		MissingOnly bool `json:"missing_only"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	q := `SELECT id, automation_job_id, COALESCE(pool_source_id,0), COALESCE(label,''), TRIM(COALESCE(cookie,''))
-		FROM recloud_pool_slots WHERE 1=1`
-	args := []any{}
+	if body.WebsiteID > 0 && !s.canAccessPoolWebsite(op, body.WebsiteID) {
+		writeErr(w, 403, "You cannot manage this website")
+		return
+	}
+	where, args := s.scope(op, "website_id")
 	if body.WebsiteID > 0 {
-		q += ` AND website_id=?`
+		where += ` AND website_id=?`
 		args = append(args, body.WebsiteID)
 	}
-	q += ` ORDER BY id ASC`
+	q := `SELECT id, automation_job_id, COALESCE(pool_source_id,0), COALESCE(label,''), TRIM(COALESCE(cookie,''))
+		FROM recloud_pool_slots WHERE ` + where + ` ORDER BY id ASC`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
