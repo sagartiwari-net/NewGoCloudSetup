@@ -422,9 +422,17 @@ func (s *server) internalRecloudPoolFailover(w http.ResponseWriter, r *http.Requ
 	kind := strings.TrimSpace(body.Kind)
 	// Semrush-side issues (guest logout OR "Please try with another server") → cooldown only.
 	// Never trigger provider cookie automation for these — 30s silent recheck recovers the slot.
+	familyRoot := body.SlotID
+	if poolSourceID > 0 {
+		familyRoot = poolSourceID
+	}
 	if strings.EqualFold(kind, "upstream_logged_out") {
-		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`,
-			humanizeRecloudError("upstream_logged_out", body.Reason), now, body.SlotID)
+		errMsg := humanizeRecloudError("upstream_logged_out", body.Reason)
+		// Semrush "try another server" is per recloud account — cool down the whole cookie family
+		// (source + pooled followers) so we don't bounce Server 2 → 3 → 4 on the same busy LB.
+		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=?
+			WHERE website_id=? AND (id=? OR id=? OR COALESCE(pool_source_id,0)=?)`,
+			errMsg, now, wid, body.SlotID, familyRoot, familyRoot)
 	} else {
 		// provider_expired = recloud/provider cookie dead (Nox/Azad/Amz/Seoshope session).
 		// Pooled followers inherit source automation_job_id above.
@@ -438,13 +446,15 @@ func (s *server) internalRecloudPoolFailover(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	// Return next healthy slot
+	// Return next healthy slot from a different cookie family (skip busy Azad/Nox siblings).
 	var nextID int
 	var nextLabel, nextURL, nextCookie, nextProxy string
 	err := s.db.QueryRow(`SELECT id, label, upstream_url, cookie, proxy
 		FROM recloud_pool_slots
-		WHERE website_id=? AND id<>? AND status='healthy' AND TRIM(COALESCE(cookie,'')) <> ''
-		ORDER BY active_users ASC, id ASC LIMIT 1`, wid, body.SlotID).
+		WHERE website_id=? AND status='healthy' AND TRIM(COALESCE(cookie,'')) <> ''
+		  AND id<>? AND id<>?
+		  AND COALESCE(pool_source_id,0)<>?
+		ORDER BY active_users ASC, id ASC LIMIT 1`, wid, body.SlotID, familyRoot, familyRoot).
 		Scan(&nextID, &nextLabel, &nextURL, &nextCookie, &nextProxy)
 	if err != nil && jobID > 0 {
 		// No other healthy slot available right now — wait up to 8s for on-demand refresh to complete!
@@ -454,7 +464,9 @@ func (s *server) internalRecloudPoolFailover(w http.ResponseWriter, r *http.Requ
 			err = s.db.QueryRow(`SELECT id, label, upstream_url, cookie, proxy
 				FROM recloud_pool_slots
 				WHERE website_id=? AND status='healthy' AND TRIM(COALESCE(cookie,'')) <> ''
-				ORDER BY active_users ASC, id ASC LIMIT 1`, wid).
+				  AND id<>? AND id<>?
+				  AND COALESCE(pool_source_id,0)<>?
+				ORDER BY active_users ASC, id ASC LIMIT 1`, wid, body.SlotID, familyRoot, familyRoot).
 				Scan(&nextID, &nextLabel, &nextURL, &nextCookie, &nextProxy)
 			if err == nil {
 				break

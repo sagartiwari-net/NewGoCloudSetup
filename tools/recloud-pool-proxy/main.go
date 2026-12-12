@@ -646,6 +646,11 @@ func main() {
 					bad = false
 				} else if isMarkhorOneMomentHTML(probeBody) {
 					bad = false
+				} else if busy, bReason := isSemrushServerBusyHTML(probeBody); busy {
+					// Capacity page — honor the user's pick; page load will try a different family if needed.
+					log.Printf("[RCP] switch to slot=%d (%s) probe Semrush busy (%s) — sticking", target.ID, target.Label, bReason)
+					bad = false
+					reason = bReason
 				} else {
 					bad, reason = isUpstreamAuthFailure(probeReq, targetHost, probeResp.StatusCode, probeResp.Header.Get("Location"))
 					if !bad {
@@ -666,6 +671,7 @@ func main() {
 				bad = false
 			}
 			if bad {
+				log.Printf("[RCP] switch rejected slot=%d (%s) kind=%s reason=%s -> failover", target.ID, target.Label, failKind, reason)
 				next, ferr := sm.failover(r.Host, target.ID, failKind, "manual_switch_check:"+reason)
 				if ferr != nil {
 					_ = json.NewEncoder(w).Encode(map[string]any{"switched": false, "error": "Account problem on " + target.Label})
@@ -675,6 +681,7 @@ func main() {
 				_ = json.NewEncoder(w).Encode(map[string]any{"switched": true, "slot_id": next.ID, "warning": "Account problem on " + target.Label + " — switched to " + next.Label})
 				return
 			}
+			log.Printf("[RCP] switch ok slot=%d (%s)", target.ID, target.Label)
 			http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(target.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
 			_ = json.NewEncoder(w).Encode(map[string]any{"switched": true, "slot_id": target.ID, "label": target.Label})
 			return
