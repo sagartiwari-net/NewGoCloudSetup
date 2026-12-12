@@ -511,7 +511,11 @@ export default function RecloudPoolPage() {
         open={open}
         onOpenChange={setOpen}
         title={editId ? "Edit Server & Cookie" : "Add Recloud Server"}
-        description="Configure upstream URL, cookie, optional proxy, and on-demand automation link."
+        description={
+          isMaster
+            ? "Configure upstream URL, cookie, optional proxy, and on-demand automation link."
+            : "Update upstream URL, cookie, optional proxy, and status."
+        }
       >
         <form onSubmit={handleSave} className="space-y-4">
           <Field>
@@ -619,37 +623,41 @@ export default function RecloudPoolPage() {
             </Field>
           </div>
 
-          <Field>
-            <FieldLabel>Share Cookie From Server (Pool)</FieldLabel>
-            <ChoiceSelect
-              value={poolSourceId}
-              onValueChange={setPoolSourceId}
-              items={[
-                { value: "0", label: "None (Own Cookie)" },
-                ...items
-                  .filter((s) => s.id !== editId && s.website_id === wid && !(s.pool_source_id && s.pool_source_id > 0))
-                  .map((s) => ({
-                    value: String(s.id),
-                    label: `${s.label} (${s.upstream_url.replace(/^https?:\/\//, "")})`,
-                  })),
-              ]}
-            />
-          </Field>
+          {isMaster && (
+            <>
+              <Field>
+                <FieldLabel>Share Cookie From Server (Pool)</FieldLabel>
+                <ChoiceSelect
+                  value={poolSourceId}
+                  onValueChange={setPoolSourceId}
+                  items={[
+                    { value: "0", label: "None (Own Cookie)" },
+                    ...items
+                      .filter((s) => s.id !== editId && s.website_id === wid && !(s.pool_source_id && s.pool_source_id > 0))
+                      .map((s) => ({
+                        value: String(s.id),
+                        label: `${s.label} (${s.upstream_url.replace(/^https?:\/\//, "")})`,
+                      })),
+                  ]}
+                />
+              </Field>
 
-          <Field>
-            <FieldLabel>Linked Automation Job (On-Demand)</FieldLabel>
-            <ChoiceSelect
-              value={automationJobId}
-              onValueChange={setAutomationJobId}
-              items={[
-                { value: "0", label: "None (Manual Cookie)" },
-                ...autoJobs.map((j) => ({
-                  value: String(j.id),
-                  label: `#${j.id} — ${j.name} (${j.provider}, ${j.interval_minutes === 0 ? "On-Demand" : `${j.interval_minutes}m`})`,
-                })),
-              ]}
-            />
-          </Field>
+              <Field>
+                <FieldLabel>Linked Automation Job (On-Demand)</FieldLabel>
+                <ChoiceSelect
+                  value={automationJobId}
+                  onValueChange={setAutomationJobId}
+                  items={[
+                    { value: "0", label: "None (Manual Cookie)" },
+                    ...autoJobs.map((j) => ({
+                      value: String(j.id),
+                      label: `#${j.id} — ${j.name} (${j.provider}, ${j.interval_minutes === 0 ? "On-Demand" : `${j.interval_minutes}m`})`,
+                    })),
+                  ]}
+                />
+              </Field>
+            </>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>

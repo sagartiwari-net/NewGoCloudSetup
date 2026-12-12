@@ -217,6 +217,16 @@ func (s *server) saveRecloudPoolSlot(w http.ResponseWriter, r *http.Request) {
 	if poolSourceID == body.ID {
 		poolSourceID = 0
 	}
+	// Resellers may update cookie/URL/status but cannot re-link pool source or automation jobs.
+	if op.Role != "master" && body.ID > 0 {
+		var existingJob, existingSrc int
+		var existingGroup string
+		_ = s.db.QueryRow(`SELECT automation_job_id, COALESCE(pool_source_id,0), COALESCE(pool_group,'') FROM recloud_pool_slots WHERE id=? AND website_id=?`,
+			body.ID, body.WebsiteID).Scan(&existingJob, &existingSrc, &existingGroup)
+		body.AutomationJobID = existingJob
+		poolSourceID = existingSrc
+		poolGroup = existingGroup
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if body.ID > 0 {
 		cookieToSave := strings.TrimSpace(body.Cookie)
