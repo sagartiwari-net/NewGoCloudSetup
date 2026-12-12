@@ -85,15 +85,15 @@ export default function RecloudPoolPage() {
       setItems(res.items || [])
       setWebsites(res.websites || [])
       setAutoJobs(res.automation_jobs || [])
-      if (res.websites?.length && wid === 0) {
-        setWid(res.websites[0].id)
+      if (res.websites?.length) {
+        setWid((prev) => (prev === 0 ? res.websites[0].id : prev))
       }
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Failed to load recloud pool")
     } finally {
       setLoading(false)
     }
-  }, [selectedWid, wid])
+  }, [selectedWid])
 
   useEffect(() => {
     load()

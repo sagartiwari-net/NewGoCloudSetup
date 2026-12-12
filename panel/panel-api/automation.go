@@ -267,7 +267,12 @@ func ensureAutomationTables(db *sql.DB) {
 		}
 	}
 	ensureAmzToolsConsultantJobs(db)
+	ensureAmzRecloudPoolJob(db)
 	ensureNoxtoolsJobs(db)
+	ensureNoxRecloudPoolJob(db)
+	ensureAzadRecloudPoolLinks(db)
+	ensureMarkhorRecloudPoolJob(db)
+	ensureSeoshopeRecloudPoolJob(db)
 	ensureRankytoolsJobs(db)
 	ensure5starseotoolsJobs(db)
 	ensureChatGPTAmzPremiumJob(db)
@@ -351,6 +356,13 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 		}
 		rows.Close()
 		for _, item := range drop {
+			// Recloud-pool Semrush jobs (sr02 etc.) are managed by ensureAmzRecloudPoolJob — never drop them here.
+			// Query after rows.Close — nested QueryRow while rows are open deadlocks SQLite.
+			var kind string
+			_ = db.QueryRow(`SELECT COALESCE(kind,'') FROM websites WHERE id=?`, item.website).Scan(&kind)
+			if kind == "recloud_pool" {
+				continue
+			}
 			_, _ = db.Exec(`DELETE FROM automation_job_sites WHERE job_id=?`, item.id)
 			if _, err := db.Exec(`DELETE FROM automation_jobs WHERE id=?`, item.id); err != nil {
 				log.Printf("[automation] remove extra amz job %s: %v", item.name, err)
@@ -988,7 +1000,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "seoshope" {
+	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "seoshope" && job.Provider != "amztoolsconsultant" {
 		log.Printf("[automation] job %d credential could not be decrypted", job.ID)
 		s.failAutomation(job, errAutomationDecrypt, nil)
 		return
@@ -1040,6 +1052,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 	secrets = append(secrets, cookieValues(stored)...)
 	log.Printf("[automation] job %d stored cookies %d [%s]", job.ID, len(stored), automation.Names(stored))
 	portal := stored
+	freshPortalLogin := false
 	if len(stored) > 0 {
 		valid, updated, checkErr := recipe.Check(ctx, stored)
 		if checkErr != nil {
@@ -1061,10 +1074,15 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		} else if portal, err = s.loginForAutomationJob(ctx, recipe, job, username, password, secrets); err != nil {
 			s.failAutomation(job, err, append(secrets, cookieValues(portal)...))
 			return
+		} else {
+			// New homepage session — never "keep" stale tool cookies from the previous login.
+			freshPortalLogin = true
 		}
 	} else if portal, err = s.loginForAutomationJob(ctx, recipe, job, username, password, secrets); err != nil {
 		s.failAutomation(job, err, secrets)
 		return
+	} else {
+		freshPortalLogin = true
 	}
 	secrets = append(secrets, cookieValues(portal)...)
 	if job.Kind == "session" {
@@ -1092,7 +1110,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		site.Upstream = "https://" + strings.TrimSpace(recipe.PortalHost())
 	}
 	if job.Provider == "seoshope" && site.Kind == "recloud_pool" {
-		message, err := s.captureSeoshopeRecloudPool(ctx, job, portal, secrets)
+		message, err := s.captureSeoshopeRecloudPool(ctx, job, portal, secrets, freshPortalLogin)
 		if err != nil {
 			s.failAutomation(job, err, secrets)
 			return
@@ -1100,6 +1118,57 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		s.writeAutomationLog(job, "info", message, secrets)
 		s.finishAutomation(job, "ok", message)
 		return
+	}
+	if job.Provider == "noxtools" && site.Kind == "recloud_pool" {
+		ensureNoxRecloudPoolSlotsDB(s.db, job.ID, job.TargetWebsiteID)
+		if strings.TrimSpace(site.Upstream) == "" || !strings.Contains(strings.ToLower(site.Upstream), "semrush.com.in") {
+			site.Upstream = noxRecloudPoolUpstream
+		}
+	}
+	if job.Provider == "markhor" && site.Kind == "recloud_pool" {
+		ensureMarkhorRecloudPoolSlotsDB(s.db, job.ID, job.TargetWebsiteID)
+		if strings.TrimSpace(site.Upstream) == "" || !strings.Contains(strings.ToLower(site.Upstream), "sm01.markhorseotool.com") {
+			site.Upstream = markhorRecloudPoolUpstream
+		}
+	}
+	if job.Provider == "amztoolsconsultant" && site.Kind == "recloud_pool" {
+		// Cookie-first only when we did NOT just mint a new homepage session.
+		s.ensureAmzRecloudPoolSlot(job)
+		if !freshPortalLogin {
+			if kept, total := s.tryKeepHealthyRecloudSlotsForJob(job.ID); total > 0 && kept == total {
+				message := "kept " + strconv.Itoa(kept) + " healthy recloud pool slot cookie(s)"
+				s.writeAutomationLog(job, "info", message, secrets)
+				s.finishAutomation(job, "ok", message)
+				return
+			}
+		}
+		// aMember homepage session is enough for sr02 — no separate Semrush capture step.
+		raw, err := cookiesToJSON(amz.HomepageCookies(portal))
+		if err != nil || strings.TrimSpace(raw) == "" {
+			s.failAutomation(job, errAutomationNoCookie, secrets)
+			return
+		}
+		poolUpdated := s.writeRecloudPoolCookiesForJob(job.ID, raw)
+		if poolUpdated == 0 {
+			s.failAutomation(job, errAutomationUpstream, append(secrets, raw))
+			return
+		}
+		message := "updated " + strconv.Itoa(poolUpdated) + " recloud pool slot(s) from homepage session"
+		s.writeAutomationLog(job, "info", message, append(secrets, raw))
+		s.finishAutomation(job, "ok", message)
+		return
+	}
+	if site.Kind == "recloud_pool" && !freshPortalLogin {
+		// Cookie-first: probe tool home before Capture. Skip after a fresh portal login —
+		// Markhor especially must write the new PHPSESSID or mh_bp enroll stays signed_out.
+		if kept, total := s.tryKeepHealthyRecloudSlotsForJob(job.ID); total > 0 && kept == total {
+			message := "kept " + strconv.Itoa(kept) + " healthy recloud pool slot cookie(s)"
+			s.writeAutomationLog(job, "info", message, secrets)
+			s.finishAutomation(job, "ok", message)
+			return
+		}
+	} else if site.Kind == "recloud_pool" && freshPortalLogin {
+		log.Printf("[automation] job %d fresh portal login — skipping cookie-first keep, capturing tool cookies", job.ID)
 	}
 	log.Printf("[automation] job %d capture %s", job.ID, automation.Where(site.Upstream))
 	tool, err := recipe.Capture(ctx, portal, site.Upstream)
@@ -1167,16 +1236,8 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 	s.finishAutomation(job, "ok", message)
 }
 
-func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJobRow, portal []cookieJSON, secrets []string) (string, error) {
+func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJobRow, portal []cookieJSON, secrets []string, forceCapture bool) (string, error) {
 	s.ensureSeoshopeRecloudSlots(job)
-	available, err := seoshope.AvailableAccts(ctx)
-	if err != nil {
-		return "", err
-	}
-	avail := map[int]bool{}
-	for _, acct := range available {
-		avail[acct] = true
-	}
 	rows, err := s.db.Query(`SELECT id, label, COALESCE(pool_group,'') FROM recloud_pool_slots
 		WHERE automation_job_id=? ORDER BY id ASC`, job.ID)
 	if err != nil {
@@ -1199,11 +1260,43 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 		return "", errAutomationUpstream
 	}
 
+	// Cookie-first: keep any slot whose Semrush home still works; only login-launch the rest.
+	// After a fresh portal login, skip keep so new portal session drives Capture.
+	keptIDs := map[int]bool{}
 	updated := 0
 	parts := make([]string, 0, len(slots))
+	if !forceCapture {
+		for _, slot := range slots {
+			acct := seoshope.AcctFromPoolGroup(slot.group)
+			if acct == 0 {
+				continue
+			}
+			if s.tryKeepHealthyRecloudSlot(slot.id) {
+				keptIDs[slot.id] = true
+				updated++
+				parts = append(parts, "acct"+strconv.Itoa(acct)+"=kept")
+				log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d cookie healthy — kept", job.ID, slot.id, slot.label, acct)
+			}
+		}
+		if len(keptIDs) == len(slots) {
+			return "kept " + strconv.Itoa(updated) + " seoshope slot cookie(s) [" + strings.Join(parts, ", ") + "]", nil
+		}
+	}
+
+	available, err := seoshope.AvailableAccts(ctx)
+	if err != nil {
+		if updated > 0 {
+			return "kept " + strconv.Itoa(updated) + " seoshope slot(s); capture skipped (status API): " + strings.Join(parts, ", "), nil
+		}
+		return "", err
+	}
+	avail := map[int]bool{}
+	for _, acct := range available {
+		avail[acct] = true
+	}
 	for _, slot := range slots {
 		acct := seoshope.AcctFromPoolGroup(slot.group)
-		if acct == 0 {
+		if acct == 0 || keptIDs[slot.id] {
 			continue
 		}
 		if !avail[acct] {
@@ -1230,7 +1323,7 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 		if s.writeRecloudPoolCookieForSlot(slot.id, raw) {
 			updated++
 			parts = append(parts, "acct"+strconv.Itoa(acct)+"=ok")
-			log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d updated", job.ID, slot.id, slot.label, acct)
+			log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d updated via login launch", job.ID, slot.id, slot.label, acct)
 		}
 	}
 	if updated == 0 {
@@ -1240,6 +1333,532 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 		return "", errAutomationNoCookie
 	}
 	return "updated " + strconv.Itoa(updated) + " seoshope slot(s) [" + strings.Join(parts, ", ") + "]", nil
+}
+
+const (
+	amzRecloudPoolGroup    = "amz_sr02"
+	amzRecloudPoolUpstream = "https://sr02.amztoolsconsultant.com"
+	amzRecloudPoolLabel    = "Server 12"
+)
+
+// ensureAmzRecloudPoolJob seeds Amz credential/session/tool jobs for the Semrush recloud pool
+// and binds Server 12 (sr02) via stable pool_group amz_sr02 (not renumberable Server N labels).
+func ensureAmzRecloudPoolJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+		return
+	}
+	var slotHit int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM recloud_pool_slots WHERE website_id=? AND (
+		pool_group=? OR lower(upstream_url) LIKE '%sr02.amztoolsconsultant.com%'
+	)`, wid, amzRecloudPoolGroup).Scan(&slotHit)
+	if slotHit == 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='amztoolsconsultant' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
+			VALUES (?,?,?,?,?,?)`, "Amz Tools Consultant", "amztoolsconsultant", "members", "", now, now)
+		if err != nil {
+			log.Printf("[automation] amz recloud pool credential: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		credID = int(id)
+		log.Printf("[automation] added Amz Tools Consultant credential #%d (paste portal cookies or set password)", credID)
+	}
+
+	ensureAmzJob := func(name, kind string, targetWid int) int {
+		var jobID int
+		q := `SELECT id FROM automation_jobs WHERE credential_id=? AND COALESCE(job_kind,'tool')=?`
+		args := []any{credID, kind}
+		if kind == "tool" {
+			q += ` AND target_website_id=?`
+			args = append(args, targetWid)
+		}
+		q += ` ORDER BY id LIMIT 1`
+		if db.QueryRow(q, args...).Scan(&jobID) == nil && jobID > 0 {
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
+			return jobID
+		}
+		interval := 22
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			name, "amztoolsconsultant", credID, targetWid, interval, next, now, now, kind)
+		if err != nil {
+			log.Printf("[automation] amz recloud pool job %s: %v", name, err)
+			return 0
+		}
+		id, _ := res.LastInsertId()
+		log.Printf("[automation] added job %s → website %d", name, targetWid)
+		return int(id)
+	}
+	_ = ensureAmzJob("AmzToolsConsultant Home", "session", 0)
+	toolJobID := ensureAmzJob("Amz Semrush Pool (sr02)", "tool", wid)
+	if toolJobID <= 0 {
+		return
+	}
+	ensureAmzRecloudPoolSlotDB(db, toolJobID, wid)
+	// Bootstrap Storage from the bound slot when credential has no cookies yet (password optional).
+	var stored string
+	_ = db.QueryRow(`SELECT COALESCE(cookies_json,'') FROM automation_storage WHERE credential_id=? ORDER BY updated_at DESC LIMIT 1`, credID).Scan(&stored)
+	if strings.TrimSpace(stored) == "" {
+		var slotCookie string
+		_ = db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, wid, amzRecloudPoolGroup).Scan(&slotCookie)
+		if strings.TrimSpace(slotCookie) != "" {
+			_, _ = db.Exec(`INSERT INTO automation_storage (credential_id, cookies_json, updated_at, user_agent) VALUES (?,?,?,?)`,
+				credID, strings.TrimSpace(slotCookie), now, "")
+			log.Printf("[automation] seeded Amz storage from %s pool slot", amzRecloudPoolLabel)
+		}
+	}
+}
+
+func ensureAmzRecloudPoolSlotDB(db *sql.DB, jobID, websiteID int) {
+	if db == nil || jobID <= 0 || websiteID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var id int
+	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, websiteID, amzRecloudPoolGroup).Scan(&id)
+	if id <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND lower(upstream_url) LIKE '%sr02.amztoolsconsultant.com%'
+			ORDER BY id ASC LIMIT 1`, websiteID).Scan(&id)
+	}
+	if id > 0 {
+		_, _ = db.Exec(`UPDATE recloud_pool_slots
+			SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, last_checked_at=?
+			WHERE id=?`, amzRecloudPoolLabel, amzRecloudPoolUpstream, jobID, amzRecloudPoolGroup, now, id)
+		return
+	}
+	_, _ = db.Exec(`INSERT INTO recloud_pool_slots
+		(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+		VALUES (?,?,?,'','',?,?,0,'healthy','',0,?,?)`,
+		websiteID, amzRecloudPoolLabel, amzRecloudPoolUpstream, jobID, amzRecloudPoolGroup, now, now)
+}
+
+func (s *server) ensureAmzRecloudPoolSlot(job automationJobRow) {
+	if job.TargetWebsiteID <= 0 || job.ID <= 0 {
+		return
+	}
+	ensureAmzRecloudPoolSlotDB(s.db, job.ID, job.TargetWebsiteID)
+}
+
+const (
+	noxRecloudPoolGroup    = "nox_semrush"
+	noxRecloudPoolUpstream = "https://1.semrush.com.in"
+	noxRecloudPoolLabel    = "Server 6"
+)
+
+// ensureNoxRecloudPoolJob seeds Nox credential/jobs for the Semrush recloud pool.
+// One capture (1.semrush.com.in) updates the source; 2–4 pool_source from it (same proxy_token works cross-host).
+func ensureNoxRecloudPoolJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+		return
+	}
+	var slotHit int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM recloud_pool_slots WHERE website_id=? AND (
+		pool_group=? OR lower(upstream_url) LIKE '%.semrush.com.in%'
+	) AND lower(upstream_url) NOT LIKE '%siteaudit%'`, wid, noxRecloudPoolGroup).Scan(&slotHit)
+	if slotHit == 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='noxtools' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
+			VALUES (?,?,?,?,?,?)`, "NoxTools Main", "noxtools", "gebilalge73", "", now, now)
+		if err != nil {
+			log.Printf("[automation] nox recloud pool credential: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		credID = int(id)
+		log.Printf("[automation] added NoxTools credential #%d", credID)
+	}
+
+	ensureNoxJob := func(name, kind string, targetWid int) int {
+		var jobID int
+		q := `SELECT id FROM automation_jobs WHERE credential_id=? AND COALESCE(job_kind,'tool')=?`
+		args := []any{credID, kind}
+		if kind == "tool" {
+			q += ` AND target_website_id=?`
+			args = append(args, targetWid)
+		}
+		q += ` ORDER BY id LIMIT 1`
+		if db.QueryRow(q, args...).Scan(&jobID) == nil && jobID > 0 {
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
+			return jobID
+		}
+		interval := 20
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			name, "noxtools", credID, targetWid, interval, next, now, now, kind)
+		if err != nil {
+			log.Printf("[automation] nox recloud pool job %s: %v", name, err)
+			return 0
+		}
+		id, _ := res.LastInsertId()
+		log.Printf("[automation] added job %s → website %d", name, targetWid)
+		return int(id)
+	}
+	_ = ensureNoxJob("NoxTools Home", "session", 0)
+	toolJobID := ensureNoxJob("Nox Semrush Pool", "tool", wid)
+	if toolJobID <= 0 {
+		return
+	}
+	ensureNoxRecloudPoolSlotsDB(db, toolJobID, wid)
+}
+
+func ensureNoxRecloudPoolSlotsDB(db *sql.DB, jobID, websiteID int) {
+	if db == nil || jobID <= 0 || websiteID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var sourceID int
+	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, websiteID, noxRecloudPoolGroup).Scan(&sourceID)
+	if sourceID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND lower(upstream_url) LIKE '%://1.semrush.com.in%'
+			ORDER BY id ASC LIMIT 1`, websiteID).Scan(&sourceID)
+	}
+	if sourceID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND lower(upstream_url) LIKE '%.semrush.com.in%'
+			  AND lower(upstream_url) NOT LIKE '%siteaudit%'
+			ORDER BY id ASC LIMIT 1`, websiteID).Scan(&sourceID)
+	}
+	if sourceID <= 0 {
+		res, err := db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',?,?,0,'healthy','',0,?,?)`,
+			websiteID, noxRecloudPoolLabel, noxRecloudPoolUpstream, jobID, noxRecloudPoolGroup, now, now)
+		if err != nil {
+			log.Printf("[automation] nox recloud pool source slot: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		sourceID = int(id)
+	} else {
+		_, _ = db.Exec(`UPDATE recloud_pool_slots
+			SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
+			WHERE id=?`, noxRecloudPoolLabel, noxRecloudPoolUpstream, jobID, noxRecloudPoolGroup, now, sourceID)
+	}
+
+	// Pool 2–4.semrush.com.in (and any other N.semrush.com.in except siteaudit) onto the source.
+	rows, err := db.Query(`SELECT id, upstream_url, label FROM recloud_pool_slots
+		WHERE website_id=? AND id<>? AND lower(upstream_url) LIKE '%.semrush.com.in%'
+		  AND lower(upstream_url) NOT LIKE '%siteaudit%'
+		ORDER BY id ASC`, websiteID, sourceID)
+	if err != nil {
+		return
+	}
+	type follower struct {
+		id  int
+		url string
+		lab string
+	}
+	var followers []follower
+	for rows.Next() {
+		var f follower
+		if rows.Scan(&f.id, &f.url, &f.lab) == nil {
+			followers = append(followers, f)
+		}
+	}
+	rows.Close()
+	var sourceCookie string
+	_ = db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=?`, sourceID).Scan(&sourceCookie)
+	for _, f := range followers {
+		lab := strings.TrimSpace(f.lab)
+		if lab == "" {
+			lab = f.url
+		}
+		if strings.TrimSpace(sourceCookie) != "" {
+			_, _ = db.Exec(`UPDATE recloud_pool_slots
+				SET cookie=?, automation_job_id=0, pool_group='', pool_source_id=?, status='healthy', last_error='', cooldown_until='', last_checked_at=?
+				WHERE id=?`, sourceCookie, sourceID, now, f.id)
+		} else {
+			_, _ = db.Exec(`UPDATE recloud_pool_slots
+				SET automation_job_id=0, pool_group='', pool_source_id=?, last_checked_at=?
+				WHERE id=?`, sourceID, now, f.id)
+		}
+	}
+}
+
+const (
+	markhorRecloudPoolGroup     = "markhor_semrush"
+	markhorRecloudPoolUpstream  = "https://sm01.markhorseotool.com"
+	markhorRecloudPoolLabel     = "Server 10"
+	markhorRecloudFollowerURL   = "https://sm02.markhorseotool.com"
+	markhorRecloudFollowerLabel = "Server 11"
+)
+
+// ensureMarkhorRecloudPoolJob seeds Markhor for the Semrush recloud pool.
+// sm01 + sm02 share the same portal PHPSESSID/mht_session — capture once, pool the second.
+func ensureMarkhorRecloudPoolJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='markhor' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
+			VALUES (?,?,?,?,?,?)`, "Markhor Main", "markhor", "gebilalge73", "", now, now)
+		if err != nil {
+			log.Printf("[automation] markhor recloud pool credential: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		credID = int(id)
+		log.Printf("[automation] added Markhor credential #%d", credID)
+	}
+
+	ensureMarkhorJob := func(name, kind string, targetWid int) int {
+		var jobID int
+		q := `SELECT id FROM automation_jobs WHERE credential_id=? AND COALESCE(job_kind,'tool')=?`
+		args := []any{credID, kind}
+		if kind == "tool" {
+			q += ` AND target_website_id=?`
+			args = append(args, targetWid)
+		}
+		q += ` ORDER BY id LIMIT 1`
+		if db.QueryRow(q, args...).Scan(&jobID) == nil && jobID > 0 {
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
+			return jobID
+		}
+		interval := 20
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			name, "markhor", credID, targetWid, interval, next, now, now, kind)
+		if err != nil {
+			log.Printf("[automation] markhor recloud pool job %s: %v", name, err)
+			return 0
+		}
+		id, _ := res.LastInsertId()
+		log.Printf("[automation] added job %s → website %d", name, targetWid)
+		return int(id)
+	}
+	_ = ensureMarkhorJob("Markhor Home", "session", 0)
+	toolJobID := ensureMarkhorJob("Markhor Semrush Pool", "tool", wid)
+	if toolJobID <= 0 {
+		return
+	}
+	ensureMarkhorRecloudPoolSlotsDB(db, toolJobID, wid)
+}
+
+func ensureMarkhorRecloudPoolSlotsDB(db *sql.DB, jobID, websiteID int) {
+	if db == nil || jobID <= 0 || websiteID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var sourceID int
+	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, websiteID, markhorRecloudPoolGroup).Scan(&sourceID)
+	if sourceID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND lower(upstream_url) LIKE '%sm01.markhorseotool.com%'
+			ORDER BY id ASC LIMIT 1`, websiteID).Scan(&sourceID)
+	}
+	if sourceID <= 0 {
+		res, err := db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',?,?,0,'healthy','',0,?,?)`,
+			websiteID, markhorRecloudPoolLabel, markhorRecloudPoolUpstream, jobID, markhorRecloudPoolGroup, now, now)
+		if err != nil {
+			log.Printf("[automation] markhor recloud pool source slot: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		sourceID = int(id)
+	} else {
+		_, _ = db.Exec(`UPDATE recloud_pool_slots
+			SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
+			WHERE id=?`, markhorRecloudPoolLabel, markhorRecloudPoolUpstream, jobID, markhorRecloudPoolGroup, now, sourceID)
+	}
+
+	var followerID int
+	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+		WHERE website_id=? AND id<>? AND lower(upstream_url) LIKE '%sm02.markhorseotool.com%'
+		ORDER BY id ASC LIMIT 1`, websiteID, sourceID).Scan(&followerID)
+	var sourceCookie string
+	_ = db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=?`, sourceID).Scan(&sourceCookie)
+	if followerID <= 0 {
+		_, err := db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,?, '', 0, '', ?, 'healthy', '', 0, ?, ?)`,
+			websiteID, markhorRecloudFollowerLabel, markhorRecloudFollowerURL, sourceCookie, sourceID, now, now)
+		if err != nil {
+			log.Printf("[automation] markhor recloud pool follower slot: %v", err)
+		}
+		return
+	}
+	if strings.TrimSpace(sourceCookie) != "" {
+		_, _ = db.Exec(`UPDATE recloud_pool_slots
+			SET label=?, upstream_url=?, cookie=?, automation_job_id=0, pool_group='', pool_source_id=?, status='healthy', last_error='', cooldown_until='', last_checked_at=?
+			WHERE id=?`, markhorRecloudFollowerLabel, markhorRecloudFollowerURL, sourceCookie, sourceID, now, followerID)
+	} else {
+		_, _ = db.Exec(`UPDATE recloud_pool_slots
+			SET label=?, upstream_url=?, automation_job_id=0, pool_group='', pool_source_id=?, last_checked_at=?
+			WHERE id=?`, markhorRecloudFollowerLabel, markhorRecloudFollowerURL, sourceID, now, followerID)
+	}
+}
+
+// ensureAzadRecloudPoolLinks keeps xemrush Semrush slots cookie-shared from the Azad job source
+// and tags the source with a stable pool_group so renumber/add/delete stay correct.
+func ensureAzadRecloudPoolLinks(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+		return
+	}
+	var jobID, sourceID int
+	_ = db.QueryRow(`SELECT id FROM automation_jobs
+		WHERE provider='azad' AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?
+		ORDER BY id LIMIT 1`, wid).Scan(&jobID)
+	if jobID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	const azadGroup = "azad_semrush"
+	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, wid, azadGroup).Scan(&sourceID)
+	if sourceID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND automation_job_id=?
+			ORDER BY id ASC LIMIT 1`, wid, jobID).Scan(&sourceID)
+	}
+	if sourceID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND lower(upstream_url) LIKE '%xemrush.site%'
+			ORDER BY id ASC LIMIT 1`, wid).Scan(&sourceID)
+	}
+	if sourceID <= 0 {
+		return
+	}
+	_, _ = db.Exec(`UPDATE recloud_pool_slots
+		SET automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
+		WHERE id=?`, jobID, azadGroup, now, sourceID)
+	var sourceCookie string
+	_ = db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=?`, sourceID).Scan(&sourceCookie)
+	rows, err := db.Query(`SELECT id FROM recloud_pool_slots
+		WHERE website_id=? AND id<>? AND lower(upstream_url) LIKE '%xemrush.site%'
+		ORDER BY id ASC`, wid, sourceID)
+	if err != nil {
+		return
+	}
+	var ids []int
+	for rows.Next() {
+		var id int
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if strings.TrimSpace(sourceCookie) != "" {
+			_, _ = db.Exec(`UPDATE recloud_pool_slots
+				SET cookie=?, automation_job_id=0, pool_group='', pool_source_id=?, status='healthy', last_error='', cooldown_until='', last_checked_at=?
+				WHERE id=?`, sourceCookie, sourceID, now, id)
+		} else {
+			_, _ = db.Exec(`UPDATE recloud_pool_slots
+				SET automation_job_id=0, pool_group='', pool_source_id=?, last_checked_at=?
+				WHERE id=?`, sourceID, now, id)
+		}
+	}
+}
+
+// ensureSeoshopeRecloudPoolJob seeds Seoshope credential + Home/session + Semrush pool tool job.
+// Username/password default to sanatanvaani when creating a new credential; existing rows keep username
+// but get the password filled when still empty.
+func ensureSeoshopeRecloudPoolJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	const seoshopeUser = "sanatanvaani"
+	const seoshopePass = "sanatanvaani"
+	enc, encErr := encryptAutomation(seoshopePass)
+	if encErr != nil {
+		log.Printf("[automation] seoshope encrypt: %v", encErr)
+		enc = ""
+	}
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='seoshope' ORDER BY id LIMIT 1`).
+		Scan(&credID) != nil || credID <= 0 {
+		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
+			VALUES (?,?,?,?,?,?)`, "Seoshope Main", "seoshope", seoshopeUser, enc, now, now)
+		if err != nil {
+			log.Printf("[automation] seoshope recloud pool credential: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		credID = int(id)
+		log.Printf("[automation] added Seoshope credential #%d user=%s", credID, seoshopeUser)
+	} else if enc != "" {
+		// Keep Seoshope Main on the known portal login (cookie-first still prefers Storage when valid).
+		_, _ = db.Exec(`UPDATE automation_credentials SET name=?, username=?, password_enc=?, updated_at=? WHERE id=?`,
+			"Seoshope Main", seoshopeUser, enc, now, credID)
+	}
+
+	ensureSeoshopeJob := func(name, kind string, targetWid int) int {
+		var jobID int
+		q := `SELECT id FROM automation_jobs WHERE credential_id=? AND COALESCE(job_kind,'tool')=?`
+		args := []any{credID, kind}
+		if kind == "tool" {
+			q += ` AND target_website_id=?`
+			args = append(args, targetWid)
+		}
+		q += ` ORDER BY id LIMIT 1`
+		if db.QueryRow(q, args...).Scan(&jobID) == nil && jobID > 0 {
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=?, enabled=1, updated_at=? WHERE id=?`, name, now, jobID)
+			return jobID
+		}
+		// Adopt legacy tool job that already points at the pool website.
+		if kind == "tool" {
+			if db.QueryRow(`SELECT id FROM automation_jobs WHERE provider='seoshope' AND COALESCE(job_kind,'tool')='tool' AND target_website_id=? ORDER BY id LIMIT 1`, targetWid).
+				Scan(&jobID) == nil && jobID > 0 {
+				_, _ = db.Exec(`UPDATE automation_jobs SET name=?, credential_id=?, enabled=1, updated_at=? WHERE id=?`, name, credID, now, jobID)
+				return jobID
+			}
+		}
+		interval := 20
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			name, "seoshope", credID, targetWid, interval, next, now, now, kind)
+		if err != nil {
+			log.Printf("[automation] seoshope recloud pool job %s: %v", name, err)
+			return 0
+		}
+		id, _ := res.LastInsertId()
+		log.Printf("[automation] added job %s → website %d", name, targetWid)
+		return int(id)
+	}
+	_ = ensureSeoshopeJob("Seoshope Home", "session", 0)
+	toolJobID := ensureSeoshopeJob("Seoshope Semrush Pool", "tool", wid)
+	if toolJobID <= 0 {
+		return
+	}
+	(&server{db: db}).ensureSeoshopeRecloudSlots(automationJobRow{ID: toolJobID, TargetWebsiteID: wid})
 }
 
 // ensureSeoshopeRecloudSlots makes sure accts 1..6 exist as separate pool slots on the job website
@@ -1337,7 +1956,7 @@ func upstreamHost(raw string) string {
 func (s *server) loginForAutomationJob(ctx context.Context, recipe automation.Recipe, job automationJobRow, username, password string, secrets []string) ([]cookieJSON, error) {
 	// Prefer the dedicated homepage/session job when Storage is dead, same as Azad/AMZ:
 	// that job refreshes Storage, then the tool job continues with the new cookie.
-	if job.Kind != "session" && (job.Provider == "noxtools" || job.Provider == "rankytools" || job.Provider == "azad" || (job.Provider == "amztoolsconsultant" && !s.amzKeepaJob(job))) {
+	if job.Kind != "session" && (job.Provider == "noxtools" || job.Provider == "rankytools" || job.Provider == "azad" || job.Provider == "seoshope" || (job.Provider == "amztoolsconsultant" && !s.amzKeepaJob(job))) {
 		log.Printf("[automation] job %d cookie expired, running the homepage job", job.ID)
 		if err := s.runAmzHomepage(ctx, job.CredentialID); err != nil {
 			if job.Provider == "amztoolsconsultant" {
@@ -1671,10 +2290,33 @@ func (s *server) writeAmzDiamondCookie(portal []cookieJSON) (string, error) {
 		s.shareCookieFrom(accountID)
 		wrote = append(wrote, strings.TrimSpace(site.Name))
 	}
+	// Semrush recloud pool (sr02 etc.) — same homepage aMember cookies, stable pool_group amz_*.
+	if n := s.writeAmzRecloudPoolHomepage(raw); n > 0 {
+		wrote = append(wrote, strconv.Itoa(n)+" recloud pool slot(s)")
+	}
 	if len(wrote) == 0 {
 		return "", nil
 	}
 	return "wrote homepage cookie to " + strings.Join(wrote, ", "), nil
+}
+
+func (s *server) writeAmzRecloudPoolHomepage(rawCookie string) int {
+	rawCookie = strings.TrimSpace(rawCookie)
+	if rawCookie == "" {
+		return 0
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.Exec(`UPDATE recloud_pool_slots
+		SET cookie=?, status='healthy', cooldown_until='', last_error='', last_checked_at=?
+		WHERE pool_group LIKE 'amz_%'`, rawCookie, now)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		log.Printf("[recloud-pool] amz homepage session updated %d pool slot(s) -> healthy", n)
+	}
+	return int(n)
 }
 
 func (s *server) writeAutomationAccountCookie(site automationSite, accountID int, cookie string) (int, error) {

@@ -123,6 +123,12 @@ func (Recipe) Capture(ctx context.Context, portal []automation.Cookie, upstreamU
 	if _, _, err := markhorGet(ctx, client, toolRoot, markhorMemberURL); err != nil && !errors.Is(err, automation.ErrLoginPage) {
 		return nil, markhorTransportErr(ctx, err)
 	}
+	// Challenge only — do NOT complete /__mh/b/e here. Markhor allows one successful
+	// mh_bp enroll per login; burning it in Capture leaves the pool proxy stuck on
+	// One moment → {"out":1} → "You have been signed out".
+	if err := markhorProveToolAccess(ctx, client, strings.TrimRight(toolRoot, "/")); err != nil {
+		return nil, err
+	}
 	html, landed, err := markhorGet(ctx, client, upstreamURL, markhorMemberURL)
 	if err != nil {
 		if errors.Is(err, automation.ErrLoginPage) {
@@ -133,6 +139,7 @@ func (Recipe) Capture(ctx context.Context, portal []automation.Cookie, upstreamU
 	if markhorShowsLogin(html, landed) || markhorToolSessionEnded(html) {
 		return nil, automation.At(automation.ErrLoginPage, landed)
 	}
+	// One moment is expected here — mh_bp is minted later by the pool proxy.
 	if markhorShowsDenied(html) {
 		return nil, automation.ErrDenied
 	}
@@ -285,7 +292,8 @@ func storedMarkhorCookies(cookies []automation.Cookie) []automation.Cookie {
 
 func markhorPortalDefaults(cookie automation.Cookie) automation.Cookie {
 	switch strings.ToLower(cookie.Name) {
-	case "phpsessid", "mht_session", "mh_bp":
+	case "phpsessid", "mht_session":
+		// mh_bp is minted by the proxy (one-shot per login) — never persist it from Capture.
 	default:
 		return cookie
 	}
@@ -521,6 +529,11 @@ func markhorToolSessionEnded(html string) bool {
 	if markhorOneMomentPage(html) {
 		return false
 	}
+	// Real signed-out shell is a short Markhor page. Semrush app HTML (hundreds of KB)
+	// can embed the same copy in JS without being logged out.
+	if len(html) > 64<<10 {
+		return false
+	}
 	lower := strings.ToLower(html)
 	return strings.Contains(lower, "you have been signed out") ||
 		strings.Contains(lower, "markhor session has ended") ||
@@ -545,6 +558,9 @@ func filterMarkhorCookies(cookies []automation.Cookie) []automation.Cookie {
 	var out []automation.Cookie
 	for _, cookie := range cookies {
 		if cookie.Name == "" || cookie.Value == "" {
+			continue
+		}
+		if strings.EqualFold(cookie.Name, "mh_bp") {
 			continue
 		}
 		if strings.Contains(strings.ToLower(cookie.Domain), "markhorseotool.com") {

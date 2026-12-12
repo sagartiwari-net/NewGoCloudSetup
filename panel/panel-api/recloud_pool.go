@@ -308,18 +308,19 @@ func (s *server) deleteRecloudPoolSlot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) renumberRecloudPoolLabels(websiteID int) {
-	rows, err := s.db.Query(`SELECT id, label FROM recloud_pool_slots WHERE website_id=? ORDER BY id ASC`, websiteID)
+	rows, err := s.db.Query(`SELECT id, label, COALESCE(pool_group,'') FROM recloud_pool_slots WHERE website_id=? ORDER BY id ASC`, websiteID)
 	if err != nil {
 		return
 	}
 	type pair struct {
 		id    int
 		label string
+		group string
 	}
 	var list []pair
 	for rows.Next() {
 		var p pair
-		if rows.Scan(&p.id, &p.label) == nil {
+		if rows.Scan(&p.id, &p.label, &p.group) == nil {
 			list = append(list, p)
 		}
 	}
@@ -327,13 +328,19 @@ func (s *server) renumberRecloudPoolLabels(websiteID int) {
 	seq := 1
 	for _, p := range list {
 		trimmed := strings.TrimSpace(p.label)
-		if strings.HasPrefix(trimmed, "Server ") {
-			newLabel := fmt.Sprintf("Server %d", seq)
-			if trimmed != newLabel {
-				_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET label=? WHERE id=?`, newLabel, p.id)
-			}
-			seq++
+		if !strings.HasPrefix(trimmed, "Server ") {
+			continue
 		}
+		// Provider-bound slots (seoshope_acct_N, amz_sr02, …) keep fixed labels so
+		// add/delete of other servers never renumbers the mapping operators rely on.
+		if strings.TrimSpace(p.group) != "" {
+			continue
+		}
+		newLabel := fmt.Sprintf("Server %d", seq)
+		if trimmed != newLabel {
+			_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET label=? WHERE id=?`, newLabel, p.id)
+		}
+		seq++
 	}
 }
 
@@ -402,20 +409,22 @@ func (s *server) internalRecloudPoolFailover(w http.ResponseWriter, r *http.Requ
 	if jobID <= 0 && poolSourceID > 0 {
 		_ = s.db.QueryRow(`SELECT automation_job_id FROM recloud_pool_slots WHERE id=?`, poolSourceID).Scan(&jobID)
 	}
-	if strings.EqualFold(strings.TrimSpace(body.Kind), "upstream_logged_out") {
+	kind := strings.TrimSpace(body.Kind)
+	// Semrush-side issues (guest logout OR "Please try with another server") → cooldown only.
+	// Never trigger provider cookie automation for these — 30s silent recheck recovers the slot.
+	if strings.EqualFold(kind, "upstream_logged_out") {
 		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`,
 			humanizeRecloudError("upstream_logged_out", body.Reason), now, body.SlotID)
 	} else {
-		newStatus := "down"
-		errMsg := humanizeRecloudError("provider_expired", body.Reason)
+		// provider_expired = recloud/provider cookie dead (Nox/Azad/Amz/Seoshope session).
+		// Pooled followers inherit source automation_job_id above.
 		if jobID > 0 {
-			newStatus = "refreshing"
-			errMsg = "Refreshing cookie on-demand via linked automation job..."
-		}
-		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status=?, cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`,
-			newStatus, errMsg, now, body.SlotID)
-		if jobID > 0 {
+			s.markRecloudPoolRefreshingForTrigger(body.SlotID, poolSourceID)
 			go s.triggerRecloudSlotAutomation(jobID, body.SlotID)
+		} else {
+			errMsg := humanizeRecloudError("provider_expired", body.Reason)
+			_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='down', cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`,
+				errMsg, now, body.SlotID)
 		}
 	}
 
@@ -465,6 +474,9 @@ func humanizeRecloudError(kind, raw string) string {
 	r = strings.TrimSpace(r)
 	low := strings.ToLower(r)
 
+	if strings.Contains(low, "try_another_server") || strings.Contains(low, "try with another server") || strings.Contains(low, "semrush_busy") {
+		return "Semrush Server Busy (try another server — silent auto-check every 30s)"
+	}
 	if kind == "upstream_logged_out" || strings.Contains(low, "semrush_") || strings.Contains(low, "register to get") || strings.Contains(low, "logged_out") {
 		return "Semrush Logged Out (silent auto-check every 30s)"
 	}
@@ -553,17 +565,25 @@ func normalizePoolProxy(raw string) *url.URL {
 }
 
 func probeRecloudSlot(upstreamURL, cookieRaw, proxyRaw string) (healthy bool, kind string, reason string) {
+	healthy, kind, reason, _ = probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw)
+	return healthy, kind, reason
+}
+
+// probeRecloudSlotRefresh GETs the Semrush/tool home with the stored cookie.
+// On success it returns a refreshed cookie JSON (Set-Cookie merged) so callers can
+// re-store a working cookie without a full portal login/capture.
+func probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw string) (healthy bool, kind string, reason string, refreshedCookie string) {
 	upURL := normalizeUpstreamURL(upstreamURL)
 	if upURL == "" {
-		return false, "provider_expired", "Invalid upstream URL"
+		return false, "provider_expired", "Invalid upstream URL", ""
 	}
 	cookieHdr := parsePoolCookieHeader(cookieRaw)
 	if cookieHdr == "" {
-		return false, "provider_expired", "Missing Cookie (paste cookie to activate)"
+		return false, "provider_expired", "Missing Cookie (paste cookie to activate)", ""
 	}
 	targetParsed, err := url.Parse(upURL)
 	if err != nil {
-		return false, "provider_expired", "Invalid upstream URL"
+		return false, "provider_expired", "Invalid upstream URL", ""
 	}
 	tr := &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -580,7 +600,7 @@ func probeRecloudSlot(upstreamURL, cookieRaw, proxyRaw string) (healthy bool, ki
 	}
 	req, err := http.NewRequest(http.MethodGet, upURL+"/", nil)
 	if err != nil {
-		return false, "network", "Request error: " + err.Error()
+		return false, "network", "Request error: " + err.Error(), ""
 	}
 	req.Header.Set("Cookie", cookieHdr)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -588,60 +608,286 @@ func probeRecloudSlot(upstreamURL, cookieRaw, proxyRaw string) (healthy bool, ki
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, "network", humanizeRecloudError("network", err.Error())
+		return false, "network", humanizeRecloudError("network", err.Error()), ""
 	}
 	defer resp.Body.Close()
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
 	bodyLow := strings.ToLower(string(bodyBytes))
+	refreshed := mergePoolCookieRefresh(cookieRaw, resp.Cookies(), targetParsed.Host)
 
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return false, "provider_expired", humanizeRecloudError("provider_expired", fmt.Sprintf("status_%d", resp.StatusCode))
+		return false, "provider_expired", humanizeRecloudError("provider_expired", fmt.Sprintf("status_%d", resp.StatusCode)), ""
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		loc := strings.TrimSpace(resp.Header.Get("Location"))
 		if loc != "" {
 			if lu, lerr := url.Parse(loc); lerr == nil && lu.Host != "" && !strings.EqualFold(lu.Host, targetParsed.Host) {
-				return false, "provider_expired", humanizeRecloudError("provider_expired", "redirect_external:"+loc)
+				return false, "provider_expired", humanizeRecloudError("provider_expired", "redirect_external:"+loc), ""
 			}
 			locLow := strings.ToLower(loc)
 			for _, bad := range []string{"/login", "/signin", "/amember", "/protect/new-rewrite", "session_expired", "auth/login"} {
 				if strings.Contains(locLow, bad) {
-					return false, "provider_expired", humanizeRecloudError("provider_expired", "redirect_auth:"+loc)
+					return false, "provider_expired", humanizeRecloudError("provider_expired", "redirect_auth:"+loc), ""
 				}
 			}
 		}
-		return true, "", ""
+		return true, "", "", refreshed
 	}
 	for _, pat := range []string{"session expired", "access again from dashboard", "/protect/new-rewrite", "amember_redirect", "please login to continue"} {
 		if strings.Contains(bodyLow, pat) {
-			return false, "provider_expired", humanizeRecloudError("provider_expired", "body:"+pat)
+			return false, "provider_expired", humanizeRecloudError("provider_expired", "body:"+pat), ""
 		}
 	}
+	// Recloud capacity page — not provider logout. Cooldown + 30s silent recheck.
+	if strings.Contains(bodyLow, "please try with another server") || strings.Contains(bodyLow, "try with another server") {
+		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_busy:try_another_server"), ""
+	}
 	if strings.Contains(bodyLow, `setdefaults("user_type", "unlogged")`) || strings.Contains(bodyLow, `"usertype": "unlogged"`) {
-		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_unlogged")
+		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_unlogged"), ""
 	}
 	if idx := strings.Index(bodyLow, "<title"); idx != -1 {
 		end := strings.Index(bodyLow[idx:], "</title>")
 		if end != -1 {
 			title := bodyLow[idx : idx+end]
 			if strings.Contains(title, "log in") || strings.Contains(title, "login") || strings.Contains(title, "sign up") || strings.Contains(title, "register") {
-				return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_guest_title")
+				return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_guest_title"), ""
 			}
 		}
 	}
 	if resp.StatusCode >= 500 {
-		return false, "network", fmt.Sprintf("Upstream Server Error (HTTP %d — auto-rechecks every 5m)", resp.StatusCode)
+		return false, "network", fmt.Sprintf("Upstream Server Error (HTTP %d — auto-rechecks every 5m)", resp.StatusCode), ""
 	}
-	return true, "", ""
+	if isMarkhorPoolUpstream(upURL) {
+		if markhorPoolOneMomentHTML(bodyBytes) {
+			return false, "provider_expired", humanizeRecloudError("provider_expired", "markhor_one_moment"), ""
+		}
+		if markhorPoolSignedOutHTML(bodyBytes) {
+			return false, "provider_expired", humanizeRecloudError("provider_expired", "markhor_signed_out"), ""
+		}
+		if ok, rsn := probeMarkhorPoolChallenge(client, cookieHdr, upURL); !ok {
+			return false, "provider_expired", humanizeRecloudError("provider_expired", rsn), ""
+		}
+	}
+	return true, "", "", refreshed
+}
+
+func isMarkhorPoolUpstream(upURL string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(upURL)), "markhorseotool.com")
+}
+
+func markhorPoolOneMomentHTML(body []byte) bool {
+	if len(body) == 0 || len(body) > 64<<10 {
+		return false
+	}
+	low := strings.ToLower(string(body))
+	return strings.Contains(low, `data-mh-bl="1"`) ||
+		strings.Contains(low, "data-mh-bl='1'") ||
+		strings.Contains(low, "<title>one moment</title>") ||
+		strings.Contains(low, `id="mh-bl-wait"`)
+}
+
+func markhorPoolSignedOutHTML(body []byte) bool {
+	if markhorPoolOneMomentHTML(body) {
+		return false
+	}
+	if len(body) > 64<<10 {
+		return false
+	}
+	low := strings.ToLower(string(body))
+	return strings.Contains(low, "you have been signed out") ||
+		strings.Contains(low, "markhor session has ended")
+}
+
+// probeMarkhorPoolChallenge GETs /__mh/b/c only (never POST /e). Confirms the portal
+// session can still mint mh_bp — a live /member/ check is not enough after one-shot enroll.
+func probeMarkhorPoolChallenge(client *http.Client, cookieHdr, toolOrigin string) (bool, string) {
+	toolOrigin = strings.TrimRight(strings.TrimSpace(toolOrigin), "/")
+	if toolOrigin == "" || strings.TrimSpace(cookieHdr) == "" || client == nil {
+		return false, "markhor_challenge_missing_input"
+	}
+	req, err := http.NewRequest(http.MethodGet, toolOrigin+"/__mh/b/c", nil)
+	if err != nil {
+		return false, "markhor_challenge_request"
+	}
+	if u, err := url.Parse(toolOrigin); err == nil && u.Host != "" {
+		req.Host = u.Host
+	}
+	req.Header.Set("Cookie", cookieHdr)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Origin", toolOrigin)
+	req.Header.Set("Referer", toolOrigin+"/")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, "markhor_challenge_network"
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	var out struct {
+		C   string `json:"c"`
+		Off bool   `json:"off"`
+	}
+	if json.Unmarshal(raw, &out) == nil && strings.TrimSpace(out.C) != "" && !out.Off {
+		return true, ""
+	}
+	if markhorPoolChallengeSpent(raw) {
+		return false, "markhor_enroll_spent"
+	}
+	return false, "markhor_challenge_failed"
+}
+
+func markhorPoolChallengeSpent(raw []byte) bool {
+	low := strings.ToLower(string(raw))
+	return strings.Contains(low, `"out":1`) ||
+		strings.Contains(low, `"out": 1`) ||
+		strings.Contains(low, `"error":"signed_out"`) ||
+		strings.Contains(low, "signed_out")
+}
+
+// mergePoolCookieRefresh overlays Set-Cookie onto the stored pool cookie JSON (or header string).
+func mergePoolCookieRefresh(cookieRaw string, setCookies []*http.Cookie, host string) string {
+	raw := strings.TrimSpace(cookieRaw)
+	if raw == "" {
+		return ""
+	}
+	if len(setCookies) == 0 {
+		return raw
+	}
+	host = strings.TrimSpace(host)
+	existing := automation.ParseStoredCookies(raw)
+	byName := map[string]automation.Cookie{}
+	for _, c := range existing {
+		name := strings.TrimSpace(c.Name)
+		if name == "" {
+			continue
+		}
+		byName[name] = c
+	}
+	changed := false
+	for _, sc := range setCookies {
+		if sc == nil || strings.TrimSpace(sc.Name) == "" || sc.Value == "" {
+			continue
+		}
+		dom := strings.TrimSpace(sc.Domain)
+		if dom == "" {
+			dom = host
+		}
+		path := strings.TrimSpace(sc.Path)
+		if path == "" {
+			path = "/"
+		}
+		next := automation.Cookie{
+			Domain:   dom,
+			HostOnly: !strings.HasPrefix(dom, "."),
+			HTTPOnly: sc.HttpOnly,
+			Name:     sc.Name,
+			Path:     path,
+			Secure:   sc.Secure,
+			Session:  sc.MaxAge == 0 && sc.Expires.IsZero(),
+			Value:    sc.Value,
+		}
+		if prev, ok := byName[sc.Name]; !ok || prev.Value != sc.Value {
+			changed = true
+		}
+		byName[sc.Name] = next
+	}
+	if !changed && len(existing) > 0 {
+		return raw
+	}
+	out := make([]automation.Cookie, 0, len(byName))
+	for _, c := range byName {
+		out = append(out, c)
+	}
+	encoded, err := automation.CookiesToJSON(out)
+	if err != nil || strings.TrimSpace(encoded) == "" {
+		return raw
+	}
+	// Preserve wrapped {"userAgent","cookies"} shape when that is what was stored.
+	if strings.HasPrefix(raw, "{") {
+		var wrap map[string]any
+		if json.Unmarshal([]byte(raw), &wrap) == nil {
+			if _, ok := wrap["cookies"]; ok {
+				wrap["cookies"] = json.RawMessage(encoded)
+				if b, merr := json.Marshal(wrap); merr == nil {
+					return string(b)
+				}
+			}
+		}
+	}
+	return encoded
+}
+
+// tryKeepHealthyRecloudSlot probes the slot home cookie first.
+// If it still works, re-stores the (possibly refreshed) cookie and syncs followers — no login/capture.
+func (s *server) tryKeepHealthyRecloudSlot(slotID int) bool {
+	if slotID <= 0 || s == nil || s.db == nil {
+		return false
+	}
+	var upURL, cookie, proxy string
+	err := s.db.QueryRow(`SELECT upstream_url, COALESCE(cookie,''), COALESCE(proxy,'') FROM recloud_pool_slots WHERE id=?`, slotID).
+		Scan(&upURL, &cookie, &proxy)
+	if err != nil || strings.TrimSpace(cookie) == "" {
+		return false
+	}
+	ok, _, reason, refreshed := probeRecloudSlotRefresh(upURL, cookie, proxy)
+	if !ok {
+		log.Printf("[recloud-pool] slot #%d cookie-first miss: %s", slotID, reason)
+		return false
+	}
+	if strings.TrimSpace(refreshed) == "" {
+		refreshed = cookie
+	}
+	if !s.writeRecloudPoolCookieForSlot(slotID, refreshed) {
+		return false
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+		SET cookie=?, status='healthy', cooldown_until='', last_error='', last_checked_at=?
+		WHERE pool_source_id=?`, refreshed, now, slotID)
+	log.Printf("[recloud-pool] slot #%d cookie still healthy — updated without login", slotID)
+	return true
+}
+
+// tryKeepHealthyRecloudSlotsForJob probes every source slot bound to the job.
+// Returns (keptHealthy, totalSourceSlots).
+func (s *server) tryKeepHealthyRecloudSlotsForJob(jobID int) (kept, total int) {
+	if jobID <= 0 || s == nil || s.db == nil {
+		return 0, 0
+	}
+	rows, err := s.db.Query(`SELECT id FROM recloud_pool_slots
+		WHERE automation_job_id=?
+		   OR pool_source_id IN (SELECT id FROM recloud_pool_slots WHERE automation_job_id=?)
+		ORDER BY id ASC`, jobID, jobID)
+	if err != nil {
+		return 0, 0
+	}
+	var ids []int
+	for rows.Next() {
+		var id int
+		if rows.Scan(&id) == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	total = len(ids)
+	for _, id := range ids {
+		if s.tryKeepHealthyRecloudSlot(id) {
+			kept++
+		}
+	}
+	return kept, total
 }
 
 func (s *server) recheckRecloudSlotByID(slotID int) (string, string, error) {
 	var upURL, cookie, proxy, curStatus string
-	var jobID int
-	err := s.db.QueryRow(`SELECT upstream_url, COALESCE(cookie,''), COALESCE(proxy,''), status, automation_job_id FROM recloud_pool_slots WHERE id=?`, slotID).
-		Scan(&upURL, &cookie, &proxy, &curStatus, &jobID)
+	var jobID, poolSourceID int
+	err := s.db.QueryRow(`SELECT upstream_url, COALESCE(cookie,''), COALESCE(proxy,''), status, automation_job_id, COALESCE(pool_source_id,0) FROM recloud_pool_slots WHERE id=?`, slotID).
+		Scan(&upURL, &cookie, &proxy, &curStatus, &jobID, &poolSourceID)
 	if err != nil {
 		return "", "", err
+	}
+	if jobID <= 0 && poolSourceID > 0 {
+		_ = s.db.QueryRow(`SELECT automation_job_id FROM recloud_pool_slots WHERE id=?`, poolSourceID).Scan(&jobID)
 	}
 	nowTime := time.Now().UTC()
 	now := nowTime.Format(time.RFC3339)
@@ -650,14 +896,18 @@ func (s *server) recheckRecloudSlotByID(slotID int) (string, string, error) {
 		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='healthy', cooldown_until='', last_error='', last_checked_at=? WHERE id=?`, now, slotID)
 		return "healthy", "", nil
 	}
+	// Semrush busy / Semrush guest page — stay in cooldown; never wake automation from the 30s checker.
 	if kind == "upstream_logged_out" {
 		_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`, reason, now, slotID)
 		return "cooldown", reason, nil
 	}
-	newStatus := "down"
-	if jobID > 0 && kind == "provider_expired" {
-		newStatus = "refreshing"
+	// During cooldown (or any recheck), real provider cookie death → refresh if a job is linked.
+	if kind == "provider_expired" && jobID > 0 {
+		s.markRecloudPoolRefreshingForTrigger(slotID, poolSourceID)
+		go s.triggerRecloudSlotAutomation(jobID, slotID)
+		return "refreshing", reason, nil
 	}
+	newStatus := "down"
 	_, _ = s.db.Exec(`UPDATE recloud_pool_slots SET status=?, cooldown_until='', last_error=?, last_checked_at=? WHERE id=?`, newStatus, reason, now, slotID)
 	return newStatus, reason, nil
 }
@@ -715,8 +965,19 @@ func (s *server) pollRecloudPool() {
 			}
 			rows.Close()
 			for _, it := range list {
-				if st, _, err := s.recheckRecloudSlotByID(it.id); err == nil && st == "healthy" {
+				st, rsn, err := s.recheckRecloudSlotByID(it.id)
+				if err != nil {
+					continue
+				}
+				switch st {
+				case "healthy":
 					log.Printf("[recloud-pool] silent cooldown check recovered slot #%d (%s) -> healthy", it.id, it.label)
+				case "refreshing":
+					log.Printf("[recloud-pool] silent cooldown check slot #%d (%s) provider expired -> automation: %s", it.id, it.label, rsn)
+				case "cooldown":
+					// still Semrush-side busy/guest — leave in cooldown
+				default:
+					log.Printf("[recloud-pool] silent cooldown check slot #%d (%s) still %s: %s", it.id, it.label, st, rsn)
 				}
 			}
 		}
@@ -844,6 +1105,23 @@ func (s *server) markRecloudPoolSlotsFailedForJob(job automationJobRow, err erro
 		WHERE automation_job_id=?`, msg, now, job.ID)
 }
 
+// markRecloudPoolRefreshingForTrigger marks the failing slot and its whole cookie-share
+// group (source + pooled followers) as refreshing so logout on any follower wakes the same job.
+func (s *server) markRecloudPoolRefreshingForTrigger(slotID, poolSourceID int) {
+	if slotID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	msg := "Refreshing cookie on-demand via linked automation job..."
+	src := poolSourceID
+	if src <= 0 {
+		src = slotID
+	}
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+		SET status='refreshing', cooldown_until='', last_error=?, last_checked_at=?
+		WHERE id=? OR pool_source_id=? OR id=?`, msg, now, src, src, slotID)
+}
+
 func (s *server) triggerRecloudSlotAutomation(jobID, slotID int) {
 	if jobID <= 0 {
 		return
@@ -860,6 +1138,28 @@ func (s *server) triggerRecloudSlotAutomation(jobID, slotID int) {
 		delete(recloudAutoInFlight, jobID)
 		recloudAutoMu.Unlock()
 	}()
+
+	// Markhor mh_bp enroll is one-shot per login. A portal session can still look
+	// "valid" on /member/ after enroll is spent — wipe storage AND slot cookies so
+	// cookie-first keep cannot resurrect the spent PHPSESSID; job must Capture fresh.
+	var provider string
+	var credID int
+	_ = s.db.QueryRow(`SELECT provider, credential_id FROM automation_jobs WHERE id=?`, jobID).Scan(&provider, &credID)
+	if strings.EqualFold(strings.TrimSpace(provider), "markhor") && credID > 0 {
+		if _, err := s.db.Exec(`DELETE FROM automation_storage WHERE credential_id=?`, credID); err == nil {
+			log.Printf("[recloud-pool] markhor job #%d: cleared stored session so failover re-logins", jobID)
+		}
+		nowClear := time.Now().UTC().Format(time.RFC3339)
+		if res, err := s.db.Exec(`UPDATE recloud_pool_slots
+			SET cookie='', status='refreshing', cooldown_until='', last_error=?, last_checked_at=?
+			WHERE automation_job_id=?
+			   OR pool_source_id IN (SELECT id FROM recloud_pool_slots WHERE automation_job_id=?)`,
+			"Markhor session spent — waiting for fresh login cookie", nowClear, jobID, jobID); err == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				log.Printf("[recloud-pool] markhor job #%d: cleared %d slot cookie(s) before re-login", jobID, n)
+			}
+		}
+	}
 
 	log.Printf("[recloud-pool] triggering on-demand automation job #%d for slot #%d", jobID, slotID)
 	_, _ = s.db.Exec(`UPDATE automation_jobs SET run_requested=1, queued_cause='recloud_pool_failover' WHERE id=? AND enabled=1 AND running=0`, jobID)
