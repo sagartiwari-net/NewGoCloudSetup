@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -314,6 +315,19 @@ func isMarkhorOneMomentHTML(body []byte) bool {
 		strings.Contains(low, `id="mh-bl-wait"`)
 }
 
+var (
+	accesstoolAbsRE    = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*accesstool\.in`)
+	accesstoolRelRE    = regexp.MustCompile(`(?i)//(?:[a-z0-9-]+\.)*accesstool\.in`)
+	accesstoolEscRE    = regexp.MustCompile(`(?i)https?:\\/\\/(?:[a-z0-9-]+\.)*accesstool\.in`)
+	accesstoolEscRelRE = regexp.MustCompile(`(?i)\\/\\/(?:[a-z0-9-]+\.)*accesstool\.in`)
+	// Accesstool gateway JS keeps the upstream host as a bare quoted string (H="semnew.accesstool.in").
+	accesstoolBareRE = regexp.MustCompile(`(?i)(["'])((?:[a-z0-9-]+\.)*accesstool\.in)(["'])`)
+)
+
+func escapeURLSlashes(s string) string {
+	return strings.ReplaceAll(s, "/", `\/`)
+}
+
 func rewriteUpstreamText(s, upBase, upHost, publicOrigin, publicHost string) string {
 	staticPrefix := cdnPrefixForUpstream(upHost)
 	cdnPrefix := "/cdn-proxy"
@@ -321,6 +335,8 @@ func rewriteUpstreamText(s, upBase, upHost, publicOrigin, publicHost string) str
 		// Accesstool uses __cproxy__ for cdn.semrush.com (when present).
 		cdnPrefix = "/__cproxy__"
 	}
+	escPublic := escapeURLSlashes(publicOrigin)
+	escHost := escapeURLSlashes("//" + publicHost)
 	oldnew := []string{
 		"https://www.semrush.com", publicOrigin,
 		"http://www.semrush.com", publicOrigin,
@@ -347,16 +363,36 @@ func rewriteUpstreamText(s, upBase, upHost, publicOrigin, publicHost string) str
 		"//static.accesstool.in", "//" + publicHost + staticPrefix,
 	}
 	if strings.TrimSpace(upBase) != "" {
-		oldnew = append([]string{upBase, publicOrigin}, oldnew...)
+		oldnew = append([]string{upBase, publicOrigin, escapeURLSlashes(upBase), escPublic}, oldnew...)
 	}
 	if h := strings.TrimSpace(upHost); h != "" {
 		oldnew = append([]string{
 			"https://" + h, publicOrigin,
 			"http://" + h, publicOrigin,
 			"//" + h, "//" + publicHost,
+			`https:\/\/` + h, escPublic,
+			`http:\/\/` + h, escPublic,
+			`\/\/` + h, escHost,
 		}, oldnew...)
 	}
-	return strings.NewReplacer(oldnew...).Replace(s)
+	out := strings.NewReplacer(oldnew...).Replace(s)
+	// Catch any remaining *accesstool.in hosts (HTML + JSON-escaped + bare quoted host).
+	out = accesstoolAbsRE.ReplaceAllString(out, publicOrigin)
+	out = accesstoolRelRE.ReplaceAllString(out, "//"+publicHost)
+	out = accesstoolEscRE.ReplaceAllString(out, escPublic)
+	out = accesstoolEscRelRE.ReplaceAllString(out, escHost)
+	out = accesstoolBareRE.ReplaceAllStringFunc(out, func(m string) string {
+		sub := accesstoolBareRE.FindStringSubmatch(m)
+		if len(sub) < 4 || sub[1] != sub[3] {
+			return m
+		}
+		return sub[1] + publicHost + sub[3]
+	})
+	if h := strings.TrimSpace(upHost); h != "" && !strings.EqualFold(h, publicHost) {
+		out = strings.ReplaceAll(out, `"`+h+`"`, `"`+publicHost+`"`)
+		out = strings.ReplaceAll(out, `'`+h+`'`, `'`+publicHost+`'`)
+	}
+	return out
 }
 
 func isLoggedOutBody(body []byte) (bool, string) {
@@ -487,12 +523,12 @@ var SP=` + strconv.Quote(staticPrefix) + `,CP=` + strconv.Quote(cdnPrefix) + `;
 function rw(u){
   if(typeof u!=="string"||!u)return u;
   return u
+    .replace(/^https?:\/\/(?:[a-z0-9-]+\.)*accesstool\.in/i,location.origin)
+    .replace(/^\/\/(?:[a-z0-9-]+\.)*accesstool\.in/i,"//"+location.host)
     .replace(/^https?:\/\/www\.semrush\.com/i,location.origin)
     .replace(/^\/\/www\.semrush\.com/i,"//"+location.host)
     .replace(/^https?:\/\/static\.semrush\.com/i,location.origin+SP)
     .replace(/^\/\/static\.semrush\.com/i,"//"+location.host+SP)
-    .replace(/^https?:\/\/static\.accesstool\.in/i,location.origin+SP)
-    .replace(/^\/\/static\.accesstool\.in/i,"//"+location.host+SP)
     .replace(/^https?:\/\/cdn\.semrush\.com/i,location.origin+CP)
     .replace(/^\/\/cdn\.semrush\.com/i,"//"+location.host+CP)
     .replace(/^https?:\/\/secure\.semrush\.com/i,location.origin+"/secure-proxy")
@@ -500,6 +536,15 @@ function rw(u){
     .replace(/^https?:\/\/ai-visibility-index\.semrush\.com/i,location.origin+"/ai-proxy")
     .replace(/^\/\/ai-visibility-index\.semrush\.com/i,"//"+location.host+"/ai-proxy");
 }
+try{
+  if(typeof window.__sm2mfp==="string") window.__sm2mfp=rw(window.__sm2mfp);
+  var _mfp=window.__sm2mfp;
+  Object.defineProperty(window,"__sm2mfp",{
+    configurable:true,
+    get:function(){return _mfp;},
+    set:function(v){_mfp=rw(v);}
+  });
+}catch(e){}
 var of=window.fetch;
 if(of){
   window.fetch=function(input,init){

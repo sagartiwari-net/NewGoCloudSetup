@@ -20,9 +20,9 @@ func TestResolveSemrushCDN(t *testing.T) {
 }
 
 func TestRewriteUpstreamTextAccesstoolUsesSproxy(t *testing.T) {
-	in := `fetch("https://static.semrush.com/remote-integrations/search-bar-v1/mf-manifest.json");"\/\/cdn.semrush.com\/x.js"`
+	in := `fetch("https://static.semrush.com/remote-integrations/search-bar-V1/mf-manifest.json");"\/\/cdn.semrush.com\/x.js"`
 	out := rewriteUpstreamText(in, "https://semnew.accesstool.in", "semnew.accesstool.in", "https://smrsrcp.upays.in", "smrsrcp.upays.in")
-	if !strings.Contains(out, "https://smrsrcp.upays.in/__sproxy__/remote-integrations/search-bar-v1/mf-manifest.json") {
+	if !strings.Contains(out, "https://smrsrcp.upays.in/__sproxy__/remote-integrations/search-bar-V1/mf-manifest.json") {
 		t.Fatalf("expected __sproxy__ rewrite: %s", out)
 	}
 	if !strings.Contains(out, `\/smrsrcp.upays.in\/__cproxy__\/x.js`) {
@@ -30,6 +30,29 @@ func TestRewriteUpstreamTextAccesstoolUsesSproxy(t *testing.T) {
 	}
 	if strings.Contains(out, "static.semrush.com") || strings.Contains(out, "/static-proxy/") {
 		t.Fatalf("static hosts /static-proxy still present: %s", out)
+	}
+}
+
+func TestRewriteSm2mfpAndEscapedAccesstool(t *testing.T) {
+	in := `<script>window.__sm2mfp = 'https://semnew.accesstool.in/__sproxy__/remote-integrations'</script>` +
+		`<script src="https://semnew.accesstool.in/__sproxy__/domain-overview/overview.js"></script>` +
+		`{"cdn":"https:\/\/semnew.accesstool.in\/__sproxy__\/ajst\/ajst.js"}` +
+		`var O="https:\/\/smrsrcp.upays.in",H="semnew.accesstool.in",CURRENT_SERVER=4`
+	out := rewriteUpstreamText(in, "https://semnew.accesstool.in", "semnew.accesstool.in", "https://smrsrcp.upays.in", "smrsrcp.upays.in")
+	if strings.Contains(out, "accesstool.in") {
+		t.Fatalf("accesstool host leaked: %s", out)
+	}
+	if !strings.Contains(out, `window.__sm2mfp = 'https://smrsrcp.upays.in/__sproxy__/remote-integrations'`) {
+		t.Fatalf("__sm2mfp not rewritten: %s", out)
+	}
+	if !strings.Contains(out, `https://smrsrcp.upays.in/__sproxy__/domain-overview/overview.js`) {
+		t.Fatalf("script src not rewritten: %s", out)
+	}
+	if !strings.Contains(out, `https:\/\/smrsrcp.upays.in\/__sproxy__\/ajst\/ajst.js`) {
+		t.Fatalf("escaped JSON host not rewritten: %s", out)
+	}
+	if !strings.Contains(out, `H="smrsrcp.upays.in"`) {
+		t.Fatalf("bare H= host not rewritten: %s", out)
 	}
 }
 
