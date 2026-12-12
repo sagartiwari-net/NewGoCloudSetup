@@ -803,6 +803,31 @@ func (s *server) writeRecloudPoolCookiesForJob(jobID int, rawCookie string) int 
 	return int(n)
 }
 
+func (s *server) writeRecloudPoolCookieForSlot(slotID int, rawCookie string) bool {
+	if slotID <= 0 || strings.TrimSpace(rawCookie) == "" {
+		return false
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.Exec(`UPDATE recloud_pool_slots
+		SET cookie=?, status='healthy', cooldown_until='', last_error='', last_checked_at=?
+		WHERE id=?`, strings.TrimSpace(rawCookie), now, slotID)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
+}
+
+func (s *server) markRecloudPoolSlotDown(slotID int, reason string) {
+	if slotID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+		SET status='down', cooldown_until='', last_error=?, last_checked_at=?
+		WHERE id=?`, strings.TrimSpace(reason), now, slotID)
+}
+
 func (s *server) markRecloudPoolSlotsFailedForJob(job automationJobRow, err error, reason string) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	if errors.Is(err, automation.ErrRejected) || strings.Contains(strings.ToLower(reason), "authentication problem") || strings.Contains(strings.ToLower(reason), "rejected") {

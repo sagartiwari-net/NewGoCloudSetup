@@ -23,6 +23,7 @@ import (
 	"panel-api/automation/markhor"
 	"panel-api/automation/noxtools"
 	"panel-api/automation/rankytools"
+	"panel-api/automation/seoshope"
 	"panel-api/automation/toolbaazar"
 	"panel-api/automation/zik"
 	"sort"
@@ -32,7 +33,7 @@ import (
 	"time"
 )
 
-const automationJobTimeout = 120 * time.Second
+const automationJobTimeout = 180 * time.Second
 
 // cookieJSON stays as the name this file already uses. The type lives in the
 // shared automation package so each portal folder can use it.
@@ -68,6 +69,7 @@ var (
 		"noxtools":           noxtools.Recipe{},
 		"rankytools":         rankytools.Recipe{},
 		"5starseotools":      fivestar.Recipe{},
+		"seoshope":           seoshope.Recipe{},
 	}
 	automationProviderNames = map[string]string{
 		"markhor": "Markhor", "azad": "Azad", "toolbaazar": "Toolbaazar",
@@ -79,6 +81,7 @@ var (
 		"noxtools":           "NoxTools",
 		"rankytools":         "RankyTools",
 		"5starseotools":      "5StarSeoTools",
+		"seoshope":           "Seoshope",
 	}
 	automationCredLocks sync.Map
 	automationKeyWarn   sync.Once
@@ -985,7 +988,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" {
+	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "seoshope" {
 		log.Printf("[automation] job %d credential could not be decrypted", job.ID)
 		s.failAutomation(job, errAutomationDecrypt, nil)
 		return
@@ -1088,6 +1091,16 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 	if strings.TrimSpace(site.Upstream) == "" {
 		site.Upstream = "https://" + strings.TrimSpace(recipe.PortalHost())
 	}
+	if job.Provider == "seoshope" && site.Kind == "recloud_pool" {
+		message, err := s.captureSeoshopeRecloudPool(ctx, job, portal, secrets)
+		if err != nil {
+			s.failAutomation(job, err, secrets)
+			return
+		}
+		s.writeAutomationLog(job, "info", message, secrets)
+		s.finishAutomation(job, "ok", message)
+		return
+	}
 	log.Printf("[automation] job %d capture %s", job.ID, automation.Where(site.Upstream))
 	tool, err := recipe.Capture(ctx, portal, site.Upstream)
 	if (err != nil && (errors.Is(err, errAutomationLoginPage) || errors.Is(err, automation.ErrLoginPage))) || len(tool) == 0 {
@@ -1152,6 +1165,121 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		}
 	}
 	s.finishAutomation(job, "ok", message)
+}
+
+func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJobRow, portal []cookieJSON, secrets []string) (string, error) {
+	s.ensureSeoshopeRecloudSlots(job)
+	available, err := seoshope.AvailableAccts(ctx)
+	if err != nil {
+		return "", err
+	}
+	avail := map[int]bool{}
+	for _, acct := range available {
+		avail[acct] = true
+	}
+	rows, err := s.db.Query(`SELECT id, label, COALESCE(pool_group,'') FROM recloud_pool_slots
+		WHERE automation_job_id=? ORDER BY id ASC`, job.ID)
+	if err != nil {
+		return "", errAutomationUpstream
+	}
+	type slotRow struct {
+		id    int
+		label string
+		group string
+	}
+	var slots []slotRow
+	for rows.Next() {
+		var row slotRow
+		if rows.Scan(&row.id, &row.label, &row.group) == nil {
+			slots = append(slots, row)
+		}
+	}
+	rows.Close()
+	if len(slots) == 0 {
+		return "", errAutomationUpstream
+	}
+
+	updated := 0
+	parts := make([]string, 0, len(slots))
+	for _, slot := range slots {
+		acct := seoshope.AcctFromPoolGroup(slot.group)
+		if acct == 0 {
+			continue
+		}
+		if !avail[acct] {
+			s.markRecloudPoolSlotDown(slot.id, "Seoshope acct "+strconv.Itoa(acct)+" busy / unavailable")
+			parts = append(parts, "acct"+strconv.Itoa(acct)+"=busy")
+			log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d busy", job.ID, slot.id, slot.label, acct)
+			continue
+		}
+		tool, cerr := seoshope.CaptureAcct(ctx, portal, acct)
+		if cerr != nil {
+			s.markRecloudPoolSlotDown(slot.id, "Seoshope acct "+strconv.Itoa(acct)+" capture failed: "+automationPublicReason(cerr))
+			parts = append(parts, "acct"+strconv.Itoa(acct)+"=fail")
+			secrets = append(secrets, cookieValues(tool)...)
+			log.Printf("[automation] seoshope job %d slot #%d acct=%d capture failed: %v", job.ID, slot.id, acct, cerr)
+			continue
+		}
+		raw, jerr := cookiesToJSON(tool)
+		if jerr != nil || strings.TrimSpace(raw) == "" {
+			s.markRecloudPoolSlotDown(slot.id, "Seoshope acct "+strconv.Itoa(acct)+" empty cookie")
+			parts = append(parts, "acct"+strconv.Itoa(acct)+"=empty")
+			continue
+		}
+		secrets = append(secrets, raw)
+		if s.writeRecloudPoolCookieForSlot(slot.id, raw) {
+			updated++
+			parts = append(parts, "acct"+strconv.Itoa(acct)+"=ok")
+			log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d updated", job.ID, slot.id, slot.label, acct)
+		}
+	}
+	if updated == 0 {
+		if len(parts) == 0 {
+			return "", errAutomationNoCookie
+		}
+		return "", errAutomationNoCookie
+	}
+	return "updated " + strconv.Itoa(updated) + " seoshope slot(s) [" + strings.Join(parts, ", ") + "]", nil
+}
+
+// ensureSeoshopeRecloudSlots makes sure accts 1..6 exist as separate pool slots on the job website
+// (Server 13 = acct 1 … Server 18 = acct 6), same upstream host, different sr_gate cookies later.
+func (s *server) ensureSeoshopeRecloudSlots(job automationJobRow) {
+	wid := job.TargetWebsiteID
+	if wid <= 0 {
+		return
+	}
+	upstream := seoshope.DefaultUpstream()
+	now := time.Now().UTC().Format(time.RFC3339)
+	for acct := 1; acct <= 6; acct++ {
+		group := seoshope.PoolGroupForAcct(acct)
+		label := "Server " + strconv.Itoa(12+acct) // 13..18
+		var id int
+		_ = s.db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, wid, group).Scan(&id)
+		if id > 0 {
+			_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+				SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, last_checked_at=?
+				WHERE id=?`, label, upstream, job.ID, group, now, id)
+			continue
+		}
+		// Reuse existing Server 13 / accesstool row for acct 1 when pool_group is still empty.
+		if acct == 1 {
+			_ = s.db.QueryRow(`SELECT id FROM recloud_pool_slots
+				WHERE website_id=? AND LOWER(upstream_url) LIKE '%semnew.accesstool.in%'
+				  AND (COALESCE(pool_group,'')='' OR pool_group=?)
+				ORDER BY CASE WHEN label LIKE 'Server 13%' THEN 0 ELSE 1 END, id ASC LIMIT 1`, wid, group).Scan(&id)
+			if id > 0 {
+				_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+					SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, last_checked_at=?
+					WHERE id=?`, label, upstream, job.ID, group, now, id)
+				continue
+			}
+		}
+		_, _ = s.db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',?, ?,0,'healthy','',0,?,?)`,
+			wid, label, upstream, job.ID, group, now, now)
+	}
 }
 
 func automationAccountBody(recipe automation.Recipe, cookies []cookieJSON) (string, error) {
