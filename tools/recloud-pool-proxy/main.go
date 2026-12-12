@@ -315,19 +315,25 @@ func isMarkhorOneMomentHTML(body []byte) bool {
 }
 
 func rewriteUpstreamText(s, upBase, upHost, publicOrigin, publicHost string) string {
+	staticPrefix := cdnPrefixForUpstream(upHost)
+	cdnPrefix := "/cdn-proxy"
+	if staticPrefix == "/__sproxy__" {
+		// Accesstool uses __cproxy__ for cdn.semrush.com (when present).
+		cdnPrefix = "/__cproxy__"
+	}
 	oldnew := []string{
 		"https://www.semrush.com", publicOrigin,
 		"http://www.semrush.com", publicOrigin,
 		"//www.semrush.com", "//" + publicHost,
 		`\/www.semrush.com\/`, `\/` + publicHost + `\/`,
-		"https://static.semrush.com", publicOrigin + "/static-proxy",
-		"http://static.semrush.com", publicOrigin + "/static-proxy",
-		"//static.semrush.com", "//" + publicHost + "/static-proxy",
-		`\/static.semrush.com\/`, `\/` + publicHost + `\/static-proxy\/`,
-		"https://cdn.semrush.com", publicOrigin + "/cdn-proxy",
-		"http://cdn.semrush.com", publicOrigin + "/cdn-proxy",
-		"//cdn.semrush.com", "//" + publicHost + "/cdn-proxy",
-		`\/cdn.semrush.com\/`, `\/` + publicHost + `\/cdn-proxy\/`,
+		"https://static.semrush.com", publicOrigin + staticPrefix,
+		"http://static.semrush.com", publicOrigin + staticPrefix,
+		"//static.semrush.com", "//" + publicHost + staticPrefix,
+		`\/static.semrush.com\/`, `\/` + publicHost + `\/` + strings.TrimPrefix(staticPrefix, "/") + `\/`,
+		"https://cdn.semrush.com", publicOrigin + cdnPrefix,
+		"http://cdn.semrush.com", publicOrigin + cdnPrefix,
+		"//cdn.semrush.com", "//" + publicHost + cdnPrefix,
+		`\/cdn.semrush.com\/`, `\/` + publicHost + `\/` + strings.TrimPrefix(cdnPrefix, "/") + `\/`,
 		"https://secure.semrush.com", publicOrigin + "/secure-proxy",
 		"http://secure.semrush.com", publicOrigin + "/secure-proxy",
 		"//secure.semrush.com", "//" + publicHost + "/secure-proxy",
@@ -336,6 +342,9 @@ func rewriteUpstreamText(s, upBase, upHost, publicOrigin, publicHost string) str
 		"http://ai-visibility-index.semrush.com", publicOrigin + "/ai-proxy",
 		"//ai-visibility-index.semrush.com", "//" + publicHost + "/ai-proxy",
 		`\/ai-visibility-index.semrush.com\/`, `\/` + publicHost + `\/ai-proxy\/`,
+		"https://static.accesstool.in", publicOrigin + staticPrefix,
+		"http://static.accesstool.in", publicOrigin + staticPrefix,
+		"//static.accesstool.in", "//" + publicHost + staticPrefix,
 	}
 	if strings.TrimSpace(upBase) != "" {
 		oldnew = append([]string{upBase, publicOrigin}, oldnew...)
@@ -462,21 +471,30 @@ func forwardToSlot(r *http.Request, bodyBytes []byte, slot poolSlot) (*http.Resp
 	return client.Do(upReq)
 }
 
-func injectCDNRewriteHead(body string) string {
+func injectCDNRewriteHead(body, staticPrefix, cdnPrefix string) string {
 	if strings.Contains(body, "data-tm-rcp-cdn") {
 		return body
 	}
+	if staticPrefix == "" {
+		staticPrefix = "/static-proxy"
+	}
+	if cdnPrefix == "" {
+		cdnPrefix = "/cdn-proxy"
+	}
 	snippet := `<script data-tm-rcp-cdn>(function(){
 if(window.__tmRcpCdnRewrite)return;window.__tmRcpCdnRewrite=true;
+var SP=` + strconv.Quote(staticPrefix) + `,CP=` + strconv.Quote(cdnPrefix) + `;
 function rw(u){
-  if(typeof u!=="string")return u;
+  if(typeof u!=="string"||!u)return u;
   return u
     .replace(/^https?:\/\/www\.semrush\.com/i,location.origin)
     .replace(/^\/\/www\.semrush\.com/i,"//"+location.host)
-    .replace(/^https?:\/\/static\.semrush\.com/i,location.origin+"/static-proxy")
-    .replace(/^\/\/static\.semrush\.com/i,"//"+location.host+"/static-proxy")
-    .replace(/^https?:\/\/cdn\.semrush\.com/i,location.origin+"/cdn-proxy")
-    .replace(/^\/\/cdn\.semrush\.com/i,"//"+location.host+"/cdn-proxy")
+    .replace(/^https?:\/\/static\.semrush\.com/i,location.origin+SP)
+    .replace(/^\/\/static\.semrush\.com/i,"//"+location.host+SP)
+    .replace(/^https?:\/\/static\.accesstool\.in/i,location.origin+SP)
+    .replace(/^\/\/static\.accesstool\.in/i,"//"+location.host+SP)
+    .replace(/^https?:\/\/cdn\.semrush\.com/i,location.origin+CP)
+    .replace(/^\/\/cdn\.semrush\.com/i,"//"+location.host+CP)
     .replace(/^https?:\/\/secure\.semrush\.com/i,location.origin+"/secure-proxy")
     .replace(/^\/\/secure\.semrush\.com/i,"//"+location.host+"/secure-proxy")
     .replace(/^https?:\/\/ai-visibility-index\.semrush\.com/i,location.origin+"/ai-proxy")
@@ -693,8 +711,16 @@ func main() {
 			scheme = "https"
 		}
 		publicOriginEarly := scheme + "://" + r.Host
-		if serveSemrushCDN(w, r, publicOriginEarly, r.Host) {
+		if r.Method == http.MethodOptions {
+			setProxyCorsHeaders(w, r)
+			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		// Direct Semrush CDN hop (non-accesstool). Accesstool MF assets stay on /__sproxy__.
+		if !isAccesstoolSproxyPath(r.URL.Path) {
+			if serveSemrushCDN(w, r, publicOriginEarly, r.Host) {
+				return
+			}
 		}
 
 		// Block account / billing / logout surfaces (anti-recloud / info leak)
@@ -873,6 +899,12 @@ func main() {
 			writeSimplePage(w, http.StatusServiceUnavailable, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 			return
 		}
+		if su, serr := url.Parse(slot.UpstreamURL); serr == nil {
+			if mapped := remapCDNPathForSlot(r.URL.Path, su.Host); mapped != r.URL.Path {
+				r.URL.Path = mapped
+				r.URL.RawPath = ""
+			}
+		}
 		for attempt := 0; attempt < 6; attempt++ {
 			slotHost := ""
 			if su, serr := url.Parse(slot.UpstreamURL); serr == nil {
@@ -966,7 +998,8 @@ func main() {
 
 		for k, vals := range resp.Header {
 			lk := strings.ToLower(k)
-			if lk == "set-cookie" || lk == "content-length" || lk == "content-security-policy" || lk == "strict-transport-security" || lk == "x-frame-options" || lk == "cache-control" || lk == "pragma" || lk == "expires" {
+			if lk == "set-cookie" || lk == "content-length" || lk == "content-security-policy" || lk == "strict-transport-security" || lk == "x-frame-options" || lk == "cache-control" || lk == "pragma" || lk == "expires" ||
+				strings.HasPrefix(lk, "access-control-") {
 				continue
 			}
 			for _, v := range vals {
@@ -976,6 +1009,7 @@ func main() {
 				w.Header().Add(k, v)
 			}
 		}
+		setProxyCorsHeaders(w, r)
 		w.Header().Set("X-Recloud-Pool-Slot", slot.Label)
 		ct := strings.ToLower(resp.Header.Get("Content-Type"))
 		setStaticBrowserCacheHeaders(w, r.URL.Path, ct)
@@ -1086,7 +1120,12 @@ func main() {
 			}
 			rewritten := rewriteUpstreamText(string(rawHTML), upBase, upHost, publicOrigin, r.Host)
 			if strings.Contains(ct, "text/html") {
-				rewritten = injectCDNRewriteHead(rewritten)
+				sp := cdnPrefixForUpstream(upHost)
+				cp := "/cdn-proxy"
+				if sp == "/__sproxy__" {
+					cp = "/__cproxy__"
+				}
+				rewritten = injectCDNRewriteHead(rewritten, sp, cp)
 				rewritten = injectSwitcherOverlay(rewritten)
 				rewritten = injectSecurityOverlay(rewritten)
 			}

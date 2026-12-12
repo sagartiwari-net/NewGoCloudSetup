@@ -10,9 +10,44 @@ import (
 )
 
 // Semrush micro-frontends (Domain Overview widgets, etc.) load mf-manifest.json
-// from static.semrush.com / cdn.semrush.com. Seoshope's upstream leaves those as
-// absolute cross-origin URLs, so the browser hits CORS and the page stays on
-// skeleton loaders. Proxy them same-origin under /static-proxy etc.
+// from static.semrush.com / cdn.semrush.com. Seoshope's accesstool gateway already
+// exposes those as same-site /__sproxy__/… (cookie-authenticated). Anonymous hits
+// to static.semrush.com get GCS AccessDenied — so for accesstool we must keep
+// traffic on /__sproxy__ through the slot cookie, and never leak upstream
+// Access-Control-Allow-Origin: https://semnew.accesstool.in to the browser.
+
+func cdnPrefixForUpstream(upHost string) string {
+	h := strings.ToLower(strings.TrimSpace(upHost))
+	if strings.Contains(h, "accesstool.in") || strings.Contains(h, "seoshope") {
+		return "/__sproxy__"
+	}
+	return "/static-proxy"
+}
+
+func isAccesstoolSproxyPath(path string) bool {
+	return strings.HasPrefix(path, "/__sproxy__/") || path == "/__sproxy__" ||
+		strings.HasPrefix(path, "/__cproxy__/") || path == "/__cproxy__"
+}
+
+// remapCDNPathForSlot rewrites our generic /static-proxy|/cdn-proxy paths onto
+// accesstool's cookie-authenticated /__sproxy__|/__cproxy__ gateways.
+func remapCDNPathForSlot(path, upHost string) string {
+	if cdnPrefixForUpstream(upHost) != "/__sproxy__" {
+		return path
+	}
+	switch {
+	case strings.HasPrefix(path, "/static-proxy/"):
+		return "/__sproxy__/" + strings.TrimPrefix(path, "/static-proxy/")
+	case path == "/static-proxy":
+		return "/__sproxy__"
+	case strings.HasPrefix(path, "/cdn-proxy/"):
+		return "/__cproxy__/" + strings.TrimPrefix(path, "/cdn-proxy/")
+	case path == "/cdn-proxy":
+		return "/__cproxy__"
+	default:
+		return path
+	}
+}
 
 func resolveSemrushCDN(path string) (host, upPath string, ok bool) {
 	switch {
@@ -29,16 +64,32 @@ func resolveSemrushCDN(path string) (host, upPath string, ok bool) {
 	}
 }
 
-func setCDNCorsHeaders(w http.ResponseWriter, r *http.Request) {
+func setProxyCorsHeaders(w http.ResponseWriter, r *http.Request) {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
-		origin = "*"
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		if h := strings.TrimSpace(r.Host); h != "" {
+			origin = scheme + "://" + h
+		} else {
+			origin = "*"
+		}
 	}
+	w.Header().Del("Access-Control-Allow-Origin")
 	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	w.Header().Set("Vary", "Origin")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Origin, Referer, Range")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Accept, Accept-Language, Authorization, Cache-Control, Content-Type, Pragma, X-Report, X-Request-Id, X-Requested-With, Connect-Protocol-Version, Connect-Content-Encoding, Connect-Accept-Encoding, X-Grpc-Web, X-User-Agent, Sentry-Trace, Baggage, Range, Origin, Referer")
+	w.Header().Set("Access-Control-Expose-Headers", "Cache-Control, Content-Length, Date, Expires, Server, Transfer-Encoding, X-Recloud-Pool-Slot")
 	w.Header().Set("Access-Control-Max-Age", "86400")
+}
+
+// setCDNCorsHeaders keeps the older name used by serveSemrushCDN.
+func setCDNCorsHeaders(w http.ResponseWriter, r *http.Request) {
+	setProxyCorsHeaders(w, r)
 }
 
 func serveSemrushCDN(w http.ResponseWriter, r *http.Request, publicOrigin, publicHost string) bool {
