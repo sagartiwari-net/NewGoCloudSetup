@@ -128,6 +128,9 @@ upsert_cred "Amz Tools Consultant" "amztoolsconsultant" "${AMZ_USER}" "${AMZ_PAS
 echo "== rebuild/restart panel-api so ensure* seeds all Server URLs =="
 "${ROOT}/deploy/build-panel.sh"
 "${ROOT}/deploy/start-panel-api.sh"
+echo "== rebuild/restart panel UI (Run Auto buttons on Recloud Pool) =="
+"${ROOT}/deploy/build-panel-ui.sh"
+"${ROOT}/deploy/start-panel-ui.sh"
 sleep 2
 
 echo "== slots after ensure =="
@@ -184,14 +187,15 @@ PY
 fi
 
 echo "== queue automation tool jobs for website ${WID} =="
+# queued_cause must stay short (historically VARCHAR(16); 'seed_recloud_pool_prod' caused ERROR 1406)
 "${MYSQL[@]}" -e "
 UPDATE automation_jobs
-SET run_requested=1, queued_cause='seed_recloud_pool_prod', updated_at=UTC_TIMESTAMP()
+SET running=0, run_cause='', run_requested=1, queued_cause='seed', updated_at=UTC_TIMESTAMP()
 WHERE enabled=1
   AND COALESCE(job_kind,'tool') IN ('session','tool')
   AND provider IN ('seoshope','markhor','noxtools','azad','amztoolsconsultant')
   AND (COALESCE(job_kind,'tool')='session' OR target_website_id=${WID});
-SELECT id, name, provider, job_kind, run_requested, last_result FROM automation_jobs
+SELECT id, name, provider, job_kind, run_requested, queued_cause, last_result FROM automation_jobs
 WHERE provider IN ('seoshope','markhor','noxtools','azad','amztoolsconsultant')
 ORDER BY provider, job_kind, id;
 "

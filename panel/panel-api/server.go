@@ -115,6 +115,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/recloud-pool", s.listRecloudPool)
 	mux.HandleFunc("POST /api/recloud-pool", s.saveRecloudPoolSlot)
 	mux.HandleFunc("POST /api/recloud-pool/check", s.checkRecloudPoolSlots)
+	mux.HandleFunc("POST /api/recloud-pool/run-automation", s.runRecloudPoolAllAutomation)
+	mux.HandleFunc("POST /api/recloud-pool/{id}/run-automation", s.runRecloudPoolSlotAutomation)
 	mux.HandleFunc("GET /api/recloud-pool/{id}/cookie", s.getRecloudPoolSlotCookie)
 	mux.HandleFunc("DELETE /api/recloud-pool/{id}", s.deleteRecloudPoolSlot)
 	mux.HandleFunc("GET /api/internal/recloud-pool/slots", s.internalRecloudPoolSlots)

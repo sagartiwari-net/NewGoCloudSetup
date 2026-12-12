@@ -266,6 +266,20 @@ func ensureAutomationTables(db *sql.DB) {
 			log.Printf("[automation] column update failed: %v", err)
 		}
 	}
+	// MySQL: widen cause columns (seed/failover strings were truncated / ERROR 1406 on VARCHAR(16)).
+	// SQLite ignores MODIFY — short causes ('seed','failover','manual','missing') still fit 16.
+	for _, statement := range []string{
+		`ALTER TABLE automation_jobs MODIFY COLUMN queued_cause VARCHAR(64) NOT NULL DEFAULT ''`,
+		`ALTER TABLE automation_jobs MODIFY COLUMN run_cause VARCHAR(64) NOT NULL DEFAULT ''`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			msg := strings.ToLower(err.Error())
+			if strings.Contains(msg, "syntax") || strings.Contains(msg, "modify") {
+				continue
+			}
+			log.Printf("[automation] column widen skipped: %v", err)
+		}
+	}
 	ensureAmzToolsConsultantJobs(db)
 	ensureAmzRecloudPoolJob(db)
 	ensureNoxtoolsJobs(db)

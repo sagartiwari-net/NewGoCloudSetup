@@ -916,6 +916,8 @@ func (s *server) pollRecloudPool() {
 	// Wait briefly on startup, then auto-recheck down/cooldown slots every 5 minutes
 	time.Sleep(15 * time.Second)
 	runOnce := func() {
+		// All cookies empty → no user can be assigned → failover never fires. Wake linked jobs.
+		s.wakeMissingCookieAutomationJobs()
 		// Only auto-probe manual slots (automation_job_id=0); on-demand automation slots refresh on real user demand!
 		rows, err := s.db.Query(`SELECT id, label FROM recloud_pool_slots WHERE status='down' AND COALESCE(automation_job_id,0)=0 AND TRIM(COALESCE(cookie,'')) <> '' ORDER BY id ASC`)
 		if err != nil {
@@ -1123,6 +1125,10 @@ func (s *server) markRecloudPoolRefreshingForTrigger(slotID, poolSourceID int) {
 }
 
 func (s *server) triggerRecloudSlotAutomation(jobID, slotID int) {
+	s.triggerRecloudSlotAutomationWithCause(jobID, slotID, "failover")
+}
+
+func (s *server) triggerRecloudSlotAutomationWithCause(jobID, slotID int, cause string) {
 	if jobID <= 0 {
 		return
 	}
@@ -1161,9 +1167,153 @@ func (s *server) triggerRecloudSlotAutomation(jobID, slotID int) {
 		}
 	}
 
-	log.Printf("[recloud-pool] triggering on-demand automation job #%d for slot #%d", jobID, slotID)
-	_, _ = s.db.Exec(`UPDATE automation_jobs SET run_requested=1, queued_cause='recloud_pool_failover' WHERE id=? AND enabled=1 AND running=0`, jobID)
+	cause = strings.TrimSpace(cause)
+	if cause == "" {
+		cause = "failover"
+	}
+	// Keep under historical VARCHAR(16) until MODIFY widen applies on MySQL.
+	if len(cause) > 16 {
+		cause = cause[:16]
+	}
+	log.Printf("[recloud-pool] triggering on-demand automation job #%d for slot #%d cause=%s", jobID, slotID, cause)
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.db.Exec(`UPDATE automation_jobs SET running=0, run_cause='', run_requested=1, queued_cause=?, updated_at=? WHERE id=? AND enabled=1`, cause, now, jobID)
 	ctx, cancel := context.WithTimeout(context.Background(), automationJobTimeout)
 	defer cancel()
 	s.runAutomationJob(ctx, jobID)
+}
+
+func (s *server) resolveRecloudSlotAutomationJobID(slotID int) (jobID, poolSourceID int, label string, ok bool) {
+	if slotID <= 0 || s == nil || s.db == nil {
+		return 0, 0, "", false
+	}
+	err := s.db.QueryRow(`SELECT label, automation_job_id, COALESCE(pool_source_id,0) FROM recloud_pool_slots WHERE id=?`, slotID).
+		Scan(&label, &jobID, &poolSourceID)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	if jobID <= 0 && poolSourceID > 0 {
+		_ = s.db.QueryRow(`SELECT automation_job_id FROM recloud_pool_slots WHERE id=?`, poolSourceID).Scan(&jobID)
+	}
+	return jobID, poolSourceID, label, jobID > 0
+}
+
+// wakeMissingCookieAutomationJobs queues linked automation when cookies are empty.
+// Covers the all-down / never-assigned case where failover never fires because no user can be routed.
+func (s *server) wakeMissingCookieAutomationJobs() {
+	if s == nil || s.db == nil {
+		return
+	}
+	rows, err := s.db.Query(`SELECT id, automation_job_id, COALESCE(pool_source_id,0), COALESCE(label,'')
+		FROM recloud_pool_slots
+		WHERE TRIM(COALESCE(cookie,'')) = ''
+		  AND (COALESCE(automation_job_id,0) > 0 OR COALESCE(pool_source_id,0) > 0)
+		ORDER BY id ASC`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	seen := map[int]bool{}
+	type wakeItem struct {
+		slotID int
+		jobID  int
+		srcID  int
+		label  string
+	}
+	var list []wakeItem
+	for rows.Next() {
+		var slotID, jobID, srcID int
+		var label string
+		if rows.Scan(&slotID, &jobID, &srcID, &label) != nil {
+			continue
+		}
+		if jobID <= 0 && srcID > 0 {
+			_ = s.db.QueryRow(`SELECT automation_job_id FROM recloud_pool_slots WHERE id=?`, srcID).Scan(&jobID)
+		}
+		if jobID <= 0 || seen[jobID] {
+			continue
+		}
+		seen[jobID] = true
+		list = append(list, wakeItem{slotID: slotID, jobID: jobID, srcID: srcID, label: label})
+	}
+	for _, it := range list {
+		var lastTrigger string
+		_ = s.db.QueryRow(`SELECT last_trigger_at FROM automation_jobs WHERE id=? AND enabled=1`, it.jobID).Scan(&lastTrigger)
+		if automationTriggerCooling(lastTrigger, time.Now().UTC()) {
+			continue
+		}
+		s.markRecloudPoolRefreshingForTrigger(it.slotID, it.srcID)
+		log.Printf("[recloud-pool] missing-cookie wake job #%d for slot #%d (%s)", it.jobID, it.slotID, it.label)
+		go s.triggerRecloudSlotAutomationWithCause(it.jobID, it.slotID, "missing")
+	}
+}
+
+func (s *server) runRecloudPoolSlotAutomation(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.master(w, r); !ok {
+		return
+	}
+	s.ensureAutomationTables()
+	slotID, _ := strconv.Atoi(r.PathValue("id"))
+	jobID, srcID, label, ok := s.resolveRecloudSlotAutomationJobID(slotID)
+	if !ok {
+		writeErr(w, 400, "No automation job linked to this server (or its pool source)")
+		return
+	}
+	s.markRecloudPoolRefreshingForTrigger(slotID, srcID)
+	go s.triggerRecloudSlotAutomationWithCause(jobID, slotID, "manual")
+	writeJSON(w, 200, map[string]any{"ok": true, "slot_id": slotID, "job_id": jobID, "label": label})
+}
+
+func (s *server) runRecloudPoolAllAutomation(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.master(w, r); !ok {
+		return
+	}
+	s.ensureAutomationTables()
+	var body struct {
+		WebsiteID int  `json:"website_id"`
+		MissingOnly bool `json:"missing_only"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	q := `SELECT id, automation_job_id, COALESCE(pool_source_id,0), COALESCE(label,''), TRIM(COALESCE(cookie,''))
+		FROM recloud_pool_slots WHERE 1=1`
+	args := []any{}
+	if body.WebsiteID > 0 {
+		q += ` AND website_id=?`
+		args = append(args, body.WebsiteID)
+	}
+	q += ` ORDER BY id ASC`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	defer rows.Close()
+	seen := map[int]bool{}
+	type started struct {
+		SlotID int    `json:"slot_id"`
+		JobID  int    `json:"job_id"`
+		Label  string `json:"label"`
+	}
+	var out []started
+	for rows.Next() {
+		var slotID, jobID, srcID int
+		var label, cookie string
+		if rows.Scan(&slotID, &jobID, &srcID, &label, &cookie) != nil {
+			continue
+		}
+		if body.MissingOnly && strings.TrimSpace(cookie) != "" {
+			continue
+		}
+		if jobID <= 0 && srcID > 0 {
+			_ = s.db.QueryRow(`SELECT automation_job_id FROM recloud_pool_slots WHERE id=?`, srcID).Scan(&jobID)
+		}
+		if jobID <= 0 || seen[jobID] {
+			continue
+		}
+		seen[jobID] = true
+		s.markRecloudPoolRefreshingForTrigger(slotID, srcID)
+		go s.triggerRecloudSlotAutomationWithCause(jobID, slotID, "manual")
+		out = append(out, started{SlotID: slotID, JobID: jobID, Label: label})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "started": len(out), "jobs": out})
 }

@@ -1542,6 +1542,24 @@ export function checkRecloudPoolSlots(payload: { slot_id?: number; website_id?: 
   )
 }
 
+export function runRecloudPoolSlotAutomation(id: number) {
+  return api<{ ok: boolean; slot_id: number; job_id: number; label: string }>(
+    `/api/recloud-pool/${id}/run-automation`,
+    { method: "POST" },
+  )
+}
+
+export function runRecloudPoolAllAutomation(payload?: { website_id?: number; missing_only?: boolean }) {
+  return api<{
+    ok: boolean
+    started: number
+    jobs: { slot_id: number; job_id: number; label: string }[]
+  }>(`/api/recloud-pool/run-automation`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  })
+}
+
 export type SemrushOfficialSlot = {
   id: number
   account_id?: number

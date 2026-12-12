@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Activity, AlertTriangle, CheckCircle2, Copy, Download, Pencil, PlusIcon, RefreshCw, Trash2 } from "lucide-react"
+import { Activity, AlertTriangle, CheckCircle2, Copy, Download, Pencil, Play, PlusIcon, RefreshCw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { useAuth } from "@/components/auth-provider"
@@ -20,10 +20,21 @@ import {
   deleteRecloudPoolSlot,
   fetchRecloudPoolSlotCookie,
   listRecloudPool,
+  runRecloudPoolAllAutomation,
+  runRecloudPoolSlotAutomation,
   saveRecloudPoolSlot,
   type RecloudPoolAutoJob,
   type RecloudPoolSlot,
 } from "@/lib/api/client"
+
+function slotHasAutomation(row: RecloudPoolSlot, items: RecloudPoolSlot[]) {
+  if (row.automation_job_id > 0) return true
+  if (row.pool_source_id && row.pool_source_id > 0) {
+    const src = items.find((x) => x.id === row.pool_source_id)
+    return Boolean(src && src.automation_job_id > 0)
+  }
+  return false
+}
 
 function formatIssueBadge(row: RecloudPoolSlot) {
   const err = (row.last_error || "").trim()
@@ -75,6 +86,8 @@ export default function RecloudPoolPage() {
   // Action states
   const [checkingId, setCheckingId] = useState<number | null>(null)
   const [checkingAll, setCheckingAll] = useState(false)
+  const [runningAutoId, setRunningAutoId] = useState<number | null>(null)
+  const [runningAllAuto, setRunningAllAuto] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<RecloudPoolSlot | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -216,6 +229,36 @@ export default function RecloudPoolPage() {
     }
   }
 
+  const handleRunSlotAuto = async (row: RecloudPoolSlot) => {
+    setRunningAutoId(row.id)
+    try {
+      const res = await runRecloudPoolSlotAutomation(row.id)
+      toast.success(`Automation started for ${res.label || row.label} (job #${res.job_id})`)
+      await load()
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Run automation failed")
+    } finally {
+      setRunningAutoId(null)
+    }
+  }
+
+  const handleRunAllAuto = async () => {
+    setRunningAllAuto(true)
+    try {
+      const widNum = selectedWid !== "all" ? Number(selectedWid) : undefined
+      const res = await runRecloudPoolAllAutomation({
+        website_id: widNum,
+        missing_only: false,
+      })
+      toast.success(`Started ${res.started ?? 0} automation job(s)`)
+      await load()
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Run all automation failed")
+    } finally {
+      setRunningAllAuto(false)
+    }
+  }
+
   const healthyItems = items.filter((r) => r.status === "healthy" && r.has_cookie)
   const otherItems = items.filter((r) => !(r.status === "healthy" && r.has_cookie))
   const visibleItems = activeTab === "healthy" ? healthyItems : otherItems
@@ -242,6 +285,18 @@ export default function RecloudPoolPage() {
               <Activity className={`h-4 w-4 mr-1.5 ${checkingAll ? "animate-pulse" : ""}`} />
               {checkingAll ? "Checking..." : "Check All"}
             </Button>
+            {isMaster && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRunAllAuto}
+                disabled={runningAllAuto}
+                title="Manually trigger all linked automation jobs (use when every cookie is missing)"
+              >
+                <Play className={`h-4 w-4 mr-1.5 ${runningAllAuto ? "animate-pulse" : ""}`} />
+                {runningAllAuto ? "Starting..." : "Run All Auto"}
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={load} disabled={loading}>
               <RefreshCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />
               Refresh
@@ -396,6 +451,19 @@ export default function RecloudPoolPage() {
                                 disabled={checkingId === row.id}
                               >
                                 {checkingId === row.id ? "..." : "Test"}
+                              </Button>
+                            )}
+                            {isMaster && slotHasAutomation(row, items) && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 text-xs text-violet-700 border-violet-500/30 hover:bg-violet-500/10"
+                                onClick={() => handleRunSlotAuto(row)}
+                                disabled={runningAutoId === row.id || runningAllAuto}
+                                title="Manually trigger linked automation login"
+                              >
+                                <Play className="h-3 w-3 mr-1" />
+                                {runningAutoId === row.id ? "..." : "Run Auto"}
                               </Button>
                             )}
                             {row.status !== "healthy" && (
