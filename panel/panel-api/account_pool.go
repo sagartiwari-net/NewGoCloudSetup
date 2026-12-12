@@ -1022,7 +1022,11 @@ func (s *server) accountPoolAccess(w http.ResponseWriter, r *http.Request) {
 	var c int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM operator_websites ow
 		JOIN websites w ON w.id = ow.website_id
-		WHERE ow.operator_id = ? AND (LOWER(COALESCE(w.kind,'')) = 'auto_pool' OR EXISTS (SELECT 1 FROM account_pool ap WHERE ap.website_id = w.id))`, op.ID).Scan(&c)
+		WHERE ow.operator_id = ? AND (
+			LOWER(COALESCE(w.kind,'')) IN ('auto_pool','recloud_pool')
+			OR EXISTS (SELECT 1 FROM account_pool ap WHERE ap.website_id = w.id)
+			OR EXISTS (SELECT 1 FROM recloud_pool_slots rp WHERE rp.website_id = w.id)
+		)`, op.ID).Scan(&c)
 	writeJSON(w, 200, map[string]any{"allowed": c > 0})
 }
 
