@@ -1343,19 +1343,30 @@ const (
 
 // ensureAmzRecloudPoolJob seeds Amz credential/session/tool jobs for the Semrush recloud pool
 // and binds Server 12 (sr02) via stable pool_group amz_sr02 (not renumberable Server N labels).
+func recloudPoolWebsiteID(db *sql.DB) int {
+	if db == nil {
+		return 0
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites
+		WHERE LOWER(COALESCE(kind,'')) = 'recloud_pool'
+		  AND (LOWER(TRIM(COALESCE(access_slug,''))) = 'smrsrcp'
+		       OR LOWER(TRIM(COALESCE(domain,''))) LIKE '%smrsrcp%')
+		ORDER BY id ASC LIMIT 1`).Scan(&wid) == nil && wid > 0 {
+		return wid
+	}
+	if db.QueryRow(`SELECT id FROM websites WHERE LOWER(COALESCE(kind,'')) = 'recloud_pool' ORDER BY id ASC LIMIT 1`).Scan(&wid) == nil {
+		return wid
+	}
+	return 0
+}
+
 func ensureAmzRecloudPoolJob(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	var wid int
-	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
-		return
-	}
-	var slotHit int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM recloud_pool_slots WHERE website_id=? AND (
-		pool_group=? OR lower(upstream_url) LIKE '%sr02.amztoolsconsultant.com%'
-	)`, wid, amzRecloudPoolGroup).Scan(&slotHit)
-	if slotHit == 0 {
+	wid := recloudPoolWebsiteID(db)
+	if wid <= 0 {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -1461,15 +1472,8 @@ func ensureNoxRecloudPoolJob(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	var wid int
-	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
-		return
-	}
-	var slotHit int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM recloud_pool_slots WHERE website_id=? AND (
-		pool_group=? OR lower(upstream_url) LIKE '%.semrush.com.in%'
-	) AND lower(upstream_url) NOT LIKE '%siteaudit%'`, wid, noxRecloudPoolGroup).Scan(&slotHit)
-	if slotHit == 0 {
+	wid := recloudPoolWebsiteID(db)
+	if wid <= 0 {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -1576,6 +1580,30 @@ func ensureNoxRecloudPoolSlotsDB(db *sql.DB, jobID, websiteID int) {
 		}
 	}
 	rows.Close()
+	// Ensure Server 7–9 exist even on a fresh pool website.
+	for _, f := range []struct {
+		label string
+		url   string
+	}{
+		{"Server 7", "https://2.semrush.com.in"},
+		{"Server 8", "https://3.semrush.com.in"},
+		{"Server 9", "https://4.semrush.com.in"},
+	} {
+		var fid int
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND lower(upstream_url)=? LIMIT 1`,
+			websiteID, strings.ToLower(f.url)).Scan(&fid)
+		if fid <= 0 {
+			res, err := db.Exec(`INSERT INTO recloud_pool_slots
+				(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+				VALUES (?,?,?,'','',0,'',?,'healthy','',0,?,?)`,
+				websiteID, f.label, f.url, sourceID, now, now)
+			if err == nil {
+				id, _ := res.LastInsertId()
+				followers = append(followers, follower{id: int(id), url: f.url, lab: f.label})
+			}
+		}
+	}
+
 	var sourceCookie string
 	_ = db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=?`, sourceID).Scan(&sourceCookie)
 	for _, f := range followers {
@@ -1589,8 +1617,8 @@ func ensureNoxRecloudPoolSlotsDB(db *sql.DB, jobID, websiteID int) {
 				WHERE id=?`, sourceCookie, sourceID, now, f.id)
 		} else {
 			_, _ = db.Exec(`UPDATE recloud_pool_slots
-				SET automation_job_id=0, pool_group='', pool_source_id=?, last_checked_at=?
-				WHERE id=?`, sourceID, now, f.id)
+				SET label=COALESCE(NULLIF(label,''),?), automation_job_id=0, pool_group='', pool_source_id=?, last_checked_at=?
+				WHERE id=?`, lab, sourceID, now, f.id)
 		}
 	}
 }
@@ -1609,8 +1637,8 @@ func ensureMarkhorRecloudPoolJob(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	var wid int
-	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+	wid := recloudPoolWebsiteID(db)
+	if wid <= 0 {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -1723,19 +1751,65 @@ func ensureAzadRecloudPoolLinks(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	var wid int
-	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
-		return
-	}
-	var jobID, sourceID int
-	_ = db.QueryRow(`SELECT id FROM automation_jobs
-		WHERE provider='azad' AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?
-		ORDER BY id LIMIT 1`, wid).Scan(&jobID)
-	if jobID <= 0 {
+	wid := recloudPoolWebsiteID(db)
+	if wid <= 0 {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	const azadGroup = "azad_semrush"
+	const azadUpstream = "https://semrush2.xemrush.site"
+	const azadLabel = "Server 2"
+
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='azad' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
+			VALUES (?,?,?,?,?,?)`, "Azad Main", "azad", "", "", now, now)
+		if err != nil {
+			log.Printf("[automation] azad recloud pool credential: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		credID = int(id)
+	}
+	ensureAzadJob := func(name, kind string, targetWid int) int {
+		var jobID int
+		q := `SELECT id FROM automation_jobs WHERE credential_id=? AND COALESCE(job_kind,'tool')=?`
+		args := []any{credID, kind}
+		if kind == "tool" {
+			q += ` AND target_website_id=?`
+			args = append(args, targetWid)
+		}
+		q += ` ORDER BY id LIMIT 1`
+		if db.QueryRow(q, args...).Scan(&jobID) == nil && jobID > 0 {
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=?, enabled=1, updated_at=? WHERE id=?`, name, now, jobID)
+			return jobID
+		}
+		if kind == "tool" {
+			if db.QueryRow(`SELECT id FROM automation_jobs WHERE provider='azad' AND COALESCE(job_kind,'tool')='tool' AND target_website_id=? ORDER BY id LIMIT 1`, targetWid).
+				Scan(&jobID) == nil && jobID > 0 {
+				_, _ = db.Exec(`UPDATE automation_jobs SET name=?, credential_id=?, enabled=1, updated_at=? WHERE id=?`, name, credID, now, jobID)
+				return jobID
+			}
+		}
+		interval := 20
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			name, "azad", credID, targetWid, interval, next, now, now, kind)
+		if err != nil {
+			log.Printf("[automation] azad recloud pool job %s: %v", name, err)
+			return 0
+		}
+		id, _ := res.LastInsertId()
+		return int(id)
+	}
+	_ = ensureAzadJob("Azad Home", "session", 0)
+	jobID := ensureAzadJob("Azad Semrush Pool", "tool", wid)
+	if jobID <= 0 {
+		return
+	}
+
+	var sourceID int
 	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, wid, azadGroup).Scan(&sourceID)
 	if sourceID <= 0 {
 		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
@@ -1748,11 +1822,37 @@ func ensureAzadRecloudPoolLinks(db *sql.DB) {
 			ORDER BY id ASC LIMIT 1`, wid).Scan(&sourceID)
 	}
 	if sourceID <= 0 {
-		return
+		res, err := db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',?,?,0,'healthy','',0,?,?)`,
+			wid, azadLabel, azadUpstream, jobID, azadGroup, now, now)
+		if err != nil {
+			log.Printf("[automation] azad recloud pool source slot: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		sourceID = int(id)
 	}
 	_, _ = db.Exec(`UPDATE recloud_pool_slots
-		SET automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
-		WHERE id=?`, jobID, azadGroup, now, sourceID)
+		SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
+		WHERE id=?`, azadLabel, azadUpstream, jobID, azadGroup, now, sourceID)
+	for _, f := range []struct {
+		label string
+		url   string
+	}{
+		{"Server 3", "https://semrush3.xemrush.site"},
+		{"Server 4", "https://semrush4.xemrush.site"},
+	} {
+		var fid int
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND (lower(upstream_url)=? OR label=?) LIMIT 1`,
+			wid, strings.ToLower(f.url), f.label).Scan(&fid)
+		if fid <= 0 {
+			_, _ = db.Exec(`INSERT INTO recloud_pool_slots
+				(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+				VALUES (?,?,?,'','',0,'',?,'healthy','',0,?,?)`,
+				wid, f.label, f.url, sourceID, now, now)
+		}
+	}
 	var sourceCookie string
 	_ = db.QueryRow(`SELECT COALESCE(cookie,'') FROM recloud_pool_slots WHERE id=?`, sourceID).Scan(&sourceCookie)
 	rows, err := db.Query(`SELECT id FROM recloud_pool_slots
@@ -1782,6 +1882,33 @@ func ensureAzadRecloudPoolLinks(db *sql.DB) {
 	}
 }
 
+// ensureMughalRecloudPoolSlots seeds manual Mughal Semrush hosts (no portal automation).
+func ensureMughalRecloudPoolSlots(db *sql.DB, websiteID int) {
+	if db == nil || websiteID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, s := range []struct {
+		label string
+		url   string
+	}{
+		{"Server 1", "https://sm1.mughalseotools.xyz"},
+		{"Server 5", "https://semx.mughalseotools.xyz"},
+	} {
+		var id int
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND lower(upstream_url)=? LIMIT 1`,
+			websiteID, strings.ToLower(s.url)).Scan(&id)
+		if id > 0 {
+			_, _ = db.Exec(`UPDATE recloud_pool_slots SET label=?, last_checked_at=? WHERE id=?`, s.label, now, id)
+			continue
+		}
+		_, _ = db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',0,'',0,'healthy','',0,?,?)`,
+			websiteID, s.label, s.url, now, now)
+	}
+}
+
 // ensureSeoshopeRecloudPoolJob seeds Seoshope credential + Home/session + Semrush pool tool job.
 // Username/password default to sanatanvaani when creating a new credential; existing rows keep username
 // but get the password filled when still empty.
@@ -1789,11 +1916,12 @@ func ensureSeoshopeRecloudPoolJob(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	var wid int
-	if db.QueryRow(`SELECT id FROM websites WHERE kind='recloud_pool' ORDER BY id LIMIT 1`).Scan(&wid) != nil || wid <= 0 {
+	wid := recloudPoolWebsiteID(db)
+	if wid <= 0 {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	ensureMughalRecloudPoolSlots(db, wid)
 	const seoshopeUser = "sanatanvaani"
 	const seoshopePass = "sanatanvaani"
 	enc, encErr := encryptAutomation(seoshopePass)
