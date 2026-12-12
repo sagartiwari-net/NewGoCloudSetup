@@ -315,16 +315,39 @@ func isMarkhorOneMomentHTML(body []byte) bool {
 }
 
 func rewriteUpstreamText(s, upBase, upHost, publicOrigin, publicHost string) string {
-	s = strings.ReplaceAll(s, upBase, publicOrigin)
-	if upHost != "" {
-		s = strings.ReplaceAll(s, "https://"+upHost, publicOrigin)
-		s = strings.ReplaceAll(s, "http://"+upHost, publicOrigin)
-		s = strings.ReplaceAll(s, "//"+upHost, "//"+publicHost)
+	oldnew := []string{
+		"https://www.semrush.com", publicOrigin,
+		"http://www.semrush.com", publicOrigin,
+		"//www.semrush.com", "//" + publicHost,
+		`\/www.semrush.com\/`, `\/` + publicHost + `\/`,
+		"https://static.semrush.com", publicOrigin + "/static-proxy",
+		"http://static.semrush.com", publicOrigin + "/static-proxy",
+		"//static.semrush.com", "//" + publicHost + "/static-proxy",
+		`\/static.semrush.com\/`, `\/` + publicHost + `\/static-proxy\/`,
+		"https://cdn.semrush.com", publicOrigin + "/cdn-proxy",
+		"http://cdn.semrush.com", publicOrigin + "/cdn-proxy",
+		"//cdn.semrush.com", "//" + publicHost + "/cdn-proxy",
+		`\/cdn.semrush.com\/`, `\/` + publicHost + `\/cdn-proxy\/`,
+		"https://secure.semrush.com", publicOrigin + "/secure-proxy",
+		"http://secure.semrush.com", publicOrigin + "/secure-proxy",
+		"//secure.semrush.com", "//" + publicHost + "/secure-proxy",
+		`\/secure.semrush.com\/`, `\/` + publicHost + `\/secure-proxy\/`,
+		"https://ai-visibility-index.semrush.com", publicOrigin + "/ai-proxy",
+		"http://ai-visibility-index.semrush.com", publicOrigin + "/ai-proxy",
+		"//ai-visibility-index.semrush.com", "//" + publicHost + "/ai-proxy",
+		`\/ai-visibility-index.semrush.com\/`, `\/` + publicHost + `\/ai-proxy\/`,
 	}
-	s = strings.ReplaceAll(s, "https://www.semrush.com", publicOrigin)
-	s = strings.ReplaceAll(s, "http://www.semrush.com", publicOrigin)
-	s = strings.ReplaceAll(s, "//www.semrush.com", "//"+publicHost)
-	return s
+	if strings.TrimSpace(upBase) != "" {
+		oldnew = append([]string{upBase, publicOrigin}, oldnew...)
+	}
+	if h := strings.TrimSpace(upHost); h != "" {
+		oldnew = append([]string{
+			"https://" + h, publicOrigin,
+			"http://" + h, publicOrigin,
+			"//" + h, "//" + publicHost,
+		}, oldnew...)
+	}
+	return strings.NewReplacer(oldnew...).Replace(s)
 }
 
 func isLoggedOutBody(body []byte) (bool, string) {
@@ -437,6 +460,57 @@ func forwardToSlot(r *http.Request, bodyBytes []byte, slot poolSlot) (*http.Resp
 		},
 	}
 	return client.Do(upReq)
+}
+
+func injectCDNRewriteHead(body string) string {
+	if strings.Contains(body, "data-tm-rcp-cdn") {
+		return body
+	}
+	snippet := `<script data-tm-rcp-cdn>(function(){
+if(window.__tmRcpCdnRewrite)return;window.__tmRcpCdnRewrite=true;
+function rw(u){
+  if(typeof u!=="string")return u;
+  return u
+    .replace(/^https?:\/\/www\.semrush\.com/i,location.origin)
+    .replace(/^\/\/www\.semrush\.com/i,"//"+location.host)
+    .replace(/^https?:\/\/static\.semrush\.com/i,location.origin+"/static-proxy")
+    .replace(/^\/\/static\.semrush\.com/i,"//"+location.host+"/static-proxy")
+    .replace(/^https?:\/\/cdn\.semrush\.com/i,location.origin+"/cdn-proxy")
+    .replace(/^\/\/cdn\.semrush\.com/i,"//"+location.host+"/cdn-proxy")
+    .replace(/^https?:\/\/secure\.semrush\.com/i,location.origin+"/secure-proxy")
+    .replace(/^\/\/secure\.semrush\.com/i,"//"+location.host+"/secure-proxy")
+    .replace(/^https?:\/\/ai-visibility-index\.semrush\.com/i,location.origin+"/ai-proxy")
+    .replace(/^\/\/ai-visibility-index\.semrush\.com/i,"//"+location.host+"/ai-proxy");
+}
+var of=window.fetch;
+if(of){
+  window.fetch=function(input,init){
+    if(typeof input==="string")input=rw(input);
+    else if(input&&typeof input.url==="string"){
+      var nu=rw(input.url);
+      if(nu!==input.url)input=new Request(nu,input);
+    }
+    return of.call(this,input,init);
+  };
+}
+var oo=XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open=function(m,u){
+  arguments[1]=rw(u);
+  return oo.apply(this,arguments);
+};
+})();</script>`
+	low := strings.ToLower(body)
+	if idx := strings.Index(low, "<head>"); idx != -1 {
+		insert := idx + len("<head>")
+		return body[:insert] + snippet + body[insert:]
+	}
+	if idx := strings.Index(low, "<head "); idx != -1 {
+		if end := strings.Index(body[idx:], ">"); end != -1 {
+			insert := idx + end + 1
+			return body[:insert] + snippet + body[insert:]
+		}
+	}
+	return snippet + body
 }
 
 func injectSwitcherOverlay(body string) string {
@@ -611,6 +685,15 @@ func main() {
 
 		// Access gate: fingerprint + device proof + no cookie-share / no recloud
 		if gate != nil && !gate.requireSession(w, r) {
+			return
+		}
+
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		publicOriginEarly := scheme + "://" + r.Host
+		if serveSemrushCDN(w, r, publicOriginEarly, r.Host) {
 			return
 		}
 
@@ -861,11 +944,7 @@ func main() {
 		}
 		go sm.bindSessionSlot(sessionTokenFromRequest(r), slot)
 
-		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		publicOrigin := scheme + "://" + r.Host
+		publicOrigin := publicOriginEarly
 		upBase := strings.TrimRight(slot.UpstreamURL, "/")
 		upHost := ""
 		if pu, perr := url.Parse(upBase); perr == nil {
@@ -1007,6 +1086,7 @@ func main() {
 			}
 			rewritten := rewriteUpstreamText(string(rawHTML), upBase, upHost, publicOrigin, r.Host)
 			if strings.Contains(ct, "text/html") {
+				rewritten = injectCDNRewriteHead(rewritten)
 				rewritten = injectSwitcherOverlay(rewritten)
 				rewritten = injectSecurityOverlay(rewritten)
 			}
