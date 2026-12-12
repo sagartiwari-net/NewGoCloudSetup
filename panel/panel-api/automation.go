@@ -1638,7 +1638,7 @@ func ensureNoxRecloudPoolSlotsDB(db *sql.DB, jobID, websiteID int) {
 const markhorRecloudPoolGroup = "markhor_semrush"
 
 // removeMarkhorFromRecloudPool deletes Markhor sm01/sm02 pool slots and disables
-// all Markhor automation jobs so they cannot re-seed or keep failing over.
+// the Markhor pool Home / Semrush Pool jobs so they cannot re-seed.
 func removeMarkhorFromRecloudPool(db *sql.DB) {
 	if db == nil {
 		return
@@ -1648,16 +1648,23 @@ func removeMarkhorFromRecloudPool(db *sql.DB) {
 		WHERE LOWER(COALESCE(upstream_url,'')) LIKE '%markhorseotool.com%'
 		   OR COALESCE(pool_group,'') = ?`, markhorRecloudPoolGroup)
 	if err != nil {
-		log.Printf("[automation] remove markhor pool slots: %v", err)
+		msg := strings.ToLower(err.Error())
+		if !strings.Contains(msg, "no such table") && !strings.Contains(msg, "doesn't exist") {
+			log.Printf("[automation] remove markhor pool slots: %v", err)
+		}
 	} else if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("[automation] removed %d Markhor recloud pool slot(s)", n)
 	}
+	wid := recloudPoolWebsiteID(db)
 	if res, err := db.Exec(`UPDATE automation_jobs
-		SET enabled=0, run_requested=0, queued_cause='', running=0, run_cause='', updated_at=?
-		WHERE provider='markhor' AND enabled=1`, now); err != nil {
-		log.Printf("[automation] disable markhor jobs: %v", err)
+		SET enabled=0, run_requested=0, queued_cause='', updated_at=?
+		WHERE provider='markhor' AND enabled=1 AND (
+			LOWER(TRIM(name)) IN ('markhor home', 'markhor semrush pool')
+			OR (? > 0 AND target_website_id = ?)
+		)`, now, wid, wid); err != nil {
+		log.Printf("[automation] disable markhor pool jobs: %v", err)
 	} else if n, _ := res.RowsAffected(); n > 0 {
-		log.Printf("[automation] disabled %d Markhor automation job(s)", n)
+		log.Printf("[automation] disabled %d Markhor pool automation job(s)", n)
 	}
 }
 

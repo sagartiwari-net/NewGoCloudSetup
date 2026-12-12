@@ -128,8 +128,10 @@ DELETE FROM recloud_pool_slots
 WHERE website_id=${WID}
   AND (LOWER(COALESCE(upstream_url,'')) LIKE '%markhorseotool.com%' OR COALESCE(pool_group,'')='markhor_semrush');
 UPDATE automation_jobs
-SET enabled=0, run_requested=0, queued_cause='', running=0, run_cause='', updated_at=UTC_TIMESTAMP()
-WHERE provider='markhor' AND enabled=1;
+SET enabled=0, run_requested=0, queued_cause='', updated_at=UTC_TIMESTAMP()
+WHERE provider='markhor' AND enabled=1
+  AND (LOWER(TRIM(name)) IN ('markhor home','markhor semrush pool')
+       OR target_website_id=${WID});
 "
 
 echo "== rebuild/restart panel-api so ensure* seeds all Server URLs =="
