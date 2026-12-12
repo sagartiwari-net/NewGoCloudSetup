@@ -31,8 +31,6 @@ if [[ ! -f "${CREDS_ENV}" ]]; then
 # Recloud pool automation portal logins (edit then re-run seed script)
 export SEOSHOPE_USER='sanatanvaani'
 export SEOSHOPE_PASS='sanatanvaani'
-export MARKHOR_USER='gebilalge73'
-export MARKHOR_PASS='gebilalge73'
 export NOX_USER='gebilalge73'
 export NOX_PASS='Best@73786'
 export AZAD_USER='uzairejaz.seo@gmail.com'
@@ -120,10 +118,19 @@ upsert_cred() {
 }
 
 upsert_cred "Seoshope Main" "seoshope" "${SEOSHOPE_USER}" "${SEOSHOPE_PASS}"
-upsert_cred "Markhor Main" "markhor" "${MARKHOR_USER}" "${MARKHOR_PASS}"
 upsert_cred "NoxTools Main" "noxtools" "${NOX_USER}" "${NOX_PASS}"
 upsert_cred "Azad Main" "azad" "${AZAD_USER}" "${AZAD_PASS}"
 upsert_cred "Amz Tools Consultant" "amztoolsconsultant" "${AMZ_USER}" "${AMZ_PASS}"
+
+echo "== remove Markhor from recloud pool (slots + disable jobs) =="
+"${MYSQL[@]}" -e "
+DELETE FROM recloud_pool_slots
+WHERE website_id=${WID}
+  AND (LOWER(COALESCE(upstream_url,'')) LIKE '%markhorseotool.com%' OR COALESCE(pool_group,'')='markhor_semrush');
+UPDATE automation_jobs
+SET enabled=0, run_requested=0, queued_cause='', running=0, run_cause='', updated_at=UTC_TIMESTAMP()
+WHERE provider='markhor' AND enabled=1;
+"
 
 echo "== rebuild/restart panel-api so ensure* seeds all Server URLs =="
 "${ROOT}/deploy/build-panel.sh"
@@ -193,9 +200,9 @@ UPDATE automation_jobs
 SET running=0, run_cause='', run_requested=1, queued_cause='seed', updated_at=UTC_TIMESTAMP()
 WHERE enabled=1
   AND COALESCE(job_kind,'tool') IN ('session','tool')
-  AND provider IN ('seoshope','markhor','noxtools','azad','amztoolsconsultant')
+  AND provider IN ('seoshope','noxtools','azad','amztoolsconsultant')
   AND (COALESCE(job_kind,'tool')='session' OR target_website_id=${WID});
-SELECT id, name, provider, job_kind, run_requested, queued_cause, last_result FROM automation_jobs
+SELECT id, name, provider, job_kind, enabled, run_requested, queued_cause, last_result FROM automation_jobs
 WHERE provider IN ('seoshope','markhor','noxtools','azad','amztoolsconsultant')
 ORDER BY provider, job_kind, id;
 "
