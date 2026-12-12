@@ -130,8 +130,7 @@ WHERE website_id=${WID}
 UPDATE automation_jobs
 SET enabled=0, run_requested=0, queued_cause='', updated_at=UTC_TIMESTAMP()
 WHERE provider='markhor' AND enabled=1
-  AND (LOWER(TRIM(name)) IN ('markhor home','markhor semrush pool')
-       OR target_website_id=${WID});
+  AND LOWER(TRIM(name)) IN ('markhor home','markhor semrush pool');
 "
 
 echo "== rebuild/restart panel-api so ensure* seeds all Server URLs =="

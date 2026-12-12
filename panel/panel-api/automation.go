@@ -1655,13 +1655,10 @@ func removeMarkhorFromRecloudPool(db *sql.DB) {
 	} else if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("[automation] removed %d Markhor recloud pool slot(s)", n)
 	}
-	wid := recloudPoolWebsiteID(db)
 	if res, err := db.Exec(`UPDATE automation_jobs
 		SET enabled=0, run_requested=0, queued_cause='', updated_at=?
-		WHERE provider='markhor' AND enabled=1 AND (
-			LOWER(TRIM(name)) IN ('markhor home', 'markhor semrush pool')
-			OR (? > 0 AND target_website_id = ?)
-		)`, now, wid, wid); err != nil {
+		WHERE provider='markhor' AND enabled=1
+		  AND LOWER(TRIM(name)) IN ('markhor home', 'markhor semrush pool')`, now); err != nil {
 		log.Printf("[automation] disable markhor pool jobs: %v", err)
 	} else if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("[automation] disabled %d Markhor pool automation job(s)", n)
