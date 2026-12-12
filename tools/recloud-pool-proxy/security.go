@@ -193,6 +193,9 @@ func (g *accessGate) handleAccess(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   maxAge,
 	})
+	// Fresh access handoff: clear prior server pick so RR starts clean until they choose again.
+	http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: "", Path: "/", HttpOnly: true, MaxAge: -1, Secure: secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "rcp_sticky", Value: "", Path: "/", HttpOnly: true, MaxAge: -1, Secure: secure, SameSite: http.SameSiteLaxMode})
 	log.Printf("[RCP-SEC] /access granted user=%s ip=%s fp=%s maxAge=%ds", user, ip, fp, maxAge)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

@@ -107,7 +107,8 @@ CREATE TABLE IF NOT EXISTS live_sessions (
   fingerprint TEXT NOT NULL DEFAULT '',
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  assigned_account_id INTEGER NOT NULL DEFAULT 0
+  assigned_account_id INTEGER NOT NULL DEFAULT 0,
+  assigned_slot_label TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS usage_events (

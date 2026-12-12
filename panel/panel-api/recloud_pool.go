@@ -44,6 +44,7 @@ func ensureRecloudPoolTable(db *sql.DB, isMySQL bool) {
 		_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN cooldown_until VARCHAR(64) NOT NULL DEFAULT ''`)
 		_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_group VARCHAR(64) NOT NULL DEFAULT ''`)
 		_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_source_id INT NOT NULL DEFAULT 0`)
+		_, _ = db.Exec(`ALTER TABLE live_sessions ADD COLUMN assigned_slot_label VARCHAR(120) NOT NULL DEFAULT ''`)
 		return
 	}
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS recloud_pool_slots (
@@ -66,6 +67,7 @@ func ensureRecloudPoolTable(db *sql.DB, isMySQL bool) {
 	_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN cooldown_until TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_group TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE recloud_pool_slots ADD COLUMN pool_source_id INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE live_sessions ADD COLUMN assigned_slot_label TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_rcp_site_status ON recloud_pool_slots(website_id, status)`)
 }
 
@@ -394,6 +396,75 @@ func (s *server) internalRecloudPoolSlots(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "website_id": wid, "slots": slots})
+}
+
+// internalRecloudPoolSlot returns one slot by id even when status is cooldown/down,
+// so a user who manually picked that server can keep using it until they log out.
+func (s *server) internalRecloudPoolSlot(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("id")))
+	if id <= 0 {
+		writeErr(w, 400, "id required")
+		return
+	}
+	var label, upURL, cookie, proxy, status string
+	var jobID, activeUsers int
+	err := s.db.QueryRow(`SELECT label, upstream_url, cookie, proxy, automation_job_id, status, active_users
+		FROM recloud_pool_slots WHERE id=?`, id).
+		Scan(&label, &upURL, &cookie, &proxy, &jobID, &status, &activeUsers)
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": "slot not found"})
+		return
+	}
+	if strings.TrimSpace(cookie) == "" {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": "slot has no cookie"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true,
+		"slot": map[string]any{
+			"id":                id,
+			"label":             label,
+			"upstream_url":      upURL,
+			"cookie":            cookie,
+			"proxy":             proxy,
+			"automation_job_id": jobID,
+			"status":            status,
+			"active_users":      activeUsers,
+		},
+	})
+}
+
+func (s *server) internalRecloudPoolBindSessionSlot(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SessionToken string `json:"session_token"`
+		SlotID       int    `json:"slot_id"`
+		Label        string `json:"label"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	tok := strings.TrimSpace(body.SessionToken)
+	label := strings.TrimSpace(body.Label)
+	if tok == "" {
+		writeErr(w, 400, "session_token required")
+		return
+	}
+	if label == "" && body.SlotID > 0 {
+		_ = s.db.QueryRow(`SELECT label FROM recloud_pool_slots WHERE id=?`, body.SlotID).Scan(&label)
+		label = strings.TrimSpace(label)
+	}
+	if label == "" {
+		writeErr(w, 400, "label or slot_id required")
+		return
+	}
+	res, err := s.db.Exec(`UPDATE live_sessions SET assigned_slot_label=? WHERE session_token=?`, label, tok)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	n, _ := res.RowsAffected()
+	writeJSON(w, 200, map[string]any{"ok": true, "updated": n > 0, "label": label})
 }
 
 func (s *server) internalRecloudPoolFailover(w http.ResponseWriter, r *http.Request) {

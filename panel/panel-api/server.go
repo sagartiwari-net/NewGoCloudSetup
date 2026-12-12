@@ -120,7 +120,9 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/recloud-pool/{id}/cookie", s.getRecloudPoolSlotCookie)
 	mux.HandleFunc("DELETE /api/recloud-pool/{id}", s.deleteRecloudPoolSlot)
 	mux.HandleFunc("GET /api/internal/recloud-pool/slots", s.internalRecloudPoolSlots)
+	mux.HandleFunc("GET /api/internal/recloud-pool/slot", s.internalRecloudPoolSlot)
 	mux.HandleFunc("POST /api/internal/recloud-pool/failover", s.internalRecloudPoolFailover)
+	mux.HandleFunc("POST /api/internal/recloud-pool/bind-session-slot", s.internalRecloudPoolBindSessionSlot)
 	mux.HandleFunc("GET /api/semrush-official-pool", s.listSemrushOfficialPool)
 	mux.HandleFunc("POST /api/semrush-official-pool", s.saveSemrushOfficialSlot)
 	mux.HandleFunc("GET /api/semrush-official-pool/config", s.getSemrushOfficialConfig)
@@ -494,7 +496,8 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 	hitArgs := append([]any{today}, useArgs...)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM usage_events WHERE timestamp >= ? AND `+useScope, hitArgs...).Scan(&hits)
 	liveArgs = append([]any{now}, liveArgs...)
-	rows, err := s.db.Query(`SELECT s.username, s.website_id, w.name, s.client_ip, s.created_at, s.expires_at, COALESCE(a.name,'Auto')
+	rows, err := s.db.Query(`SELECT s.username, s.website_id, w.name, s.client_ip, s.created_at, s.expires_at,
+		COALESCE(NULLIF(TRIM(s.assigned_slot_label),''), NULLIF(a.name,''), 'Auto')
 		FROM live_sessions s JOIN websites w ON w.id=s.website_id LEFT JOIN accounts a ON a.id=s.assigned_account_id
 		WHERE s.expires_at > ? AND `+liveScope+` ORDER BY s.id DESC LIMIT 8`, liveArgs...)
 	users := []any{}
@@ -504,6 +507,9 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 			var websiteID int
 			var username, website, ip, created, expires, account string
 			if rows.Scan(&username, &websiteID, &website, &ip, &created, &expires, &account) == nil {
+				if strings.TrimSpace(account) == "" {
+					account = "Auto"
+				}
 				users = append(users, map[string]any{
 					"username": username, "website_id": websiteID, "website_name": website, "client_ip": ip,
 					"created_at": created, "expires_at": expires, "assigned_account_name": account,

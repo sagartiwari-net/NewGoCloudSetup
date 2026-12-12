@@ -85,7 +85,48 @@ func (sm *slotManager) refresh(host string, force bool) ([]poolSlot, error) {
 	return res.Slots, nil
 }
 
-func (sm *slotManager) pickSlot(host string, preferredID int) (poolSlot, []poolSlot, error) {
+func (sm *slotManager) fetchSlotByID(id int) (poolSlot, error) {
+	if id <= 0 {
+		return poolSlot{}, fmt.Errorf("invalid slot id")
+	}
+	resp, err := sm.client.Get(sm.panelURL + "/api/internal/recloud-pool/slot?id=" + strconv.Itoa(id))
+	if err != nil {
+		return poolSlot{}, err
+	}
+	defer resp.Body.Close()
+	var res struct {
+		OK    bool     `json:"ok"`
+		Slot  poolSlot `json:"slot"`
+		Error string   `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return poolSlot{}, err
+	}
+	if !res.OK || res.Slot.ID == 0 {
+		return poolSlot{}, fmt.Errorf("slot unavailable: %s", res.Error)
+	}
+	return res.Slot, nil
+}
+
+func (sm *slotManager) bindSessionSlot(sessionToken string, slot poolSlot) {
+	tok := strings.TrimSpace(sessionToken)
+	if tok == "" || slot.ID <= 0 || strings.TrimSpace(slot.Label) == "" {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"session_token": tok,
+		"slot_id":       slot.ID,
+		"label":         slot.Label,
+	})
+	resp, err := sm.client.Post(sm.panelURL+"/api/internal/recloud-pool/bind-session-slot", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}
+
+func (sm *slotManager) pickSlot(host string, preferredID int, forcePreferred bool) (poolSlot, []poolSlot, error) {
 	slots, err := sm.refresh(host, false)
 	if err != nil || len(slots) == 0 {
 		slots, err = sm.refresh(host, true)
@@ -102,12 +143,41 @@ func (sm *slotManager) pickSlot(host string, preferredID int) (poolSlot, []poolS
 				return s, slots, nil
 			}
 		}
+		// Manual pick: keep serving that slot even while it is cooled for new RR users.
+		if forcePreferred {
+			if sticky, serr := sm.fetchSlotByID(preferredID); serr == nil && sticky.ID == preferredID {
+				return sticky, slots, nil
+			}
+		}
 	}
 	sm.mu.Lock()
 	idx := sm.rr % len(slots)
 	sm.rr++
 	sm.mu.Unlock()
 	return slots[idx], slots, nil
+}
+
+func sessionTokenFromRequest(r *http.Request) string {
+	if c, err := r.Cookie("rcp_session"); err == nil {
+		return strings.TrimSpace(c.Value)
+	}
+	return ""
+}
+
+func isManualSticky(r *http.Request) bool {
+	c, err := r.Cookie("rcp_sticky")
+	return err == nil && strings.TrimSpace(c.Value) == "1"
+}
+
+func setSlotCookies(w http.ResponseWriter, slotID int, manualSticky bool) {
+	http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(slotID), Path: "/", HttpOnly: true, MaxAge: 86400})
+	if manualSticky {
+		http.SetCookie(w, &http.Cookie{Name: "rcp_sticky", Value: "1", Path: "/", HttpOnly: true, MaxAge: 86400})
+	}
+}
+
+func clearStickyCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "rcp_sticky", Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
 }
 
 func (sm *slotManager) failover(host string, failedID int, kind, reason string) (poolSlot, error) {
@@ -512,6 +582,7 @@ func main() {
 		if c, err := r.Cookie("rcp_slot"); err == nil {
 			prefID, _ = strconv.Atoi(strings.TrimSpace(c.Value))
 		}
+		manualSticky := isManualSticky(r)
 
 		if r.URL.Path == "/access" || strings.HasPrefix(r.URL.Path, "/access/") {
 			gate.handleAccess(w, r)
@@ -568,7 +639,7 @@ func main() {
 		}
 
 		if r.URL.Path == "/__rcp_status" {
-			cur, slots, err := sm.pickSlot(r.Host, prefID)
+			cur, slots, err := sm.pickSlot(r.Host, prefID, manualSticky)
 			w.Header().Set("Content-Type", "application/json")
 			if err != nil {
 				w.WriteHeader(503)
@@ -579,6 +650,7 @@ func main() {
 			for _, s := range slots {
 				pubSlots = append(pubSlots, map[string]any{"id": s.ID, "label": s.Label})
 			}
+			go sm.bindSessionSlot(sessionTokenFromRequest(r), cur)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":            true,
 				"current_id":    cur.ID,
@@ -597,7 +669,9 @@ func main() {
 			if prefID > 0 {
 				log.Printf("[RCP] slot=%d reported SPA logged-out (%s) -> 10m cooldown", prefID, body.Reason)
 				if next, ferr := sm.failover(r.Host, prefID, "upstream_logged_out", body.Reason); ferr == nil {
-					http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+					clearStickyCookie(w)
+					setSlotCookies(w, next.ID, false)
+					go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
 					_ = json.NewEncoder(w).Encode(map[string]any{"switched": true, "slot_id": next.ID, "label": next.Label})
 					return
 				}
@@ -612,15 +686,17 @@ func main() {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			w.Header().Set("Content-Type", "application/json")
-			target, _, err := sm.pickSlot(r.Host, body.SlotID)
+			target, _, err := sm.pickSlot(r.Host, body.SlotID, true)
 			if err != nil || target.ID != body.SlotID {
-				// Requested slot is no longer healthy; pick next healthy
-				next, _, nerr := sm.pickSlot(r.Host, 0)
+				// Requested slot is no longer usable; pick next healthy (auto — not a manual stick)
+				next, _, nerr := sm.pickSlot(r.Host, 0, false)
 				if nerr != nil {
 					_ = json.NewEncoder(w).Encode(map[string]any{"switched": false, "error": "Account problem — no healthy server available"})
 					return
 				}
-				http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+				clearStickyCookie(w)
+				setSlotCookies(w, next.ID, false)
+				go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
 				_ = json.NewEncoder(w).Encode(map[string]any{"switched": true, "slot_id": next.ID, "warning": "Account problem — switched to " + next.Label})
 				return
 			}
@@ -677,12 +753,15 @@ func main() {
 					_ = json.NewEncoder(w).Encode(map[string]any{"switched": false, "error": "Account problem on " + target.Label})
 					return
 				}
-				http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+				clearStickyCookie(w)
+				setSlotCookies(w, next.ID, false)
+				go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
 				_ = json.NewEncoder(w).Encode(map[string]any{"switched": true, "slot_id": next.ID, "warning": "Account problem on " + target.Label + " — switched to " + next.Label})
 				return
 			}
 			log.Printf("[RCP] switch ok slot=%d (%s)", target.ID, target.Label)
-			http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(target.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+			setSlotCookies(w, target.ID, true)
+			go sm.bindSessionSlot(sessionTokenFromRequest(r), target)
 			_ = json.NewEncoder(w).Encode(map[string]any{"switched": true, "slot_id": target.ID, "label": target.Label})
 			return
 		}
@@ -706,7 +785,7 @@ func main() {
 		var resp *http.Response
 		var slot poolSlot
 		var slotErr error
-		slot, _, slotErr = sm.pickSlot(r.Host, prefID)
+		slot, _, slotErr = sm.pickSlot(r.Host, prefID, manualSticky)
 		if slotErr != nil {
 			writeSimplePage(w, http.StatusServiceUnavailable, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 			return
@@ -766,6 +845,8 @@ func main() {
 				writeSimplePage(w, http.StatusServiceUnavailable, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 				return
 			}
+			clearStickyCookie(w)
+			manualSticky = false
 			slot = next
 		}
 		if resp == nil {
@@ -774,10 +855,11 @@ func main() {
 		}
 		defer resp.Body.Close()
 
-		// Persist sticky slot cookie
+		// Persist slot cookie (manual sticky only if user already chose via switcher)
 		if prefID != slot.ID {
-			http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(slot.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+			setSlotCookies(w, slot.ID, manualSticky)
 		}
+		go sm.bindSessionSlot(sessionTokenFromRequest(r), slot)
 
 		scheme := "http"
 		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
@@ -859,9 +941,12 @@ func main() {
 							slot = fresh
 							rawHTML = raw2
 							resp = retryResp
-							http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(slot.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+							setSlotCookies(w, slot.ID, manualSticky)
+							go sm.bindSessionSlot(sessionTokenFromRequest(r), slot)
 						} else if next, ferr := sm.failover(r.Host, slot.ID, "provider_expired", "markhor_recover_failed"); ferr == nil {
-							http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+							clearStickyCookie(w)
+							setSlotCookies(w, next.ID, false)
+							go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
 							http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
 							return
 						} else {
@@ -877,18 +962,31 @@ func main() {
 					_, _ = w.Write(rawHTML)
 					return
 				} else if busy, busyReason := isSemrushServerBusyHTML(rawHTML); busy {
-					log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> cooldown (no automation)", slot.ID, slot.Label, busyReason)
-					if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", busyReason); ferr == nil {
-						http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
-						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+					if manualSticky {
+						// User picked this server — cool family for new RR traffic, but do not yank them.
+						log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> stick manual pick (cooldown for others)", slot.ID, slot.Label, busyReason)
+						go func(host string, id int, reason string) {
+							_, _ = sm.failover(host, id, "upstream_logged_out", reason)
+						}(r.Host, slot.ID, busyReason)
+						// Fall through: show busy page with switcher so they can pick another.
+					} else {
+						log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> cooldown (no automation)", slot.ID, slot.Label, busyReason)
+						if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", busyReason); ferr == nil {
+							clearStickyCookie(w)
+							setSlotCookies(w, next.ID, false)
+							go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
+							http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+							return
+						}
+						writeSimplePage(w, http.StatusServiceUnavailable, "Server Busy", "Please try with another server — switching…")
 						return
 					}
-					writeSimplePage(w, http.StatusServiceUnavailable, "Server Busy", "Please try with another server — switching…")
-					return
 				} else if badBody, bReason := isLoggedOutBody(rawHTML); badBody {
 					log.Printf("[RCP] slot=%d (%s) provider session expired (%s) -> auto-failover", slot.ID, slot.Label, bReason)
 					if next, ferr := sm.failover(r.Host, slot.ID, "provider_expired", bReason); ferr == nil {
-						http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+						clearStickyCookie(w)
+						setSlotCookies(w, next.ID, false)
+						go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
 						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
 						return
 					}
@@ -897,7 +995,9 @@ func main() {
 				} else if guest, gReason := isSemrushLoggedOutHTML(rawHTML); guest {
 					log.Printf("[RCP] slot=%d (%s) upstream Semrush logged out (%s) -> cooldown (no automation)", slot.ID, slot.Label, gReason)
 					if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", gReason); ferr == nil {
-						http.SetCookie(w, &http.Cookie{Name: "rcp_slot", Value: strconv.Itoa(next.ID), Path: "/", HttpOnly: true, MaxAge: 86400})
+						clearStickyCookie(w)
+						setSlotCookies(w, next.ID, false)
+						go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
 						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
 						return
 					}
