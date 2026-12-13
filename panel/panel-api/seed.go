@@ -428,6 +428,83 @@ func ensureToolWalySites(db *sql.DB) {
 	}
 }
 
+// PrideSeoTools (Tanveer) Semrush Pro shares smrspro :5341 (auto_pool).
+// Cookie + email via Account Pool. RankyTools sync is NOT seeded for this site.
+func ensurePrideSeoToolsSmrsPro(db *sql.DB) {
+	const (
+		toolName = "Semrush"
+		name     = "Tanveer Semrush Pro"
+		domain   = "smrspro.prideseotools.com"
+		owner    = "smrspro.upays.in"
+		slug     = "pdsmrspro"
+		secret   = "secret_smrspro_prideseotools_com"
+		product  = `["5"]`
+		kind     = "auto_pool"
+	)
+	fallbackLimits := `{"credits":50,"per_min_limit":10}`
+	var toolID int64
+	if db.QueryRow(`SELECT id FROM tools WHERE name=?`, toolName).Scan(&toolID) != nil || toolID <= 0 {
+		log.Printf("PrideSeoTools Semrush Pro: tool row missing")
+		return
+	}
+	limits := fallbackLimits
+	sessionMinutes := 30
+	_ = db.QueryRow(`SELECT COALESCE(NULLIF(TRIM(default_limits_json), ''), ?), COALESCE(session_duration, 30) FROM websites WHERE lower(trim(domain))=lower(trim(?))`, fallbackLimits, owner).
+		Scan(&limits, &sessionMinutes)
+	if strings.TrimSpace(limits) == "" || limits == "{}" {
+		limits = fallbackLimits
+	}
+	if sessionMinutes < 1 {
+		sessionMinutes = 30
+	}
+	var websiteID int64
+	err := db.QueryRow(`SELECT id FROM websites WHERE lower(trim(domain))=lower(trim(?))`, domain).Scan(&websiteID)
+	if err != nil {
+		var taken int
+		if db.QueryRow(`SELECT id FROM websites WHERE lower(access_slug)=?`, slug).Scan(&taken) == nil {
+			log.Printf("PrideSeoTools Semrush Pro: button name %s already used by website %d", slug, taken)
+			return
+		}
+		res, insErr := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, kind, upstream_url, access_slug)
+			VALUES (?,?,?,?,?,?,1,?,?,?)`, toolID, name, domain, secret, sessionMinutes, limits, kind, "", slug)
+		if insErr != nil {
+			log.Printf("PrideSeoTools Semrush Pro website: %v", insErr)
+			return
+		}
+		websiteID, _ = res.LastInsertId()
+		_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, name, product)
+		log.Printf("added %s website %d at %s (kind=%s)", name, websiteID, domain, kind)
+	} else {
+		_, _ = db.Exec(`UPDATE websites SET name=?, access_slug=?, kind=? WHERE id=?`, name, slug, kind, websiteID)
+		var productID int64
+		if db.QueryRow(`SELECT id FROM products WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&productID) != nil || productID <= 0 {
+			_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, name, product)
+		} else {
+			_, _ = db.Exec(`UPDATE products SET product_name=?, product_ids_json=? WHERE id=?`, name, product, productID)
+		}
+	}
+	var opID int64
+	if db.QueryRow(`SELECT id FROM operators WHERE username=?`, "Tanveer").Scan(&opID) != nil || opID <= 0 {
+		log.Printf("PrideSeoTools Semrush Pro: reseller Tanveer missing; website not assigned")
+		return
+	}
+	_, _ = db.Exec(`INSERT IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
+	var destIDs []int
+	rows, err := db.Query(`SELECT id FROM telegram_destinations WHERE reseller_id=? AND enabled=1`, opID)
+	if err == nil {
+		for rows.Next() {
+			var id int
+			if rows.Scan(&id) == nil {
+				destIDs = append(destIDs, id)
+			}
+		}
+		rows.Close()
+	}
+	if len(destIDs) > 0 {
+		attachRoute(db, int(websiteID), destIDs)
+	}
+}
+
 // PrideSeoTools (Tanveer) Ahrefs shares the Ahrefs process. Button name pdrefs.
 func ensurePrideSeoToolsAhrefs(db *sql.DB) {
 	const domain = "refs.prideseotools.com"

@@ -24,7 +24,7 @@ Ek tool = ek port. Reseller ka host usi port pe reverse-proxy hota hai; panel me
 | **A. Friend wildcard / one vhost** | Poora domain `*.friend.com` isi box pe (SeoGroupBuy) | `deploy/nginx-seogbtools.server.conf` + `deploy/nginx-host-port.map.conf` + SQL |
 | **B. Per-host aaPanel site** | Har subdomain alag site (ToolWaly, T4, AmzPremium) | DNS A → IP, aaPanel Static site → `127.0.0.1:<port>`, SSL LE |
 | **C. Panel seed (auto)** | Panel API start pe rows ensure | `panel/panel-api/seed.go` (`ensureToolWalySites`, `ensureSeoGroupBuyExtraSites`, `ensureAmzPremiumSoftwareSites`, `ensureAmzPremiumExtraSellerAmp`, `ensureT4ToolzAhrefs`) |
-| **D. One-shot SQL** | Pehli baar / seed se pehle live DB | `deploy/add-seogbtools-reseller.sql`, `deploy/add-seogbtools-extra-smrs-cgpt.sql`, `deploy/add-amzpremiumsoftware-reseller.sql`, `deploy/add-amzpremium-extra-selleramp.sql` |
+| **D. One-shot SQL** | Pehli baar / seed se pehle live DB | `deploy/add-seogbtools-reseller.sql`, `deploy/add-seogbtools-extra-smrs-cgpt.sql`, `deploy/add-amzpremiumsoftware-reseller.sql`, `deploy/add-amzpremium-extra-selleramp.sql`, `deploy/add-prideseotools-ahrefs.sql`, `deploy/add-prideseotools-smrspro.sql` |
 
 Nginx map (host → port) hamesha update: `deploy/nginx-host-port.map.conf` → server pe copy → `nginx -t && nginx -s reload`.
 
@@ -187,6 +187,12 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Panel name | URL | Access slug | Port | Shares |
 |------------|-----|-------------|------|--------|
 | Tanveer Ahrefs | `https://refs.prideseotools.com` | `pdrefs` | 5291 | Ahrefs / `refs.upays.in` |
+| Tanveer Semrush Pro | `https://smrspro.prideseotools.com` | `pdsmrspro` | 5341 | Semrush Pro / `smrspro.upays.in` (`auto_pool`) |
+
+**Semrush Pro (Dec 2026):** Method C+D — `deploy/add-prideseotools-smrspro.sql` + `ensurePrideSeoToolsSmrsPro`.  
+Product **`["5"]`**. Kind **`auto_pool`**. Limits: daily `credits` + `per_min_limit` (copy from `smrspro.upays.in`, fallback `50` / `10`).  
+Accounts: panel **Auto-Pool Accounts** pe email+password / cookie — **RankyTools sync mat chalao** is website pe.  
+Map: `smrspro.prideseotools.com` → `5341`. Naya aaPanel site nahi — wildcard `*.prideseotools.com` already.
 
 **Method A scale (kal naya tool = no new aaPanel site):**
 
