@@ -191,8 +191,10 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 
 **Semrush Pro (Dec 2026):** Method C+D — `deploy/add-prideseotools-smrspro.sql` + `ensurePrideSeoToolsSmrsPro`.  
 Product **`["5"]`**. Kind **`auto_pool`**. Limits: daily `credits` + `per_min_limit` (copy from `smrspro.upays.in`, fallback `50` / `10`).  
-Accounts: panel **Auto-Pool Accounts** pe email+password / cookie — **RankyTools sync mat chalao** is website pe.  
-Map: `smrspro.prideseotools.com` → `5341`. Naya aaPanel site nahi — wildcard `*.prideseotools.com` already.
+Accounts: panel **Mapped Accounts** / **Official Pool** / **Auto-Pool Accounts** for **Tanveer Semrush Pro only** — **RankyTools sync mat chalao** is website pe.  
+`:5341` is **host-isolated** (`Host` → `websites.id`). Empty Tanveer pool = unavailable — **owner `smrspro.upays.in` cookies are never shared**.  
+Map: `smrspro.prideseotools.com` → `5341`. Naya aaPanel site nahi — wildcard `*.prideseotools.com` already.  
+Deploy isolation fix: `./deploy/push-semrush-pro.sh` (builds `tools/semrush-official-pool`).
 
 **Method A scale (kal naya tool = no new aaPanel site):**
 

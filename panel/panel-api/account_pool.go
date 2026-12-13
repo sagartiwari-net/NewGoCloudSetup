@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -790,7 +791,8 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		}, attempts, nil
 	}
 	go s.notifyPoolStatus(websiteID, "exhausted", "", "", "No working standby accounts left")
-	return poolActiveAccount{}, attempts, fmt.Errorf("no working standby semrush accounts left for website_id=%d", websiteID)
+	log.Printf("[account-pool] exhausted website_id=%d", websiteID)
+	return poolActiveAccount{}, attempts, fmt.Errorf("no working standby semrush accounts left")
 }
 
 func (s *server) autoWakeAccountPool(websiteID int) {
@@ -957,6 +959,42 @@ func (s *server) switchAccountPool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "account": acc, "attempts": attempts})
 }
 
+// activeMappedSemrushAccount uses Mapped Accounts cookies when Auto-Pool is empty.
+// Same isolation rule: only this website_id — never another reseller/owner.
+func (s *server) activeMappedSemrushAccount(websiteID int) (poolActiveAccount, bool) {
+	if websiteID <= 0 {
+		return poolActiveAccount{}, false
+	}
+	var aid int
+	var name, rawCookie, proxy string
+	err := s.db.QueryRow(`SELECT a.id, a.name, COALESCE(a.cookie,''), COALESCE(NULLIF(a.proxy,''), COALESCE(p.endpoint,''))
+		FROM accounts a LEFT JOIN proxies p ON p.id = a.proxy_id
+		WHERE a.website_id=? AND LOWER(a.status)='active' AND LENGTH(COALESCE(a.cookie,''))>10
+		  AND COALESCE(a.description,'') NOT LIKE 'Active: %'
+		ORDER BY a.id ASC LIMIT 1`, websiteID).
+		Scan(&aid, &name, &rawCookie, &proxy)
+	if err != nil {
+		return poolActiveAccount{}, false
+	}
+	norm := normalizeCookieInput(rawCookie)
+	if len(norm) < 10 {
+		return poolActiveAccount{}, false
+	}
+	email := strings.TrimSpace(name)
+	if email == "" {
+		email = "mapped-account"
+	}
+	return poolActiveAccount{
+		ID:        1000000 + aid,
+		WebsiteID: websiteID,
+		ToolName:  "semrush",
+		Email:     email,
+		Cookie:    norm,
+		Proxy:     proxy,
+		Status:    "active",
+	}, true
+}
+
 func (s *server) internalPoolActive(w http.ResponseWriter, r *http.Request) {
 	wid, _ := strconv.Atoi(r.URL.Query().Get("website_id"))
 	wid = s.resolvePoolWebsiteID(wid, r.URL.Query().Get("host"))
@@ -974,9 +1012,15 @@ func (s *server) internalPoolActive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "account": cur})
 		return
 	}
+	// Mapped Accounts cookie (panel UI) — operators often paste here for reseller sites.
+	if mapped, ok := s.activeMappedSemrushAccount(wid); ok {
+		writeJSON(w, 200, map[string]any{"ok": true, "account": mapped, "source": "mapped_account"})
+		return
+	}
 	acc, attempts, aerr := s.activateNextSemrushPool(wid, 0, "", "initial_activate")
 	if aerr != nil {
-		writeJSON(w, 503, map[string]any{"ok": false, "error": aerr.Error(), "attempts": attempts})
+		log.Printf("[account-pool] active failed website_id=%d: %v attempts=%v", wid, aerr, attempts)
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "no active semrush account configured"})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "account": acc, "attempts": attempts})
@@ -1004,7 +1048,12 @@ func (s *server) internalPoolFailover(w http.ResponseWriter, r *http.Request) {
 	}
 	acc, attempts, err := s.activateNextSemrushPool(wid, body.FailedAccountID, body.MarkStatus, body.Reason)
 	if err != nil {
-		writeJSON(w, 503, map[string]any{"ok": false, "error": err.Error(), "attempts": attempts})
+		if mapped, ok := s.activeMappedSemrushAccount(wid); ok && mapped.ID != body.FailedAccountID {
+			writeJSON(w, 200, map[string]any{"ok": true, "account": mapped, "source": "mapped_account", "attempts": attempts})
+			return
+		}
+		log.Printf("[account-pool] failover exhausted website_id=%d: %v", wid, err)
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "no active semrush account configured", "attempts": attempts})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "account": acc, "attempts": attempts})

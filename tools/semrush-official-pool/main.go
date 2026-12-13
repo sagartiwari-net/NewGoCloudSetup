@@ -61,7 +61,7 @@ func computeDeviceFP(cookieStr string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func activateSlotSession(rt *slotRuntime) bool {
+func activateSlotSession(st *siteState, rt *slotRuntime) bool {
 	if rt == nil || rt.deviceFP == "" {
 		return false
 	}
@@ -88,9 +88,11 @@ func activateSlotSession(rt *slotRuntime) bool {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
-		state.mu.Lock()
-		rt.activatedAt = time.Now()
-		state.mu.Unlock()
+		if st != nil {
+			st.setActivated(rt)
+		} else {
+			rt.activatedAt = time.Now()
+		}
 		log.Printf("[SMO] ✅ activated slot=%d (status=%d)", rt.slot.ID, resp.StatusCode)
 		return true
 	}
@@ -98,19 +100,11 @@ func activateSlotSession(rt *slotRuntime) bool {
 	return false
 }
 
-type poolState struct {
-	mu      sync.RWMutex
-	slots   []*slotRuntime
-	byID    map[int]*slotRuntime
-	lastErr string
-}
-
 var (
-	state = &poolState{byID: map[int]*slotRuntime{}}
+	hub *poolHub
 
 	panelAPIURL    string
 	panelAPISecret string
-	websiteID      int
 	listenAddr     string
 	gate           *accessGate
 
@@ -242,78 +236,8 @@ func sanitizeSlotCookie(raw string) string {
 	return clean(s)
 }
 
-func refreshSlotsFromPanel() {
-	endpoint := fmt.Sprintf("%s/api/internal/semrush-official-pool/slots?website_id=%d", strings.TrimRight(panelAPIURL, "/"), websiteID)
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return
-	}
-	if panelAPISecret != "" {
-		req.Header.Set("X-Panel-Secret", panelAPISecret)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		state.mu.Lock()
-		state.lastErr = err.Error()
-		state.mu.Unlock()
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		state.mu.Lock()
-		state.lastErr = fmt.Sprintf("panel status %d", resp.StatusCode)
-		state.mu.Unlock()
-		return
-	}
-	var payload struct {
-		Slots []poolSlot `json:"slots"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return
-	}
-
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	nextList := make([]*slotRuntime, 0, len(payload.Slots))
-	nextMap := make(map[int]*slotRuntime, len(payload.Slots))
-	now := time.Now()
-	for _, s := range payload.Slots {
-		s.Cookie = sanitizeSlotCookie(s.Cookie)
-		if strings.TrimSpace(s.Cookie) == "" {
-			continue
-		}
-		if prev, exists := state.byID[s.ID]; exists {
-			cookieChanged := prev.slot.Cookie != s.Cookie
-			prev.slot = s
-			prev.ssoJWT = extractCookieValue(s.Cookie, "SSO-JWT")
-			prev.deviceFP = computeDeviceFP(s.Cookie)
-			if cookieChanged {
-				prev.downUntil = time.Time{}
-				prev.activatedAt = time.Time{}
-			} else if prev.downUntil.Before(now) {
-				prev.downUntil = time.Time{}
-			}
-			nextList = append(nextList, prev)
-			nextMap[s.ID] = prev
-		} else {
-			rt := &slotRuntime{
-				slot:     s,
-				ssoJWT:   extractCookieValue(s.Cookie, "SSO-JWT"),
-				deviceFP: computeDeviceFP(s.Cookie),
-			}
-			nextList = append(nextList, rt)
-			nextMap[s.ID] = rt
-		}
-	}
-	state.slots = nextList
-	state.byID = nextMap
-	state.lastErr = ""
-}
-
-func notifyPanelFailover(rt *slotRuntime, reason string) {
-	if rt == nil {
+func notifyPanelFailover(websiteID int, rt *slotRuntime, reason string) {
+	if rt == nil || websiteID <= 0 {
 		return
 	}
 	failoverSentMu.Lock()
@@ -324,9 +248,9 @@ func notifyPanelFailover(rt *slotRuntime, reason string) {
 	failoverSentAt[rt.slot.ID] = time.Now()
 	failoverSentMu.Unlock()
 
-	go func(id int, src, why string) {
+	go func(wid, id int, src, why string) {
 		body, _ := json.Marshal(map[string]any{
-			"website_id":  websiteID,
+			"website_id":  wid,
 			"slot_id":     id,
 			"source_type": src,
 			"reason":      why,
@@ -346,47 +270,8 @@ func notifyPanelFailover(rt *slotRuntime, reason string) {
 		if err == nil {
 			resp.Body.Close()
 		}
-		log.Printf("[SMO] reported failover slot=%d source=%s reason=%s", id, src, why)
-	}(rt.slot.ID, rt.slot.SourceType, reason)
-}
-
-func pickSlot(preferredID int, exclude map[int]bool) *slotRuntime {
-	state.mu.RLock()
-	defer state.mu.RUnlock()
-	now := time.Now()
-
-	if preferredID != 0 && !exclude[preferredID] {
-		if rt, ok := state.byID[preferredID]; ok && rt.downUntil.Before(now) {
-			return rt
-		}
-	}
-
-	var best *slotRuntime
-	for _, rt := range state.slots {
-		if exclude[rt.slot.ID] || rt.downUntil.After(now) {
-			continue
-		}
-		if best == nil {
-			best = rt
-			continue
-		}
-		bFlight := atomic.LoadInt64(&best.inFlight)
-		rFlight := atomic.LoadInt64(&rt.inFlight)
-		if rFlight < bFlight || (rFlight == bFlight && atomic.LoadInt64(&rt.totalHits) < atomic.LoadInt64(&best.totalHits)) {
-			best = rt
-		}
-	}
-	return best
-}
-
-func markSlotDown(rt *slotRuntime, reason string) {
-	if rt == nil {
-		return
-	}
-	state.mu.Lock()
-	rt.downUntil = time.Now().Add(45 * time.Second)
-	state.mu.Unlock()
-	notifyPanelFailover(rt, reason)
+		log.Printf("[SMO] reported failover wid=%d slot=%d source=%s reason=%s", wid, id, src, why)
+	}(websiteID, rt.slot.ID, rt.slot.SourceType, reason)
 }
 
 func isLoggedOutRedirect(loc string) (bool, string) {
@@ -649,43 +534,36 @@ func renderUnavailable503(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Refreshing Session…</title><style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#eef3f8;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.card{width:min(440px,100%);background:#fff;border-radius:28px;box-shadow:0 24px 60px rgba(15,23,42,.08);padding:48px 36px 36px;text-align:center}.ring{width:78px;height:78px;margin:0 auto 22px;border-radius:50%;background:conic-gradient(#3b82f6 0 90deg,#e7eef8 90deg 360deg);display:grid;place-items:center;animation:spin 1s linear infinite}.inner{width:64px;height:64px;border-radius:50%;background:#fff}@keyframes spin{to{transform:rotate(360deg)}}h1{font-size:26px;line-height:1.2;font-weight:800;letter-spacing:-.03em;margin-bottom:12px;color:#0f172a}.msg{color:#64748b;font-size:15px;line-height:1.55}.foot{margin-top:18px;color:#94a3b8;font-size:13px}</style><script>setTimeout(function(){location.reload();},4000);</script></head><body><div class="card"><div class="ring"><div class="inner"></div></div><h1>Refreshing Session</h1><p class="msg">All server slots are currently refreshing. This page will automatically reconnect in a few seconds.</p><p class="foot">Please wait a moment</p></div></body></html>`))
 }
 
+func siteForRequest(r *http.Request) (*siteState, error) {
+	host := r.Host
+	if xf := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xf != "" {
+		host = strings.Split(xf, ",")[0]
+	}
+	return hub.forHost(host)
+}
+
 func handleSlotsJSON(w http.ResponseWriter, r *http.Request) {
 	currentID := 0
 	if c, err := r.Cookie("smo_slot"); err == nil {
 		currentID, _ = strconv.Atoi(strings.TrimSpace(c.Value))
 	}
-	state.mu.RLock()
-	defer state.mu.RUnlock()
-	now := time.Now()
-	type pubSlot struct {
-		ID      int    `json:"id"`
-		Name    string `json:"name"`
-		Current bool   `json:"current"`
-	}
-	out := make([]pubSlot, 0, len(state.slots))
-	idx := 1
-	for _, rt := range state.slots {
-		if rt.downUntil.After(now) {
-			continue
-		}
-		out = append(out, pubSlot{
-			ID:      rt.slot.ID,
-			Name:    fmt.Sprintf("Server %d", idx),
-			Current: rt.slot.ID == currentID,
-		})
-		idx++
-	}
+	st, err := siteForRequest(r)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"slots": out})
+	if err != nil || st == nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"slots": []any{}, "error": "website_not_found"})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"website_id": st.websiteID,
+		"slots":      st.publicSlots(currentID),
+	})
 }
 
 func handleSwitchSlot(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("id")))
-	state.mu.RLock()
-	_, ok := state.byID[id]
-	state.mu.RUnlock()
-	if !ok {
+	st, err := siteForRequest(r)
+	if err != nil || st == nil || !st.hasSlot(id) {
 		http.Error(w, "slot not found", http.StatusNotFound)
 		return
 	}
@@ -729,11 +607,16 @@ func decodeCompressedBody(enc string, raw []byte) ([]byte, bool) {
 
 func handleProxy(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/__smo_health" {
-		state.mu.RLock()
-		n := len(state.slots)
-		state.mu.RUnlock()
+		st, err := siteForRequest(r)
+		n := 0
+		wid := 0
+		if err == nil && st != nil {
+			n = st.slotCount()
+			wid = st.websiteID
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"ok":true,"slots":%d}`, n)
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": err == nil, "website_id": wid, "slots": n})
 		return
 	}
 	if r.URL.Path == "/__smo_slots" {
@@ -757,11 +640,11 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		// Respect per-slot show_limit (hides icon only — server-side limits ALWAYS stay enforced!)
 		if c, err := r.Cookie("smo_slot"); err == nil {
 			if sid, err := strconv.Atoi(strings.TrimSpace(c.Value)); err == nil {
-				state.mu.RLock()
-				if rt, ok := state.byID[sid]; ok {
-					showLimit = rt.slot.ShowLimit
+				if st, serr := siteForRequest(r); serr == nil && st != nil {
+					if sl, ok := st.showLimitForSlot(sid); ok {
+						showLimit = sl
+					}
 				}
-				state.mu.RUnlock()
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -781,6 +664,14 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// Enforce signed access session, device fingerprint binding, daily + per-minute limits & analytics
 	if gate != nil && !gate.requireSession(w, r) {
+		return
+	}
+
+	// Host → website isolation: never serve another site's Semrush cookies.
+	st, siteErr := siteForRequest(r)
+	if siteErr != nil || st == nil {
+		log.Printf("[SMO] reject host=%s: %v", r.Host, siteErr)
+		renderUnavailable503(w)
 		return
 	}
 
@@ -812,9 +703,9 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie("smo_slot"); err == nil {
 			preferredID, _ = strconv.Atoi(strings.TrimSpace(c.Value))
 		}
-		if rt := pickSlot(preferredID, map[int]bool{}); rt != nil {
-			if !activateSlotSession(rt) {
-				markSlotDown(rt, "multilogin_page_activate_failed")
+		if rt := st.pickSlot(preferredID, map[int]bool{}); rt != nil {
+			if !activateSlotSession(st, rt) {
+				st.markSlotDown(rt, "multilogin_page_activate_failed")
 			}
 		}
 		dest := r.URL.Query().Get("redirect_to")
@@ -858,7 +749,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	const maxAttempts = 6
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		rt := pickSlot(preferredID, excluded)
+		rt := st.pickSlot(preferredID, excluded)
 		if rt == nil {
 			renderUnavailable503(w)
 			return
@@ -911,11 +802,8 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 					upReq.Header.Set("auth-data-jwt", rt.ssoJWT)
 				}
 			}
-			state.mu.RLock()
-			needsActivate := time.Since(rt.activatedAt) > 5*time.Minute
-			state.mu.RUnlock()
-			if needsActivate {
-				activateSlotSession(rt)
+			if st.needsActivate(rt) {
+				activateSlotSession(st, rt)
 			}
 		}
 
@@ -935,7 +823,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			}
 			excluded[rt.slot.ID] = true
 			if !isCDN {
-				markSlotDown(rt, "network_error:"+err.Error())
+				st.markSlotDown(rt, "network_error:"+err.Error())
 			}
 			continue
 		}
@@ -946,18 +834,18 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			if !isCDN {
 				if strings.Contains(strings.ToLower(loc), "/multilogin") {
 					resp.Body.Close()
-					if activateSlotSession(rt) {
+					if activateSlotSession(st, rt) {
 						// Retry same slot once after activation
 						continue
 					}
 					excluded[rt.slot.ID] = true
-					markSlotDown(rt, "multilogin_activate_failed")
+					st.markSlotDown(rt, "multilogin_activate_failed")
 					continue
 				}
 				if bad, why := isLoggedOutRedirect(loc); bad {
 					resp.Body.Close()
 					excluded[rt.slot.ID] = true
-					markSlotDown(rt, why)
+					st.markSlotDown(rt, why)
 					continue
 				}
 			}
@@ -978,16 +866,16 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			// Never serve "You have too many active sessions" HTML to the browser — activate & retry or failover
 			lowerSample := strings.ToLower(string(bodyBytes))
 			if strings.Contains(lowerSample, "you have too many active sessions") || strings.Contains(lowerSample, "multi-login activity may result") {
-				if activateSlotSession(rt) {
+				if activateSlotSession(st, rt) {
 					continue
 				}
 				excluded[rt.slot.ID] = true
-				markSlotDown(rt, "multilogin_html_wall")
+				st.markSlotDown(rt, "multilogin_html_wall")
 				continue
 			}
 			if bad, why := isLoggedOutBody(resp.StatusCode, rewrittenPath, ct, bodyBytes); bad {
 				excluded[rt.slot.ID] = true
-				markSlotDown(rt, why)
+				st.markSlotDown(rt, why)
 				continue
 			}
 		}
@@ -1068,21 +956,22 @@ func main() {
 	panelAPIURL = envOr("PANEL_API_URL", "http://127.0.0.1:18090")
 	panelAPISecret = envOr("PANEL_API_SECRET", "")
 	listenAddr = envOr("LISTEN_ADDR", "127.0.0.1:8097")
-	websiteID, _ = strconv.Atoi(envOr("WEBSITE_ID", "115"))
-	if websiteID <= 0 {
-		websiteID = 115
+	defaultWid, _ := strconv.Atoi(envOr("WEBSITE_ID", "115"))
+	if defaultWid <= 0 {
+		defaultWid = 115
 	}
+	hub = newPoolHub(defaultWid)
 	gateEnabled := strings.EqualFold(envOr("REQUIRE_ACCESS_GATE", "true"), "true")
 	gate = newAccessGate(panelAPIURL, gateEnabled)
 
 	initCDNCacheDir()
 	startCDNCacheSweep()
-	refreshSlotsFromPanel()
+	hub.refreshWid(defaultWid)
 	go func() {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			refreshSlotsFromPanel()
+			hub.refreshAllKnown()
 		}
 	}()
 
@@ -1091,6 +980,6 @@ func main() {
 		Handler:           http.HandlerFunc(handleProxy),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
-	log.Printf("[SMO] Semrush Official Pool Proxy listening on http://%s (website_id=%d, panel=%s)", listenAddr, websiteID, panelAPIURL)
+	log.Printf("[SMO] Semrush Official Pool Proxy listening on http://%s (default_website_id=%d host-isolated, panel=%s)", listenAddr, defaultWid, panelAPIURL)
 	log.Fatal(srv.ListenAndServe())
 }

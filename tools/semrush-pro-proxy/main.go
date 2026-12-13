@@ -283,15 +283,15 @@ func main() {
 		}
 		if r.URL.Path == "/__pro_health" {
 			acc, err := pc.getActive(r.Host)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
 			if err != nil {
+				log.Printf("[PROXY] __pro_health host=%s: %v", r.Host, err)
 				w.WriteHeader(503)
-				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "no_active_account"})
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok": true, "account_id": acc.ID, "email": acc.Email, "website_id": acc.WebsiteID,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "account_id": acc.ID})
 			return
 		}
 		if !gate.requireSession(w, r) {
@@ -310,7 +310,8 @@ func main() {
 
 		acc, err := pc.getActive(r.Host)
 		if err != nil {
-			writeGatePage(w, http.StatusServiceUnavailable, "Service Unavailable", "No active Semrush pool account available right now: "+err.Error())
+			log.Printf("[PROXY] pool unavailable host=%s: %v", r.Host, err)
+			writeGatePage(w, http.StatusServiceUnavailable, "Service Unavailable", "No active Semrush account is configured for this site right now. Please try again after the operator updates the cookie.")
 			return
 		}
 
