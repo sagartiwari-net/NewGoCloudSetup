@@ -201,6 +201,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!allowed) router.replace("/")
   }, [session, pathname, router])
 
+  useEffect(() => {
+    if (!session) return
+    if (session.role === "master" || session.accountRole === "master") return
+    const onRcp = pathname === "/recloud-pool" || pathname.startsWith("/recloud-pool/")
+    if (!onRcp) return
+    getRecloudPoolAccess()
+      .then((res) => {
+        if (!res.allowed) router.replace("/")
+      })
+      .catch(() => router.replace("/"))
+  }, [session, pathname, router])
+
   if (!ready || !session) {
     const signedOut = ready && !session
     return (
