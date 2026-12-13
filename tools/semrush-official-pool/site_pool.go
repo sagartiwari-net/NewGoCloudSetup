@@ -277,14 +277,14 @@ func (st *siteState) pickSlot(preferredID int, exclude map[int]bool) *slotRuntim
 	return best
 }
 
-func (st *siteState) markSlotDown(rt *slotRuntime, reason string) {
+func (st *siteState) markSlotDown(rt *slotRuntime, reason, panelUser, panelIP string) {
 	if st == nil || rt == nil {
 		return
 	}
 	st.mu.Lock()
 	rt.downUntil = time.Now().Add(45 * time.Second)
 	st.mu.Unlock()
-	notifyPanelFailover(st.websiteID, rt, reason)
+	notifyPanelFailover(st.websiteID, rt, reason, panelUser, panelIP)
 }
 
 func (st *siteState) slotCount() int {

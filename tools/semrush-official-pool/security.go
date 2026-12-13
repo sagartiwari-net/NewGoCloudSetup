@@ -284,6 +284,26 @@ func (g *accessGate) requireSession(w http.ResponseWriter, r *http.Request) bool
 	return g.checkRateLimits(w, r, wid, user, dayUsed, perDay, perMin)
 }
 
+// sessionIdentity returns the panel end-user on this request (for logout analytics).
+func (g *accessGate) sessionIdentity(r *http.Request) (username, ip string) {
+	ip = clientIP(r)
+	if g == nil || !g.enabled || r == nil {
+		return "", ip
+	}
+	c, err := r.Cookie("sem_pro_session")
+	if err != nil || strings.TrimSpace(c.Value) == "" {
+		return "", ip
+	}
+	token := strings.TrimSpace(c.Value)
+	g.mu.RLock()
+	cs, ok := g.cache[token]
+	g.mu.RUnlock()
+	if ok {
+		return strings.TrimSpace(cs.username), ip
+	}
+	return "", ip
+}
+
 func (g *accessGate) getUsageSnapshot(r *http.Request) (dayUsed, dayLimit, minUsed, minLimit int, showLimit, valid bool) {
 	c, err := r.Cookie("sem_pro_session")
 	if err != nil || strings.TrimSpace(c.Value) == "" {

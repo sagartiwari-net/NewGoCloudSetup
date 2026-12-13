@@ -685,6 +685,9 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		ORDER BY id ASC LIMIT 1`, websiteID).
 		Scan(&cur.ID, &cur.WebsiteID, &cur.ToolName, &cur.Email, &cur.Cookie, &cur.Proxy, &cur.Status)
 	if err == nil && cur.ID != failedID {
+		if failedID > 0 {
+			s.recordPoolSemrushLogout(websiteID, failedID, cur.Email, failReason, "", "")
+		}
 		return cur, nil, nil
 	}
 
@@ -774,6 +777,9 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		}
 		_, _ = s.db.Exec(`INSERT INTO account_pool_events (website_id, tool_name, event_type, from_email, to_email, reason, created_at) VALUES (?,?,?,?,?,?,?)`,
 			websiteID, "semrush", evType, fromEmail, c.email, failReason, now)
+		if failedID > 0 {
+			s.recordPoolSemrushLogout(websiteID, failedID, c.email, failReason, "", "")
+		}
 		// Sync active cookie into Mapped Accounts (`accounts` table) so it's visible and poolable!
 		s.syncPoolCookieToMappedAccount(websiteID, c.email, finalCookie, c.proxy, now)
 		clearPoolExhaustedAlert(websiteID)
@@ -792,6 +798,9 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 	}
 	go s.notifyPoolStatus(websiteID, "exhausted", "", "", "No working standby accounts left")
 	log.Printf("[account-pool] exhausted website_id=%d", websiteID)
+	if failedID > 0 {
+		s.recordPoolSemrushLogout(websiteID, failedID, "(none)", failReason, "", "")
+	}
 	return poolActiveAccount{}, attempts, fmt.Errorf("no working standby semrush accounts left")
 }
 

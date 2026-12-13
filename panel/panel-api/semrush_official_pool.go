@@ -1108,6 +1108,8 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 		SlotID     int    `json:"slot_id"`
 		SourceType string `json:"source_type"`
 		Reason     string `json:"reason"`
+		Username   string `json:"username"`
+		ClientIP   string `json:"client_ip"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.WebsiteID <= 0 {
 		writeErr(w, 400, "website_id required")
@@ -1139,6 +1141,7 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 					"Cooldown: hourly report limit", aid)
 			} else {
 				_, _ = s.db.Exec(`UPDATE accounts SET status='logged_out', failure_count=failure_count+1 WHERE id=?`, aid)
+				go s.recordMappedSemrushLogout(body.WebsiteID, aid, "", reason, body.Username, body.ClientIP)
 			}
 		}
 	case body.SourceType == "rankytools":

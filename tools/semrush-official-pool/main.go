@@ -236,7 +236,7 @@ func sanitizeSlotCookie(raw string) string {
 	return clean(s)
 }
 
-func notifyPanelFailover(websiteID int, rt *slotRuntime, reason string) {
+func notifyPanelFailover(websiteID int, rt *slotRuntime, reason, panelUser, panelIP string) {
 	if rt == nil || websiteID <= 0 {
 		return
 	}
@@ -248,12 +248,14 @@ func notifyPanelFailover(websiteID int, rt *slotRuntime, reason string) {
 	failoverSentAt[rt.slot.ID] = time.Now()
 	failoverSentMu.Unlock()
 
-	go func(wid, id int, src, why string) {
+	go func(wid, id int, src, why, user, ip string) {
 		body, _ := json.Marshal(map[string]any{
 			"website_id":  wid,
 			"slot_id":     id,
 			"source_type": src,
 			"reason":      why,
+			"username":    user,
+			"client_ip":   ip,
 		})
 		endpoint := fmt.Sprintf("%s/api/internal/semrush-official-pool/failover", strings.TrimRight(panelAPIURL, "/"))
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -271,7 +273,7 @@ func notifyPanelFailover(websiteID int, rt *slotRuntime, reason string) {
 			resp.Body.Close()
 		}
 		log.Printf("[SMO] reported failover wid=%d slot=%d source=%s reason=%s", wid, id, src, why)
-	}(websiteID, rt.slot.ID, rt.slot.SourceType, reason)
+	}(websiteID, rt.slot.ID, rt.slot.SourceType, reason, panelUser, panelIP)
 }
 
 func isLoggedOutRedirect(loc string) (bool, string) {
@@ -679,6 +681,10 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	if gate != nil && !gate.requireSession(w, r) {
 		return
 	}
+	panelUser, panelIP := "", ""
+	if gate != nil {
+		panelUser, panelIP = gate.sessionIdentity(r)
+	}
 
 	// Host → website isolation: never serve another site's Semrush cookies.
 	st, siteErr := siteForRequest(r)
@@ -718,7 +724,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		if rt := st.pickSlot(preferredID, map[int]bool{}); rt != nil {
 			if !activateSlotSession(st, rt) {
-				st.markSlotDown(rt, "multilogin_page_activate_failed")
+				st.markSlotDown(rt, "multilogin_page_activate_failed", panelUser, panelIP)
 			}
 		}
 		dest := r.URL.Query().Get("redirect_to")
@@ -836,7 +842,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			}
 			excluded[rt.slot.ID] = true
 			if !isCDN {
-				st.markSlotDown(rt, "network_error:"+err.Error())
+				st.markSlotDown(rt, "network_error:"+err.Error(), panelUser, panelIP)
 			}
 			continue
 		}
@@ -852,13 +858,13 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					excluded[rt.slot.ID] = true
-					st.markSlotDown(rt, "multilogin_activate_failed")
+					st.markSlotDown(rt, "multilogin_activate_failed", panelUser, panelIP)
 					continue
 				}
 				if bad, why := isLoggedOutRedirect(loc); bad {
 					resp.Body.Close()
 					excluded[rt.slot.ID] = true
-					st.markSlotDown(rt, why)
+					st.markSlotDown(rt, why, panelUser, panelIP)
 					continue
 				}
 			}
@@ -883,12 +889,12 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				excluded[rt.slot.ID] = true
-				st.markSlotDown(rt, "multilogin_html_wall")
+				st.markSlotDown(rt, "multilogin_html_wall", panelUser, panelIP)
 				continue
 			}
 			if bad, why := isLoggedOutBody(resp.StatusCode, rewrittenPath, ct, bodyBytes); bad {
 				excluded[rt.slot.ID] = true
-				st.markSlotDown(rt, why)
+				st.markSlotDown(rt, why, panelUser, panelIP)
 				continue
 			}
 		}

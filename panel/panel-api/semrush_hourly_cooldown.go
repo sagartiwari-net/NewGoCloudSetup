@@ -128,6 +128,9 @@ func (s *server) recoverMappedHourlyCooldown() {
 		if reason == "logged_out" || reason == "redirect_login" || strings.HasPrefix(reason, "status_") {
 			_, _ = s.db.Exec(`UPDATE accounts SET status='logged_out', last_used_at=? WHERE id=?`, now, it.id)
 			log.Printf("[semrush-hourly] mapped account #%d (%s) cooldown → logged_out (%s)", it.id, it.name, reason)
+			var wid int
+			_ = s.db.QueryRow(`SELECT website_id FROM accounts WHERE id=?`, it.id).Scan(&wid)
+			s.recordMappedSemrushLogout(wid, it.id, "", "cooldown_probe:"+reason, "", "")
 		}
 	}
 }
@@ -207,6 +210,9 @@ func (s *server) recoverAccountPoolHourlyCooldown() {
 			_, _ = s.db.Exec(`UPDATE account_pool SET status='disabled', last_error=?, cooldown_until='', failed_at=? WHERE id=?`,
 				"Cookie expired during hourly cooldown", now, it.id)
 			log.Printf("[semrush-hourly] account_pool #%d (%s) cooldown → disabled (%s)", it.id, it.email, reason)
+			var wid int
+			_ = s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=?`, it.id).Scan(&wid)
+			s.recordPoolSemrushLogout(wid, it.id, "(none)", "cooldown_probe:"+reason, "", "")
 		}
 	}
 }
