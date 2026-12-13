@@ -209,8 +209,8 @@ export type MappedAccount = {
   user_agent: string
   proxy_id: number | null
   proxy: string
-  /** Tools may set logged_out on failover; saving a cookie revives to active. */
-  status: "active" | "inactive" | "logged_out" | "blocked"
+  /** Tools may set logged_out / cooldown on failover; saving a cookie revives to active. */
+  status: "active" | "inactive" | "logged_out" | "blocked" | "cooldown"
   last_used_at: string
   failure_count: number
   show_limit: boolean

@@ -38,7 +38,7 @@ const schema = z.object({
       (value) => value === "" || /^(socks5|https?):\/\//i.test(value),
       "Use a pool proxy or a socks5:// or http:// URL",
     ),
-  status: z.enum(["active", "inactive", "logged_out", "blocked"]),
+  status: z.enum(["active", "inactive", "logged_out", "blocked", "cooldown"]),
   show_limit: z.boolean(),
   automation_task_uid: z.string(),
   automation_ingest_key: z
@@ -54,7 +54,7 @@ type FormValues = z.infer<typeof schema>
 
 function editorStatus(status: string): FormValues["status"] {
   if (status === "inactive" || status === "blocked") return status
-  // logged_out (tool failover) → edit as active so a cookie paste can save cleanly
+  // logged_out / cooldown (tool failover) → edit as active so a cookie paste can save cleanly
   return "active"
 }
 

@@ -293,6 +293,16 @@ func isLoggedOutRedirect(loc string) (bool, string) {
 	return false, ""
 }
 
+func isHourlyReportLimitBody(body []byte) bool {
+	sample := body
+	if len(sample) > 256*1024 {
+		sample = sample[:256*1024]
+	}
+	s := strings.ToLower(string(sample))
+	return strings.Contains(s, "reached your report limit for this hour") ||
+		strings.Contains(s, "report limit for this hour")
+}
+
 func isLoggedOutBody(status int, reqPath string, contentType string, body []byte) (bool, string) {
 	lowerPath := strings.ToLower(reqPath)
 	if status == 401 && (strings.HasPrefix(lowerPath, "/seo/api/") || strings.HasPrefix(lowerPath, "/dpa/")) {
@@ -308,6 +318,9 @@ func isLoggedOutBody(status int, reqPath string, contentType string, body []byte
 		sample = sample[:256*1024]
 	}
 	s := string(sample)
+	if isHourlyReportLimitBody(sample) {
+		return true, "hourly_report_limit"
+	}
 	if strings.Contains(s, `"user_type", "unlogged"`) || strings.Contains(s, `"user_type","unlogged"`) ||
 		strings.Contains(s, `"usertype": "unlogged"`) || strings.Contains(s, `"usertype":"unlogged"`) ||
 		strings.Contains(s, `"user_type": "unlogged"`) || strings.Contains(s, `"user_type":"unlogged"`) {

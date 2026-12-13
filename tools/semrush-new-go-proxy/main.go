@@ -457,6 +457,9 @@ func loadCookiesForHost(cfg Config, host string) string {
 
 // detectLimitOrLogout scans Semrush response body for free account limits, upgrade CTAs, or logouts.
 func detectLimitOrLogout(body string) bool {
+	if detectHourlyReportLimit(body) {
+		return true
+	}
 	// 1. Upgrade button (using the specific ID)
 	if strings.Contains(body, `id="srf-header-upgrade-button"`) ||
 		strings.Contains(body, `id='srf-header-upgrade-button'`) ||
@@ -815,6 +818,10 @@ func main() {
 	targetUrl, err := url.Parse(cfg.TargetURL)
 	if err != nil {
 		log.Fatalf("[FATAL] Invalid target URL: %v", err)
+	}
+
+	if semrushPanelMode(cfg) {
+		startSemrushHourlyCooldownRecovery()
 	}
 
 	// Create reverse proxy
@@ -1483,10 +1490,15 @@ func main() {
 			// Detect limits, register prompts, and upgrade buttons in HTML response
 			if isHTML {
 				if detectLimitOrLogout(bodyStr) {
+					hourlyHit := detectHourlyReportLimit(bodyStr)
 					if resp.Request != nil && (semrushPanelMode(cfg) || db == nil) {
-						page, switched := semrushAccountSwapPage(resp.Request)
+						reason := "semrush_logout"
+						if hourlyHit {
+							reason = "hourly_report_limit"
+						}
+						page, switched := semrushAccountSwapPageReason(resp.Request, reason)
 						credit = false
-						log.Printf("[SWAP] panel limit/logout body switch switched=%v path=%s", switched, resp.Request.URL.Path)
+						log.Printf("[SWAP] panel limit body switch hourly=%v switched=%v path=%s", hourlyHit, switched, resp.Request.URL.Path)
 						resp.StatusCode = http.StatusOK
 						resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 						resp.Header.Set("Cache-Control", "no-store")
@@ -1526,8 +1538,8 @@ func main() {
 									}
 
 									if errSelect == nil {
-										log.Printf("[SWAP] 🔄 Limit/Logout detected in response body! Swapping from account ID %v to account ID %d (%s) for session %s (Swap count: %d)",
-											currentAssignedID.Int64, nextAcc.ID, nextAcc.Name, sessionCookie.Value, swapCount+1)
+										log.Printf("[SWAP] 🔄 Limit/Logout detected in response body! Swapping from account ID %v to account ID %d (%s) for session %s (Swap count: %d hourly=%v)",
+											currentAssignedID.Int64, nextAcc.ID, nextAcc.Name, sessionCookie.Value, swapCount+1, hourlyHit)
 
 										_, _ = db.Exec("UPDATE ahrefs_sessions SET assigned_account_id = ? WHERE session_token = ? AND website_id = ?", nextAcc.ID, sessionCookie.Value, sessionWebsiteID)
 										invalidateSessionAccountCache(sessionCookie.Value)
@@ -1535,13 +1547,21 @@ func main() {
 										var fromAccName string
 										if currentAssignedID.Valid {
 											_ = db.QueryRow("SELECT name FROM ahrefs_accounts WHERE id = ?", currentAssignedID.Int64).Scan(&fromAccName)
-											_, _ = db.Exec("UPDATE ahrefs_accounts SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?", currentAssignedID.Int64)
+											if hourlyHit {
+												_, _ = db.Exec("UPDATE ahrefs_accounts SET status='cooldown', last_used_at = CURRENT_TIMESTAMP WHERE id = ?", currentAssignedID.Int64)
+											} else {
+												_, _ = db.Exec("UPDATE ahrefs_accounts SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?", currentAssignedID.Int64)
+											}
 										}
 										_, _ = db.Exec("UPDATE ahrefs_accounts SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?", nextAcc.ID)
 
+										swapReason := "Semrush free/limit detection"
+										if hourlyHit {
+											swapReason = "hourly_report_limit"
+										}
 										// Log the switch event to central ahrefs_switch_logs
 										_, _ = db.Exec("INSERT INTO ahrefs_switch_logs (website_id, session_token, username, from_account_id, from_account_name, to_account_id, to_account_name, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-											sessionWebsiteID, sessionCookie.Value, username, currentAssignedID, fromAccName, nextAcc.ID, nextAcc.Name, "Semrush free/limit detection")
+											sessionWebsiteID, sessionCookie.Value, username, currentAssignedID, fromAccName, nextAcc.ID, nextAcc.Name, swapReason)
 
 										// Return transparent loading screen back to the exact current page path + query
 										redirectURL := resp.Request.URL.Path

@@ -382,8 +382,14 @@ func semrushSkipReturn(path, rawQuery string) bool {
 }
 
 // semrushRotatePanelAccount skips the account Semrush just logged out and assigns
-// the next active one. It does not change accounts.status.
+// the next active one. Logout path does not change accounts.status.
 func semrushRotatePanelAccount(publicHost, sessionToken string) (semrushAccount, bool) {
+	return semrushRotatePanelAccountReason(publicHost, sessionToken, "semrush_logout")
+}
+
+// semrushRotatePanelAccountReason rotates to the next active Mapped Account.
+// reason "hourly_report_limit" marks the failed account as cooldown (silent 30s probe recovers it).
+func semrushRotatePanelAccountReason(publicHost, sessionToken, reason string) (semrushAccount, bool) {
 	db, err := openSemrushPanel()
 	if err != nil || sessionToken == "" {
 		log.Printf("[SWAP] cannot rotate session=%t db=%v", sessionToken != "", err)
@@ -414,6 +420,7 @@ func semrushRotatePanelAccount(publicHost, sessionToken string) (semrushAccount,
 	if current > 0 {
 		_ = db.QueryRow(`SELECT name FROM accounts WHERE id=?`, current).Scan(&fromName)
 	}
+	hourly := reason == "hourly_report_limit"
 	semrushAccountMu.Lock()
 	acc, err := semrushClaimLeastBusy(db, websiteID, tried)
 	if err != nil && current > 0 {
@@ -422,24 +429,35 @@ func semrushRotatePanelAccount(publicHost, sessionToken string) (semrushAccount,
 	if err != nil {
 		semrushAccountMu.Unlock()
 		if current > 0 {
-			_, _ = db.Exec(`UPDATE accounts SET failure_count=failure_count+1 WHERE id=?`, current)
+			if hourly {
+				_, _ = db.Exec(`UPDATE accounts SET status='cooldown', failure_count=failure_count+1, description=? WHERE id=?`,
+					"Cooldown: hourly report limit", current)
+			} else {
+				_, _ = db.Exec(`UPDATE accounts SET failure_count=failure_count+1 WHERE id=?`, current)
+			}
 		}
 		if websiteID > 0 {
-			tmRecordSwitchLogout(db, websiteID, username, fromName, "(none)", "no_other_active:semrush_logout")
+			tmRecordSwitchLogout(db, websiteID, username, fromName, "(none)", "no_other_active:"+reason)
 		}
-		log.Printf("[SWAP] no further active account after id=%d", current)
+		log.Printf("[SWAP] no further active account after id=%d reason=%s", current, reason)
 		return semrushAccount{}, false
 	}
 	_, _ = db.Exec(`UPDATE live_sessions SET assigned_account_id=? WHERE session_token=?`, acc.ID, sessionToken)
 	if current > 0 {
-		_, _ = db.Exec(`UPDATE accounts SET failure_count=failure_count+1 WHERE id=?`, current)
+		if hourly {
+			_, _ = db.Exec(`UPDATE accounts SET status='cooldown', failure_count=failure_count+1, description=? WHERE id=?`,
+				"Cooldown: hourly report limit", current)
+			log.Printf("[HOUR-LIMIT] account id=%d name=%s marked cooldown; switched to id=%d", current, fromName, acc.ID)
+		} else {
+			_, _ = db.Exec(`UPDATE accounts SET failure_count=failure_count+1 WHERE id=?`, current)
+		}
 	}
 	if websiteID > 0 {
-		tmRecordSwitchLogout(db, websiteID, username, fromName, acc.Name, "semrush_logout")
+		tmRecordSwitchLogout(db, websiteID, username, fromName, acc.Name, reason)
 	}
 	invalidateSessionAccountCache(sessionToken)
 	semrushAccountMu.Unlock()
-	log.Printf("[SWAP] account id=%d logged out, next id=%d name=%s", current, acc.ID, acc.Name)
+	log.Printf("[SWAP] account id=%d → next id=%d name=%s reason=%s", current, acc.ID, acc.Name, reason)
 	return acc, true
 }
 
@@ -462,14 +480,39 @@ func semrushSwitchingHTML(r *http.Request, acc semrushAccount) string {
 }
 
 func semrushAccountSwapPage(r *http.Request) (string, bool) {
+	return semrushAccountSwapPageReason(r, "semrush_logout")
+}
+
+func semrushAccountSwapPageReason(r *http.Request, reason string) (string, bool) {
 	cfg := loadConfig()
 	token := semrushSessionToken(r)
-	if acc, ok := semrushRotatePanelAccount(panelRequestHost(r, cfg.PublicHost), token); ok {
+	if acc, ok := semrushRotatePanelAccountReason(panelRequestHost(r, cfg.PublicHost), token, reason); ok {
+		if reason == "hourly_report_limit" {
+			return semrushHourlySwitchHTML(r, acc), true
+		}
 		return semrushSwitchingHTML(r, acc), true
 	}
+	msg := "Semrush is temporarily unavailable. Please try again in a few minutes."
+	if reason == "hourly_report_limit" {
+		msg = "This Semrush account hit its hourly report limit. No other active account is free right now — try again shortly."
+	}
 	return semrushLightPage("Temporarily Unavailable", "Temporarily Unavailable",
-		"Semrush is temporarily unavailable. Please try again in a few minutes.",
+		msg,
 		`<p class="foot">Open this tool again from your access link</p>`, false, ""), false
+}
+
+func semrushHourlySwitchHTML(r *http.Request, acc semrushAccount) string {
+	dest := semrushSafeReturn(r)
+	name := strings.TrimSpace(acc.Name)
+	message := "Hourly report limit reached. Switching to another account..."
+	if name != "" {
+		message = "Hourly report limit reached. Switching to " + html.EscapeString(name) + "..."
+	}
+	script := fmt.Sprintf(`setTimeout(function(){location.replace(%q);},1200);`, dest)
+	return semrushLightPage("Switching account", "Switching account",
+		message,
+		`<div class="pill"><span class="dot"></span>Limited account on cooldown — auto-recovers</div><p class="foot">The limited account will return when Semrush allows reports again</p>`,
+		true, script)
 }
 
 var (

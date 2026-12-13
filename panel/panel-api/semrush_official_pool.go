@@ -715,39 +715,46 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 		FROM account_pool ap LEFT JOIN websites w ON w.id = ap.website_id
 		WHERE `+apWhere+` AND LOWER(ap.tool_name)='semrush' AND ap.status='active' AND LENGTH(COALESCE(ap.cookie,''))>0 ORDER BY ap.id ASC`, apArgs...)
 	if apRows != nil {
-		var reserved []map[string]any
+		type apRow struct {
+			apID, wid, cookieLen                                    int
+			wName, wDomain, email, proxy, st, lastErr, updatedAt string
+		}
+		var apList []apRow
 		for apRows.Next() {
-			var apID, wid, cookieLen int
-			var wName, wDomain, email, proxy, st, lastErr, updatedAt string
-			if apRows.Scan(&apID, &wid, &wName, &wDomain, &email, &cookieLen, &proxy, &st, &lastErr, &updatedAt) == nil {
-				slotStatus := "healthy"
-				slotErr := lastErr
-				if s.isAutoPoolMirrorInactive(wid) {
-					slotStatus = "inactive"
-					slotErr = "Marked inactive in Mapped Accounts"
-				} else if s.getAutoLoginSlotLimit(wid) <= 0 {
-					slotStatus = "inactive"
-					slotErr = "Auto-Login slots set to 0 in Website settings"
-				}
-				reserved = append(reserved, map[string]any{
-					"id":              -apID,
-					"website_id":      wid,
-					"website_name":    wName,
-					"website_domain":  wDomain,
-					"source_type":     "account_pool",
-					"label":           "Auto-Login (" + email + ")",
-					"semrush_uid":     "",
-					"has_cookie":      cookieLen > 10,
-					"cookie_len":      cookieLen,
-					"proxy":           proxy,
-					"status":          slotStatus,
-					"last_error":      slotErr,
-					"active_users":    0,
-					"last_checked_at": updatedAt,
-				})
+			var r apRow
+			if apRows.Scan(&r.apID, &r.wid, &r.wName, &r.wDomain, &r.email, &r.cookieLen, &r.proxy, &r.st, &r.lastErr, &r.updatedAt) == nil {
+				apList = append(apList, r)
 			}
 		}
 		apRows.Close()
+		var reserved []map[string]any
+		for _, r := range apList {
+			slotStatus := "healthy"
+			slotErr := r.lastErr
+			if s.isAutoPoolMirrorInactive(r.wid) {
+				slotStatus = "inactive"
+				slotErr = "Marked inactive in Mapped Accounts"
+			} else if s.getAutoLoginSlotLimit(r.wid) <= 0 {
+				slotStatus = "inactive"
+				slotErr = "Auto-Login slots set to 0 in Website settings"
+			}
+			reserved = append(reserved, map[string]any{
+				"id":              -r.apID,
+				"website_id":      r.wid,
+				"website_name":    r.wName,
+				"website_domain":  r.wDomain,
+				"source_type":     "account_pool",
+				"label":           "Auto-Login (" + r.email + ")",
+				"semrush_uid":     "",
+				"has_cookie":      r.cookieLen > 10,
+				"cookie_len":      r.cookieLen,
+				"proxy":           r.proxy,
+				"status":          slotStatus,
+				"last_error":      slotErr,
+				"active_users":    0,
+				"last_checked_at": r.updatedAt,
+			})
+		}
 		items = append(reserved, items...)
 	}
 
@@ -1107,30 +1114,60 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	appendSMOLog(body.WebsiteID, "warn", fmt.Sprintf("Failover slot=%d (%s): %s", body.SlotID, body.SourceType, strings.TrimSpace(body.Reason)))
+	reason := strings.TrimSpace(body.Reason)
+	hourly := strings.Contains(strings.ToLower(reason), "hourly_report_limit")
+	appendSMOLog(body.WebsiteID, "warn", fmt.Sprintf("Failover slot=%d (%s): %s", body.SlotID, body.SourceType, reason))
 
 	// Strictly isolated failover by source_type!
 	switch {
 	case body.SourceType == "account_pool" || body.SlotID < 0:
 		apID := -body.SlotID
 		if apID > 0 {
-			go func(wid, failedID int, reason string) {
-				_, _, _ = s.activateNextSemrushPool(wid, failedID, "disabled", "proxy_logout:"+reason)
-			}(body.WebsiteID, apID, body.Reason)
+			markStatus := "disabled"
+			if hourly {
+				markStatus = "cooldown"
+			}
+			go func(wid, failedID int, st, why string) {
+				_, _, _ = s.activateNextSemrushPool(wid, failedID, st, "proxy_failover:"+why)
+			}(body.WebsiteID, apID, markStatus, reason)
+		}
+	case body.SourceType == "mapped_account" || (body.SlotID >= 1000000 && body.SlotID < 2000000):
+		aid := body.SlotID - 1000000
+		if aid > 0 {
+			if hourly {
+				_, _ = s.db.Exec(`UPDATE accounts SET status='cooldown', description=?, failure_count=failure_count+1 WHERE id=?`,
+					"Cooldown: hourly report limit", aid)
+			} else {
+				_, _ = s.db.Exec(`UPDATE accounts SET status='logged_out', failure_count=failure_count+1 WHERE id=?`, aid)
+			}
 		}
 	case body.SourceType == "rankytools":
 		if body.SlotID > 0 {
-			_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='down', last_error=?, last_checked_at=? WHERE id=?`,
-				"Logged out — triggering RankyTools dynamic sync", now, body.SlotID)
+			if hourly {
+				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='cooldown', last_error=?, last_checked_at=? WHERE id=?`,
+					"Hourly report limit — silent auto-check every 30s", now, body.SlotID)
+			} else {
+				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='down', last_error=?, last_checked_at=? WHERE id=?`,
+					"Logged out — triggering RankyTools dynamic sync", now, body.SlotID)
+				go func(wid int) {
+					_, _, _, _ = s.syncRankyToolsOfficialPool(wid, false)
+				}(body.WebsiteID)
+			}
+		} else if !hourly {
+			go func(wid int) {
+				_, _, _, _ = s.syncRankyToolsOfficialPool(wid, false)
+			}(body.WebsiteID)
 		}
-		go func(wid int) {
-			_, _, _, _ = s.syncRankyToolsOfficialPool(wid, false)
-		}(body.WebsiteID)
 	default:
-		// manual slot -> mark down ONLY, NEVER trigger any automation!
+		// manual / mapped-style official slot
 		if body.SlotID > 0 {
-			_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='down', last_error=?, last_checked_at=? WHERE id=?`,
-				"Cookie Expired ("+strings.TrimSpace(body.Reason)+")", now, body.SlotID)
+			if hourly {
+				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='cooldown', last_error=?, last_checked_at=? WHERE id=?`,
+					"Hourly report limit — silent auto-check every 30s", now, body.SlotID)
+			} else {
+				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='down', last_error=?, last_checked_at=? WHERE id=?`,
+					"Cookie Expired ("+reason+")", now, body.SlotID)
+			}
 		}
 	}
 
