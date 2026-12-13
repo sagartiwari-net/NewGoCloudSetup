@@ -113,6 +113,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/internal/pool/bind-device", s.internalPoolBindDevice)
 	mux.HandleFunc("POST /api/internal/pool/check-session", s.internalPoolCheckSession)
 	mux.HandleFunc("POST /api/internal/pool/record-usage", s.internalPoolRecordUsage)
+	mux.HandleFunc("GET /api/recloud-pool/access", s.recloudPoolAccess)
 	mux.HandleFunc("GET /api/recloud-pool", s.listRecloudPool)
 	mux.HandleFunc("POST /api/recloud-pool", s.saveRecloudPoolSlot)
 	mux.HandleFunc("POST /api/recloud-pool/check", s.checkRecloudPoolSlots)

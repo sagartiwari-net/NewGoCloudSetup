@@ -1375,6 +1375,10 @@ export function getAccountPoolAccess() {
   return api<{ allowed: boolean }>("/api/account-pool/access")
 }
 
+export function getRecloudPoolAccess() {
+  return api<{ allowed: boolean }>("/api/recloud-pool/access")
+}
+
 export function listPoolWebsites() {
   return api<{ items: { id: number; name: string; domain: string }[] }>(
     "/api/websites/options",

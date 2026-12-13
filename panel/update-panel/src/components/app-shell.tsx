@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { getAccountPoolAccess } from "@/lib/api/client"
+import { getAccountPoolAccess, getRecloudPoolAccess } from "@/lib/api/client"
 import { useTheme } from "next-themes"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -96,6 +96,7 @@ const nav: Array<{
     /** Only master + resellers with Ahrefs Bar access */
     ahrefsBarOnly?: boolean
     autoPoolOnly?: boolean
+    recloudPoolOnly?: boolean
   }>
 }> = [
   {
@@ -156,7 +157,7 @@ const nav: Array<{
     items: [
       { href: "/account-pool", label: "Pool Accounts", icon: DatabaseIcon, autoPoolOnly: true },
       { href: "/account-pool/analytics", label: "Analytics & Logs", icon: ChartColumnIcon, autoPoolOnly: true },
-      { href: "/recloud-pool", label: "Recloud Pool", icon: CloudIcon, autoPoolOnly: true },
+      { href: "/recloud-pool", label: "Recloud Pool", icon: CloudIcon, recloudPoolOnly: true },
       { href: "/semrush-official-pool", label: "Semrush Official Pool", icon: LayersIcon, masterOnly: true },
     ],
   },
@@ -245,15 +246,20 @@ function ShellFrame({
   const router = useRouter()
   const motionRef = useRef<HTMLDivElement>(null)
   const [autoPoolAllowed, setAutoPoolAllowed] = useState(role === "master" || accountRole === "master")
+  const [recloudPoolAllowed, setRecloudPoolAllowed] = useState(role === "master" || accountRole === "master")
 
   useEffect(() => {
     if (role === "master" || accountRole === "master") {
       setAutoPoolAllowed(true)
+      setRecloudPoolAllowed(true)
       return
     }
     getAccountPoolAccess()
       .then((res) => setAutoPoolAllowed(!!res.allowed))
       .catch(() => setAutoPoolAllowed(false))
+    getRecloudPoolAccess()
+      .then((res) => setRecloudPoolAllowed(!!res.allowed))
+      .catch(() => setRecloudPoolAllowed(false))
   }, [role, accountRole])
 
   useGSAP(
@@ -288,10 +294,12 @@ function ShellFrame({
           {nav.map((group) => {
             const barOk = role === "master" || accountRole === "master" || !!ahrefsBarEnabled
             const poolOk = role === "master" || accountRole === "master" || autoPoolAllowed
+            const rcpOk = role === "master" || accountRole === "master" || recloudPoolAllowed
             const items = group.items.filter((item) => {
               if (item.masterOnly && role !== "master") return false
               if (item.ahrefsBarOnly && !barOk) return false
               if (item.autoPoolOnly && !poolOk) return false
+              if (item.recloudPoolOnly && !rcpOk) return false
               return true
             })
             if (items.length === 0) return null
