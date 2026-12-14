@@ -35,7 +35,11 @@
         "*://*.helium-staging.com/*",
         "*://*.amztoolsconsultant.com/*",
         "*://amzcheliumdia.gt4rents.com/*",
-        "*://amzcheliumplat.gt4rents.com/*"
+        "*://amzcheliumplat.gt4rents.com/*",
+        "*://amzcheliumdia.upays.in/*",
+        "*://amzcheliumplat.upays.in/*",
+        "*://amzcheliumdia.amzpremium.com/*",
+        "*://amzcheliumplat.amzpremium.com/*"
       ],
       "css": [],
       "js": [
@@ -177,7 +181,11 @@
       "*://*.helium-staging.com/*",
       "*://*.amztoolsconsultant.com/*",
       "*://amzcheliumdia.gt4rents.com/*",
-      "*://amzcheliumplat.gt4rents.com/*"
+      "*://amzcheliumplat.gt4rents.com/*",
+      "*://amzcheliumdia.upays.in/*",
+      "*://amzcheliumplat.upays.in/*",
+      "*://amzcheliumdia.amzpremium.com/*",
+      "*://amzcheliumplat.amzpremium.com/*"
     ]
   }
 }

@@ -191,13 +191,14 @@ func resolveExtensionDir() (string, error) {
 }
 
 func publicOriginFromRequest(r *http.Request, cfg Config) (origin, hostOnly string) {
-	hostWithPort := strings.TrimSpace(cfg.PublicHost)
+	// Prefer the Host the browser actually used (amzpremium.com / upays.in / gt4rents).
+	// cfg.PublicHost is only a fallback — baking always-gt4rents broke the extension on reseller domains.
+	hostWithPort := strings.TrimSpace(r.Host)
+	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
+		hostWithPort = strings.TrimSpace(strings.Split(fwd, ",")[0])
+	}
 	if hostWithPort == "" {
-		hostWithPort = r.Host
-		if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
-			hostWithPort = strings.Split(fwd, ",")[0]
-			hostWithPort = strings.TrimSpace(hostWithPort)
-		}
+		hostWithPort = strings.TrimSpace(cfg.PublicHost)
 	}
 	hostOnly = hostWithPort
 	if h, _, err := net.SplitHostPort(hostWithPort); err == nil {

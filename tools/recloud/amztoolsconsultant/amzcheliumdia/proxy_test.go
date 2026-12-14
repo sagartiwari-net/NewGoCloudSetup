@@ -344,8 +344,19 @@ func TestBakedExtensionNameAndProxy(t *testing.T) {
 		t.Fatal("manifest description was not set")
 	}
 	hosts := read("tool-hosts.js")
-	if !strings.Contains(hosts, "amzcheliumdia.gt4rents.com") || !strings.Contains(hosts, "amzcheliumplat.gt4rents.com") {
-		t.Fatal("extension must list both Helium tool hosts")
+	for _, want := range []string{
+		"amzcheliumdia.gt4rents.com",
+		"amzcheliumplat.gt4rents.com",
+		"amzcheliumdia.amzpremium.com",
+		"amzcheliumplat.amzpremium.com",
+	} {
+		if !strings.Contains(hosts, want) {
+			t.Fatalf("extension must list Helium host %s", want)
+		}
+	}
+	manifestHosts := read("manifest.json")
+	if !strings.Contains(manifestHosts, "amzcheliumdia.amzpremium.com") {
+		t.Fatal("manifest must allow amzpremium Helium hosts")
 	}
 	bg := read("background-script.js")
 	if strings.Contains(bg, "__H10_PROXY_ORIGIN__") {

@@ -1,7 +1,11 @@
-// One extension serves both Helium plans. The open tool tab picks the host.
+// One extension serves both Helium plans across reseller hosts. The open tool tab picks the host.
 var H10_TOOL_HOSTS = [
   "amzcheliumdia.gt4rents.com",
-  "amzcheliumplat.gt4rents.com"
+  "amzcheliumplat.gt4rents.com",
+  "amzcheliumdia.upays.in",
+  "amzcheliumplat.upays.in",
+  "amzcheliumdia.amzpremium.com",
+  "amzcheliumplat.amzpremium.com"
 ];
 
 function h10ToolOrigin(hostname) {
