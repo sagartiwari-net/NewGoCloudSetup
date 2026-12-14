@@ -5,7 +5,6 @@
 #   ./deploy/probe-helium10-cookie.sh 359          # by account id
 #   PROXY='http://user:pass@host:port' ./deploy/probe-helium10-cookie.sh
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ACC_ID="${1:-}"
 SECRETS="/www/wwwroot/gt4rents.com/_secrets/mysql.env"
 if [[ -f "$SECRETS" ]]; then
@@ -16,7 +15,7 @@ if [[ -f "$SECRETS" ]]; then
 fi
 MYSQL=(mysql -h"${GT4RENTS_MYSQL_HOST:-127.0.0.1}" -P"${GT4RENTS_MYSQL_PORT:-3306}"
   -u"${GT4RENTS_MYSQL_USER:-gt4rents}" -p"${GT4RENTS_MYSQL_PASSWORD}"
-  "${GT4RENTS_MYSQL_DB:-gt4rents}" -N -B)
+  "${GT4RENTS_MYSQL_DB:-gt4rents}" -N -B --raw)
 
 if [[ -z "$ACC_ID" ]]; then
   ACC_ID="$("${MYSQL[@]}" -e "
@@ -33,23 +32,29 @@ fi
 ROW="$("${MYSQL[@]}" -e "
 SELECT a.id, a.name,
        LENGTH(TRIM(COALESCE(a.cookie,''))),
-       TRIM(COALESCE(NULLIF(TRIM(p.endpoint),''), a.proxy, '')),
-       LEFT(a.cookie, 1)
+       COALESCE(a.proxy_id, 0),
+       TRIM(COALESCE(NULLIF(TRIM(p.endpoint),''), a.proxy, ''))
 FROM accounts a
 LEFT JOIN proxies p ON p.id=a.proxy_id
 WHERE a.id=${ACC_ID};")"
-echo "account: $ROW"
+echo "account_id name cookie_len proxy_id proxy_endpoint:"
+echo "$ROW"
 
 COOKIE_FILE="$(mktemp)"
-HEADER_FILE="$(mktemp)"
-trap 'rm -f "$COOKIE_FILE" "$HEADER_FILE"' EXIT
+trap 'rm -f "$COOKIE_FILE" "$COOKIE_FILE.b64"' EXIT
 
-"${MYSQL[@]}" -e "SELECT cookie FROM accounts WHERE id=${ACC_ID};" >"$COOKIE_FILE.raw"
-python3 - "$COOKIE_FILE.raw" "$COOKIE_FILE" <<'PY'
-import json, re, sys
+# Base64 avoids mysql CLI mangling newlines/tabs inside JSON cookie blobs.
+"${MYSQL[@]}" -e "SELECT TO_BASE64(cookie) FROM accounts WHERE id=${ACC_ID};" >"$COOKIE_FILE.b64"
+python3 - "$COOKIE_FILE.b64" "$COOKIE_FILE" <<'PY'
+import base64, json, re, sys
 from urllib.parse import unquote
-raw = open(sys.argv[1]).read().strip()
+b64 = open(sys.argv[1]).read().strip().replace("\n", "").replace("\r", "")
 out = sys.argv[2]
+if not b64:
+    raise SystemExit("empty cookie")
+raw = base64.b64decode(b64).decode("utf-8", "replace").strip()
+if raw.startswith("\ufeff"):
+    raw = raw.lstrip("\ufeff")
 if raw.startswith("["):
     arr = json.loads(raw)
 elif raw.startswith("{"):
@@ -109,7 +114,20 @@ FROM accounts a LEFT JOIN proxies p ON p.id=a.proxy_id
 WHERE a.id=${ACC_ID};" | head -1)"
 fi
 if [[ -n "${PROXY_URL// }" ]]; then
-  echo "using proxy: ${PROXY_URL%%@*}@***"
+  # redact password in URL for display
+  safe="$(python3 - "$PROXY_URL" <<'PY'
+import sys
+from urllib.parse import urlsplit, urlunsplit
+u = urlsplit(sys.argv[1])
+netloc = u.hostname or ""
+if u.port:
+    netloc += f":{u.port}"
+if u.username:
+    netloc = f"{u.username}:***@{netloc}"
+print(urlunsplit((u.scheme, netloc, u.path, u.query, u.fragment)))
+PY
+)"
+  echo "using proxy: $safe"
   PROXY_ARGS=(-x "$PROXY_URL")
 else
   echo "using proxy: (none — direct server egress)"
@@ -144,5 +162,5 @@ probe members "https://members.helium10.com/dashboard"
 echo "== pacvue /customers/me =="
 probe pacvue_me "https://h10api.pacvue.com/customer-api/api/v1/customers/me"
 echo "== done =="
-echo "If members shows login wall / pacvue is 401 with proxy=(none): attach a residential proxy to this account,"
-echo "then capture a fresh cookie WHILE using that same proxy (panel paste after proxy login)."
+echo "Expect: members logged-in HTML + pacvue_me HTTP 200."
+echo "If still 401: paste a NEW cookie captured while that same proxy is the browser egress."
