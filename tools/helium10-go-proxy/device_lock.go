@@ -18,7 +18,8 @@ func sessionFromRequest(r *http.Request) (string, *panelGateSession, bool) {
 	}
 	raw, ok := panelSess.Load(cookie.Value)
 	if !ok {
-		restored, restoreErr := restorePanelSession(cookie.Value)
+		cfg := loadConfig()
+		restored, restoreErr := restorePanelSession(cookie.Value, panelRequestHost(r, cfg.PublicHost))
 		if restoreErr != nil {
 			return cookie.Value, nil, false
 		}

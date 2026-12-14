@@ -78,14 +78,17 @@ func panelSessionUsername(r *http.Request) (string, error) {
 	if err != nil || cookie.Value == "" {
 		return "", fmt.Errorf("missing session")
 	}
+	cfg := loadConfig()
+	reqHost := panelRequestHost(r, cfg.PublicHost)
 	raw, ok := panelSess.Load(cookie.Value)
 	if !ok {
-		restored, restoreErr := restorePanelSession(cookie.Value)
+		restored, restoreErr := restorePanelSession(cookie.Value, reqHost)
 		if restoreErr != nil {
+			log.Printf("[PANEL] session restore failed host=%s public=%s err=%v", reqHost, cfg.PublicHost, restoreErr)
 			return "", fmt.Errorf("session not found")
 		}
 		panelSess.Store(cookie.Value, restored)
-		log.Printf("[PANEL] session restored user=%s", restored.username)
+		log.Printf("[PANEL] session restored user=%s host=%s website_id=%d", restored.username, reqHost, restored.websiteID)
 		raw = restored
 	}
 	sess := raw.(*panelGateSession)
@@ -100,14 +103,14 @@ func panelSessionUsername(r *http.Request) (string, error) {
 		return "", fmt.Errorf("session expired")
 	}
 	if tracked && !fresh {
-		okLive := panelLiveSessionExists(cookie.Value)
+		okLive := panelLiveSessionExists(cookie.Value, reqHost)
 		sess.mu.Lock()
 		sess.liveChecked = time.Now()
 		sess.liveOK = okLive
 		sess.mu.Unlock()
 		if !okLive {
 			panelSess.Delete(cookie.Value)
-			log.Printf("[PANEL] session ended from panel user=%s", username)
+			log.Printf("[PANEL] session ended from panel user=%s host=%s", username, reqHost)
 			return "", fmt.Errorf("session ended")
 		}
 	}
@@ -146,18 +149,56 @@ func extendPanelSession(token string, sess *panelGateSession) {
 	_, _ = db.Exec(`UPDATE live_sessions SET expires_at=? WHERE session_token=?`, exp, token)
 }
 
-func restorePanelSession(token string) (*panelGateSession, error) {
+// panelSessionToolHosts are domains that may own a live_session for this tool process.
+// public_host is hhlm.upays.in while tenants like hhlm.amzpremium.com share the same
+// binary/port — restore must accept either host's tool_id family.
+func panelSessionToolHosts(publicHost, reqHost string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, h := range []string{publicHost, panelHostOnly(publicHost), reqHost, panelHostOnly(reqHost)} {
+		h = strings.TrimSpace(strings.ToLower(h))
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
+}
+
+func restorePanelSession(token, reqHost string) (*panelGateSession, error) {
 	cfg := loadConfig()
 	db, err := openPanelDB(cfg)
 	if err != nil {
 		return nil, err
 	}
+	hosts := panelSessionToolHosts(cfg.PublicHost, reqHost)
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("no host")
+	}
+	// Match session websites that share tool_id with public_host OR the request host
+	// (amzpremium vs upays on the same helium10 process).
+	placeholders := make([]string, len(hosts))
+	args := make([]any, 0, 1+len(hosts))
+	args = append(args, token)
+	for i, h := range hosts {
+		placeholders[i] = "lower(trim(?))"
+		args = append(args, h)
+	}
+	inList := strings.Join(placeholders, ",")
+	q := `SELECT s.username, s.expires_at, s.website_id FROM live_sessions s
+		WHERE s.session_token = ?
+		  AND s.website_id IN (
+		    SELECT w.id FROM websites w
+		    WHERE w.tool_id IN (
+		      SELECT tw.tool_id FROM websites tw
+		      WHERE lower(trim(tw.domain)) IN (` + inList + `)
+		    )
+		  )
+		LIMIT 1`
 	var username, expires string
 	var websiteID int
-	err = db.QueryRow(`SELECT s.username, s.expires_at, s.website_id FROM live_sessions s
-		JOIN websites w ON w.id = s.website_id
-		JOIN websites owner ON owner.tool_id = w.tool_id
-		WHERE s.session_token = ? AND (lower(trim(owner.domain)) = lower(trim(?)) OR lower(trim(owner.domain)) = lower(trim(?)))`, token, cfg.PublicHost, panelHostOnly(cfg.PublicHost)).Scan(&username, &expires, &websiteID)
+	err = db.QueryRow(q, args...).Scan(&username, &expires, &websiteID)
 	if err != nil {
 		return nil, err
 	}
@@ -175,18 +216,36 @@ func restorePanelSession(token string) (*panelGateSession, error) {
 	}, nil
 }
 
-func panelLiveSessionExists(sessionToken string) bool {
+func panelLiveSessionExists(sessionToken, reqHost string) bool {
 	cfg := loadConfig()
 	db, err := openPanelDB(cfg)
 	if err != nil {
 		log.Printf("[PANEL] live session check failed: %v", err)
 		return false
 	}
+	hosts := panelSessionToolHosts(cfg.PublicHost, reqHost)
+	if len(hosts) == 0 {
+		return false
+	}
+	placeholders := make([]string, len(hosts))
+	args := make([]any, 0, 1+len(hosts))
+	args = append(args, sessionToken)
+	for i, h := range hosts {
+		placeholders[i] = "lower(trim(?))"
+		args = append(args, h)
+	}
+	inList := strings.Join(placeholders, ",")
+	q := `SELECT COUNT(*) FROM live_sessions s
+		WHERE s.session_token = ?
+		  AND s.website_id IN (
+		    SELECT w.id FROM websites w
+		    WHERE w.tool_id IN (
+		      SELECT tw.tool_id FROM websites tw
+		      WHERE lower(trim(tw.domain)) IN (` + inList + `)
+		    )
+		  )`
 	var n int
-	err = db.QueryRow(`SELECT COUNT(*) FROM live_sessions s
-		JOIN websites w ON w.id = s.website_id
-		JOIN websites owner ON owner.tool_id = w.tool_id
-		WHERE s.session_token = ? AND (lower(trim(owner.domain)) = lower(trim(?)) OR lower(trim(owner.domain)) = lower(trim(?)))`, sessionToken, cfg.PublicHost, panelHostOnly(cfg.PublicHost)).Scan(&n)
+	err = db.QueryRow(q, args...).Scan(&n)
 	if err != nil {
 		log.Printf("[PANEL] live session lookup failed: %v", err)
 		return false

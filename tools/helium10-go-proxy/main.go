@@ -1700,6 +1700,7 @@ func patcherScript(cfg Config) string {
     // Core it() calls window.location.assign (instance native method — NOT
     // Location.prototype.assign), so prototype hooks never see it. Use the
     // Navigation API + same-URL replace guard instead.
+    // If SPA already landed on /user/signin, bounce to account switch (not blank login).
     try { sessionStorage.removeItem('not-match-reloaded'); } catch (e) {}
     (function() {
       function sameURL(u) {
@@ -1710,22 +1711,64 @@ func patcherScript(cfg Config) string {
           return String(u) === location.href;
         }
       }
+      function isLoginPath(u) {
+        var s = String(u || '');
+        try { s = new URL(s, location.href).pathname || s; } catch (e) {}
+        return /\/user\/(sign|log)in/i.test(s) || /\/signin/i.test(s);
+      }
       function isLoginRedirect(u) {
         var s = String(u || '');
-        if (/\/user\/(sign|log)in/i.test(s)) return true;
+        if (isLoginPath(s)) return true;
         if (/[?&]re=/.test(s)) return true;
         return false;
+      }
+      function switchFromSignin(reason) {
+        try {
+          if (window.__h10SigninBounce) return;
+          window.__h10SigninBounce = true;
+          location.replace('/__h10_switch?location=' + encodeURIComponent(HOME) +
+            '&reason=' + encodeURIComponent(reason || 'spa_signin'));
+        } catch (e) {}
+      }
+      if (isLoginPath(location.pathname + location.search)) {
+        switchFromSignin('already_on_signin');
+        return;
       }
       function shouldBlock(u) { return sameURL(u) || isLoginRedirect(u); }
       var _replace = Location.prototype.replace;
       Location.prototype.replace = function(u) {
+        if (isLoginRedirect(u)) { switchFromSignin('location_replace'); return; }
         if (shouldBlock(u)) return;
         return _replace.apply(this, arguments);
+      };
+      var _assign = Location.prototype.assign;
+      Location.prototype.assign = function(u) {
+        if (isLoginRedirect(u)) { switchFromSignin('location_assign'); return; }
+        return _assign.apply(this, arguments);
+      };
+      var _push = history.pushState;
+      history.pushState = function(state, title, url) {
+        if (url && isLoginRedirect(url)) { switchFromSignin('pushState'); return; }
+        return _push.apply(this, arguments);
+      };
+      var _rep = history.replaceState;
+      history.replaceState = function(state, title, url) {
+        if (url && isLoginRedirect(url)) { switchFromSignin('replaceState'); return; }
+        return _rep.apply(this, arguments);
       };
       if (window.navigation && typeof navigation.addEventListener === 'function') {
         navigation.addEventListener('navigate', function(e) {
           try {
             var u = e.destination && e.destination.url;
+            if (u && isLoginRedirect(u)) {
+              if (e.canIntercept) {
+                e.intercept({ handler: function() { switchFromSignin('navigation_api'); } });
+              } else if (e.cancelable) {
+                e.preventDefault();
+                switchFromSignin('navigation_api');
+              }
+              return;
+            }
             if (u && shouldBlock(u) && e.canIntercept) {
               e.intercept({ handler: function() { return Promise.resolve(); } });
             } else if (u && shouldBlock(u) && e.cancelable) {
@@ -2251,9 +2294,13 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	isPublicAsset := isPublicAssetPath(path)
 	currentUser, authErr := getAuthenticatedUser(r, cfg)
 	if authErr != nil && !isFavicon && !isPublicAsset {
-		_, hasSess := r.Cookie("ct_session")
-		log.Printf("[AUTH] ❌ denied path=%s host=%s err=%v website_id=%d has_ct_session=%v",
-			path, r.Host, authErr, currentWebsiteID, hasSess == nil)
+		sessCookie, hasSess := r.Cookie("ct_session")
+		tokHint := ""
+		if hasSess == nil && sessCookie != nil && len(sessCookie.Value) >= 8 {
+			tokHint = sessCookie.Value[:8]
+		}
+		log.Printf("[AUTH] ❌ denied path=%s host=%s err=%v website_id=%d has_ct_session=%v tok=%s",
+			path, r.Host, authErr, currentWebsiteID, hasSess == nil, tokHint)
 		acceptHeader := r.Header.Get("Accept")
 		isNavigation := strings.Contains(acceptHeader, "text/html")
 		if isNavigation {
@@ -2400,9 +2447,13 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_login_wall")
 			return
 		}
-		// Do not bounce /user/signin → /dashboard. That refresh-looped the Helium
-		// spinner when the pinned account cookie was dead. Login HTML failover
-		// below (and the login-wall text watch) switches to a fresh mapped cookie.
+		// Hard /user/signin navigations (and SPA full reloads) must not render Helium's
+		// blank login shell. Switch mapped cookie / return home instead of proxying
+		// members sign-in HTML (that used to leave amzpremium on a white /user/signin).
+		if h10LoginDocument(r, path) {
+			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_signin_path")
+			return
+		}
 	}
 
 	// ── 5. Build upstream request ─────────────────────────────────────────────────
