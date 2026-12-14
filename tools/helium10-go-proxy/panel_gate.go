@@ -455,6 +455,7 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 		acc, accErr := scanPanelAccount(db.QueryRow(panelAccountSelect+`
 			WHERE a.id = ? AND a.website_id = ? AND a.status = 'active' AND a.cookie != ''`, assigned, websiteID))
 		if accErr == nil {
+			log.Printf("[LB] pinned account '%s' (ID:%d) website_id=%d cookie_len=%d", acc.Name, acc.ID, websiteID, len(strings.TrimSpace(acc.Cookie)))
 			return acc, nil
 		}
 	}
@@ -465,7 +466,7 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 		return ToolAccount{}, err
 	}
 	pinPanelSessionAccount(db, sessionToken, acc, now)
-	log.Printf("[LB] auto-assigned '%s' (ID:%d) to session", acc.Name, acc.ID)
+	log.Printf("[LB] auto-assigned '%s' (ID:%d) website_id=%d cookie_len=%d", acc.Name, acc.ID, websiteID, len(strings.TrimSpace(acc.Cookie)))
 	return acc, nil
 }
 

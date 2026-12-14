@@ -1726,6 +1726,16 @@ func patcherScript(cfg Config) string {
         try {
           if (window.__h10SigninBounce) return;
           window.__h10SigninBounce = true;
+          // SPA/history sign-in attempts during boot are usually a race (checkLogin
+          // not ready yet) — bounce HOME. Do NOT burn account failover; the login
+          // wall text watch + server HTML failover handle real dead cookies.
+          var soft = reason === 'navigation_api' || reason === 'pushState' ||
+            reason === 'replaceState' || reason === 'already_on_signin' ||
+            reason === 'location_assign' || reason === 'location_replace';
+          if (soft) {
+            location.replace(HOME);
+            return;
+          }
           location.replace('/__h10_switch?location=' + encodeURIComponent(HOME) +
             '&reason=' + encodeURIComponent(reason || 'spa_signin'));
         } catch (e) {}
@@ -2447,11 +2457,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_login_wall")
 			return
 		}
-		// Hard /user/signin navigations (and SPA full reloads) must not render Helium's
-		// blank login shell. Switch mapped cookie / return home instead of proxying
-		// members sign-in HTML (that used to leave amzpremium on a white /user/signin).
+		// Hard /user/signin navigations must not render Helium's blank login shell.
+		// Prefer HOME first; real dead-cookie detection is login-wall HTML + text watch.
 		if h10LoginDocument(r, path) {
-			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_signin_path")
+			http.Redirect(w, r, home, http.StatusFound)
 			return
 		}
 	}
