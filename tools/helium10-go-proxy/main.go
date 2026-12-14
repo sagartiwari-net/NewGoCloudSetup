@@ -2837,7 +2837,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		home := h10ConfiguredHome(cfg)
 		bodyBytes = injectIntoHTMLHead(bodyBytes, `<script>if(/\/user\/sign(?:in|up)/.test(location.pathname)){history.replaceState(null,"",`+strconv.Quote(home)+`);}</script>`)
-		bodyBytes = bustHeliumAssetURLs(bodyBytes)
+		// No ?h10v= on script/link tags: a module loaded both with and without the
+		// query becomes two instances (two Reacts → useMemo of null). JS is no-store
+		// and Clear-Site-Data purges old browser copies instead.
 		purgeStaleHeliumBrowserCache(w, r)
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)
@@ -2861,9 +2863,6 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 			bodyBytes = rewriteBody(bodyBytes, pairs)
 			bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
-			if strings.Contains(contentType, "javascript") || strings.Contains(contentType, "ecmascript") {
-				bodyBytes = bustJSModuleSpecifiers(bodyBytes)
-			}
 			if canBrowserCache {
 				storeCDNCache(r, upstreamResp.StatusCode, contentType, bodyBytes)
 			}
@@ -3010,7 +3009,7 @@ func main() {
 // year; browsers kept serving a corrupt ext-install splice in
 // re-miscellaneous-*.js ("Unexpected identifier 'connectPage'"), the SPA died,
 // and Helium bounced to /user/signin → products → signin forever.
-const heliumCachePurgeVersion = "1"
+const heliumCachePurgeVersion = "2"
 
 const heliumCachePurgeCookie = "__tm_h10_cc"
 
