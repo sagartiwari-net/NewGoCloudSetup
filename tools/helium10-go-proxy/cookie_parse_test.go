@@ -36,6 +36,17 @@ func TestRemapPacvueCustomerAPIToMembers(t *testing.T) {
 	if remapPacvueCustomerAPIToMembers(other, "members.helium10.com") {
 		t.Fatal("authhub must stay on pacvue")
 	}
+
+	ext, err := url.Parse("https://h10api.pacvue.com/customer-api/api/v1/extension/check-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !remapPacvueCustomerAPIToMembers(ext, "members.helium10.com") {
+		t.Fatal("expected extension check-login remap")
+	}
+	if ext.Path != "/extension/check-login" {
+		t.Fatalf("check-login path=%q want /extension/check-login", ext.Path)
+	}
 }
 
 func TestParseCookieFromDBDedupesHeliumAuth(t *testing.T) {

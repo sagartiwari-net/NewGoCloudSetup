@@ -16,17 +16,30 @@ import (
 
 // rewriteH10ChromeStoreURLs replaces every official Helium10 Chrome Web Store
 // URL (plain + JSON-escaped) with our /ext-install page.
+//
+// Trailing match is query/hash only. A prior [^"'\\s]* form kept matching through
+// JS template backticks (allowed in that class) and ate hundreds of bytes of
+// bundle source — SyntaxError "Unexpected identifier 'connectPage'" / blank SPA.
 func rewriteH10ChromeStoreURLs(body []byte, publicBase string) []byte {
 	if len(body) == 0 {
 		return body
 	}
 	ext := strings.TrimRight(publicBase, "/") + "/ext-install"
 	id := h10ChromeWebStoreExtID
+	// Stop before quotes, whitespace, backslash, backtick, and common JS
+	// delimiters so we never swallow code after a store URL in a template literal.
+	// Put ] first so it is literal inside the character class.
+	stop := `]"'\\\s` + "`" + `,);`
+	slug := `(?:[^` + stop + `/]+/)?`
+	trail := `(?:[?#][^` + stop + `]*)?`
+	escStop := `]"'\\\s,);`
+	escSlug := `(?:[^` + escStop + `/]+\\/)?`
+	escTrail := `(?:[?#][^` + escStop + `]*)?`
 	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`https?://chromewebstore\.google\.com/detail/(?:[^"'\\\s/]+/)?` + id + `[^"'\\\s]*`),
-		regexp.MustCompile(`https?://chrome\.google\.com/webstore/detail/(?:[^"'\\\s/]+/)?` + id + `[^"'\\\s]*`),
-		regexp.MustCompile(`https?:\\/\\/chromewebstore\.google\.com\\/detail\\/(?:[^"'\\\s/]+\\/)?` + id + `[^"'\\\s]*`),
-		regexp.MustCompile(`https?:\\/\\/chrome\.google\.com\\/webstore\\/detail\\/(?:[^"'\\\s/]+\\/)?` + id + `[^"'\\\s]*`),
+		regexp.MustCompile(`https?://chromewebstore\.google\.com/detail/` + slug + id + trail),
+		regexp.MustCompile(`https?://chrome\.google\.com/webstore/detail/` + slug + id + trail),
+		regexp.MustCompile(`https?:\\/\\/chromewebstore\.google\.com\\/detail\\/` + escSlug + id + escTrail),
+		regexp.MustCompile(`https?:\\/\\/chrome\.google\.com\\/webstore\\/detail\\/` + escSlug + id + escTrail),
 	}
 	escapedExt := strings.ReplaceAll(ext, "/", `\/`)
 	for i, re := range patterns {
@@ -46,6 +59,68 @@ func h10ExtInstallGuardScript() string {
 	// (context canceled on API posts + infinite skeleton load).
 	return `<script data-tm-h10-ext="1">
 (function(){
+  // Persist navigation causes across hard reloads (Black Box refresh loop debug/fix).
+  try {
+    var _log = function(why, extra) {
+      var a = [];
+      try { a = JSON.parse(sessionStorage.getItem('tmNavLog') || '[]'); } catch (e) {}
+      a.push({ why: why, extra: String(extra || '').slice(0, 900), href: location.href, t: Date.now() });
+      sessionStorage.setItem('tmNavLog', JSON.stringify(a.slice(-50)));
+    };
+    window.addEventListener('beforeunload', function() {
+      _log('beforeunload', new Error().stack || '');
+    });
+    var _rep = Location.prototype.replace;
+    Location.prototype.replace = function(u) {
+      _log('replace', u);
+      return _rep.apply(this, arguments);
+    };
+    var _asg = Location.prototype.assign;
+    Location.prototype.assign = function(u) {
+      _log('assign', u);
+      return _asg.apply(this, arguments);
+    };
+    var _rel = Location.prototype.reload;
+    Location.prototype.reload = function() {
+      _log('reload');
+      return _rel.apply(this, arguments);
+    };
+    var desc = Object.getOwnPropertyDescriptor(Location.prototype, 'href');
+    if (desc && desc.set) {
+      Object.defineProperty(Location.prototype, 'href', {
+        configurable: true,
+        enumerable: true,
+        get: function() { return desc.get.call(this); },
+        set: function(u) { _log('href', u); return desc.set.call(this, u); }
+      });
+    }
+    var _submit = HTMLFormElement.prototype.submit;
+    HTMLFormElement.prototype.submit = function() {
+      _log('form.submit', (this.getAttribute('action') || '') + ' ' + (this.method || ''));
+      return _submit.apply(this, arguments);
+    };
+    var _click = HTMLElement.prototype.click;
+    HTMLElement.prototype.click = function() {
+      if (this.tagName === 'A') _log('a.click', this.getAttribute('href') || this.href || '');
+      return _click.apply(this, arguments);
+    };
+    var _ce = Document.prototype.createElement;
+    Document.prototype.createElement = function(name, opts) {
+      var el = _ce.call(this, name, opts);
+      if (String(name).toLowerCase() === 'meta') {
+        var _setAttr = el.setAttribute.bind(el);
+        el.setAttribute = function(k, v) {
+          _setAttr(k, v);
+          var http = (el.getAttribute('http-equiv') || '');
+          if (/refresh/i.test(http) || /refresh/i.test(String(k)+String(v))) {
+            _log('meta-refresh', el.outerHTML);
+            return; // block meta refresh
+          }
+        };
+      }
+      return el;
+    };
+  } catch (e) {}
   if (window.__tmH10ExtGuard) return;
   window.__tmH10ExtGuard = true;
   var ID = "njmehopjdpcckochcggncklnlmikcbnb";

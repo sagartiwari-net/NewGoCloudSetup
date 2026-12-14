@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestRewriteBodyRemovesCheckLoginLockout(t *testing.T) {
+	in := []byte("window.location.assign(`${E}${pe}?re=${e}`);SG=hG(vG,`checkLogin`,e=>bG?new Promise(()=>{}):_G.get(),{fulfilled:({result:e})=>{!e.logged&&!bG&&(bG=!0,CG(),it())},rejected:()=>{bG||(bG=!0,it())}});")
+	out := string(rewriteBody(in, nil))
+	if strings.Contains(out, "window.location.assign(`${E}${pe}?re=${e}`)") {
+		t.Fatalf("it() assign should be neutralized:\n%s", out)
+	}
+	if strings.Contains(out, "bG?new Promise(()=>{}):_G.get()") {
+		t.Fatalf("check-login hang lockout should be removed:\n%s", out)
+	}
+	if !strings.Contains(out, "e=>_G.get()") {
+		t.Fatalf("check-login should always call _G.get():\n%s", out)
+	}
+	if strings.Contains(out, "bG||(bG=!0,it())") || strings.Contains(out, "!e.logged&&!bG&&(bG=!0,CG(),it())") {
+		t.Fatalf("bG permanent lock flags should be softened:\n%s", out)
+	}
+}
+
 func TestBuildDomainReplacementsKeepsCDNHostnamesIntact(t *testing.T) {
 	cfg := Config{
 		TargetURL: "https://members.helium10.com",

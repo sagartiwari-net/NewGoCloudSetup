@@ -125,9 +125,17 @@ func serveDiskCDN(w http.ResponseWriter, key string) bool {
 	if meta.ContentType != "" {
 		w.Header().Set("Content-Type", meta.ContentType)
 	}
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Del("Pragma")
-	w.Header().Del("Expires")
+	ct := strings.ToLower(meta.ContentType)
+	// Rewritten JS/CSS: never immutable (browser kept corrupt bodies via 304/ETag).
+	if strings.Contains(ct, "javascript") || strings.Contains(ct, "ecmascript") || strings.Contains(ct, "text/css") {
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Del("Expires")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Del("Pragma")
+		w.Header().Del("Expires")
+	}
 	w.Header().Set("X-Proxy-Cache", "HIT")
 	w.Header().Set("X-Helium-Cache", "disk")
 	if meta.Status == 0 {

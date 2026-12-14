@@ -620,6 +620,12 @@ func remapPacvueCustomerAPIToMembers(upstreamURL *url.URL, membersHost string) b
 	upstreamURL.Scheme = "https"
 	upstreamURL.Host = membersHost
 	upstreamURL.Path = strings.TrimPrefix(path, "/customer-api")
+	// Extension login probe lives at /extension/check-login on members (not /api/v1/...).
+	// Mapping to /api/v1/extension/check-login returns Helium 404 HTML → SPA treats as
+	// logged-out and location.assign(login) in a refresh loop on proxy hosts.
+	if upstreamURL.Path == "/api/v1/extension/check-login" {
+		upstreamURL.Path = "/extension/check-login"
+	}
 	if upstreamURL.Path == "" {
 		upstreamURL.Path = "/"
 	}
@@ -1138,6 +1144,7 @@ func rotateSessionHandler(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "client-side watchdog trigger"
 	}
+	log.Printf("[WATCHDOG] rotate-session reason=%q bypass=%v host=%s", reason, cfg.BypassAuth, r.Host)
 
 	if usesPanelAccountMode(cfg) {
 		if sessionToken == "" {
@@ -1603,6 +1610,29 @@ func rewriteBody(body []byte, pairs [][2]string) []byte {
 	for _, pair := range pairs {
 		body = bytes.ReplaceAll(body, []byte(pair[0]), []byte(pair[1]))
 	}
+	// Neutralize Helium core it() login bounce. window.location.assign is an
+	// instance native method (prototype hooks never see it); on proxy hosts any
+	// 401 to a localhost URL triggers assign(origin+/user/signin?re=...) forever.
+	body = bytes.ReplaceAll(body,
+		[]byte("window.location.assign(`${E}${pe}?re=${e}`)"),
+		[]byte("void 0"),
+	)
+	// Black Box Products mounts only when credentialsStore.checkLogin is set.
+	// After one failed /extension/check-login, core sets bG and replaces the
+	// fetcher with an eternally-pending Promise — filters stay blank forever
+	// even when later check-login calls would succeed. Drop the lockout.
+	body = bytes.ReplaceAll(body,
+		[]byte("e=>bG?new Promise(()=>{}):_G.get()"),
+		[]byte("e=>_G.get()"),
+	)
+	body = bytes.ReplaceAll(body,
+		[]byte("rejected:()=>{bG||(bG=!0,it())}"),
+		[]byte("rejected:()=>{it()}"),
+	)
+	body = bytes.ReplaceAll(body,
+		[]byte("fulfilled:({result:e})=>{!e.logged&&!bG&&(bG=!0,CG(),it())}"),
+		[]byte("fulfilled:({result:e})=>{!e.logged&&(CG(),it())}"),
+	)
 	return body
 }
 
@@ -1665,6 +1695,108 @@ func patcherScript(cfg Config) string {
     var BLOCKED = [%s];
     // Extra CDN domains proxied through our server (fixes CORS on external APIs)
     var EXTRA = %s;
+
+    // ── Kill Helium hard-refresh / login-redirect loops on proxy hosts ──
+    // Core it() calls window.location.assign (instance native method — NOT
+    // Location.prototype.assign), so prototype hooks never see it. Use the
+    // Navigation API + same-URL replace guard instead.
+    try { sessionStorage.removeItem('not-match-reloaded'); } catch (e) {}
+    (function() {
+      function sameURL(u) {
+        try {
+          var a = new URL(String(u), location.href);
+          return a.href === location.href;
+        } catch (e) {
+          return String(u) === location.href;
+        }
+      }
+      function isLoginRedirect(u) {
+        var s = String(u || '');
+        if (/\/user\/(sign|log)in/i.test(s)) return true;
+        if (/[?&]re=/.test(s)) return true;
+        return false;
+      }
+      function shouldBlock(u) { return sameURL(u) || isLoginRedirect(u); }
+      var _replace = Location.prototype.replace;
+      Location.prototype.replace = function(u) {
+        if (shouldBlock(u)) return;
+        return _replace.apply(this, arguments);
+      };
+      if (window.navigation && typeof navigation.addEventListener === 'function') {
+        navigation.addEventListener('navigate', function(e) {
+          try {
+            var u = e.destination && e.destination.url;
+            if (u && shouldBlock(u) && e.canIntercept) {
+              e.intercept({ handler: function() { return Promise.resolve(); } });
+            } else if (u && shouldBlock(u) && e.cancelable) {
+              e.preventDefault();
+            }
+          } catch (err) {}
+        });
+      }
+    })();
+
+    // ── Black Box Products: seed credentialsStore.checkLogin ──
+    // Products filters render only when checkLogin is truthy. If the SPA's
+    // first probe failed (or hung under the old bG lockout), force-fill from
+    // a successful /extension/check-login response.
+    (function ensureBlackBoxCheckLogin() {
+      var tries = 0;
+      function coreURL() {
+        try {
+          var list = performance.getEntriesByType('resource') || [];
+          for (var i = 0; i < list.length; i++) {
+            var n = list[i].name || '';
+            if (n.indexOf('loadShare') !== -1 && n.indexOf('re_mf_2_core') !== -1) return n;
+          }
+        } catch (e) {}
+        return null;
+      }
+      function accountId() {
+        try {
+          return new URLSearchParams(location.search).get('accountId')
+            || localStorage.getItem('CURRENT_ACCOUNT_ID')
+            || (window.__ACCOUNT_ID__ && String(window.__ACCOUNT_ID__))
+            || '';
+        } catch (e) { return ''; }
+      }
+      function tick() {
+        if (++tries > 40) return;
+        var u = coreURL();
+        if (!u) { setTimeout(tick, 500); return; }
+        import(u).then(function(mod) {
+          var store = mod && mod.rt;
+          var ctrl = mod && mod.at;
+          if (!store || typeof store.getState !== 'function') { setTimeout(tick, 500); return; }
+          if (store.getState().checkLogin) return;
+          var acc = accountId();
+          var path = '/extra-cdn-2/customer-api/api/v1/extension/check-login'
+            + (acc ? ('?accountId=' + encodeURIComponent(acc)) : '');
+          function apply(data) {
+            if (!data || !data.logged) return false;
+            try { store.setState({ checkLogin: data }); } catch (e) {}
+            return !!store.getState().checkLogin;
+          }
+          function viaCtrl() {
+            if (!ctrl || typeof ctrl.action !== 'function') return Promise.resolve(false);
+            return Promise.resolve().then(function() { return ctrl.action(); })
+              .then(function() { return !!store.getState().checkLogin; })
+              .catch(function() { return false; });
+          }
+          viaCtrl().then(function(ok) {
+            if (ok) return;
+            return fetch(path, { credentials: 'include' })
+              .then(function(r) { return r.ok ? r.json() : null; })
+              .then(function(data) {
+                if (apply(data)) return;
+                setTimeout(tick, 1000);
+              })
+              .catch(function() { setTimeout(tick, 1000); });
+          });
+        }).catch(function() { setTimeout(tick, 500); });
+      }
+      setTimeout(tick, 800);
+    })();
 
     // ── Watchdog: Auto-rotate account on session drop ──
     var watchdogDone = false;
@@ -1800,6 +1932,9 @@ func patcherScript(cfg Config) string {
     window.WebSocket.CLOSED = OrigWebSocket.CLOSED;
 
     // ── Block restricted paths via History API ──
+    // Soft-block only: never location.href=HOME here. Helium Black Box upsells
+    // pushState into /account/billing|subscription on a timer; hard-nav to HOME
+    // caused an infinite full-page refresh loop (~5s).
     if (BLOCKED.length > 0) {
         function isBlocked(path) {
             var clean = path.split('?')[0].replace(/\/$/, '');
@@ -1808,18 +1943,27 @@ func patcherScript(cfg Config) string {
             }
             return false;
         }
+        function blockHistory(url) {
+            if (typeof url !== 'string') return false;
+            try {
+                var p = new URL(url, O);
+                if (!isBlocked(p.pathname)) return false;
+                try {
+                    var a = JSON.parse(sessionStorage.getItem('tmNavLog') || '[]');
+                    a.push({ why: 'blocked-soft', extra: p.pathname, href: location.href, t: Date.now() });
+                    sessionStorage.setItem('tmNavLog', JSON.stringify(a.slice(-40)));
+                } catch (e) {}
+                return true;
+            } catch (e) { return false; }
+        }
         var _push = history.pushState.bind(history);
         history.pushState = function(state, title, url) {
-            if (typeof url === 'string') {
-                try { var p = new URL(url, O); if (isBlocked(p.pathname)) { window.location.href = HOME; return; } } catch(e) {}
-            }
+            if (blockHistory(url)) return;
             return _push(state, title, url);
         };
         var _replace = history.replaceState.bind(history);
         history.replaceState = function(state, title, url) {
-            if (typeof url === 'string') {
-                try { var p = new URL(url, O); if (isBlocked(p.pathname)) { window.location.href = HOME; return; } } catch(e) {}
-            }
+            if (blockHistory(url)) return;
             return _replace(state, title, url);
         };
     }
@@ -1827,6 +1971,12 @@ func patcherScript(cfg Config) string {
 </script>`,
 		targetHost, cdnHost, ownerHost, homePath, blockedListJS.String(), extraCDNJS.String(), triggerChecks.String(),
 		func() string {
+			// Standalone/local cookie mode: rotate-session is a no-op but still
+			// location.href=HOME → infinite full reload when any trigger substring
+			// appears in Black Box chrome (e.g. plan/upsell copy).
+			if cfg.BypassAuth || !dbConnected {
+				return "false"
+			}
 			if len(cfg.WatchdogTriggers) > 0 {
 				return "true"
 			}
@@ -2509,6 +2659,11 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if kLower == "strict-transport-security" {
 			continue
 		} // Strip HSTS to prevent HTTPS upgrades
+		// Rewritten JS/CSS must not keep upstream validators — browsers 304 the old
+		// corrupt body (ext-install splice) even after rewriteH10ChromeStoreURLs is fixed.
+		if kLower == "etag" || kLower == "last-modified" {
+			continue
+		}
 		if kLower == "location" {
 			for _, v := range vv {
 				newLoc := v
@@ -2524,14 +2679,25 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Browser cache: allow 1-day for safe CDN static; keep no-store for everything else.
-	canBrowserCache := cdnKey != "" && upstreamResp.StatusCode == http.StatusOK &&
+	// Disk CDN cache for static/extra-cdn (incl. rewritten JS). Browser headers are
+	// separate: never mark rewritten JS/CSS immutable — Chromium kept a corrupt
+	// ext-install splice for a year after rewriteH10ChromeStoreURLs was fixed.
+	ctLower := strings.ToLower(contentType)
+	isJSOrCSS := strings.Contains(ctLower, "javascript") ||
+		strings.Contains(ctLower, "ecmascript") ||
+		strings.Contains(ctLower, "text/css")
+	canDiskCache := cdnKey != "" && upstreamResp.StatusCode == http.StatusOK &&
 		upstreamResp.Header.Get("Set-Cookie") == "" &&
-		!strings.Contains(strings.ToLower(contentType), "text/html") &&
-		!strings.Contains(strings.ToLower(contentType), "json")
-	if canBrowserCache {
+		!strings.Contains(ctLower, "text/html") &&
+		!strings.Contains(ctLower, "json")
+	canBrowserCache := canDiskCache // used below for storeCDNCache
+	if canDiskCache && !isJSOrCSS {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Del("Pragma")
+		w.Header().Del("Expires")
+	} else if isJSOrCSS {
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Pragma", "no-cache")
 		w.Header().Del("Expires")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
