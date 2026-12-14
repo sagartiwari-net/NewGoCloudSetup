@@ -1722,63 +1722,47 @@ func patcherScript(cfg Config) string {
         if (/[?&]re=/.test(s)) return true;
         return false;
       }
-      function switchFromSignin(reason) {
+      // Soft: only BLOCK sign-in navigations (no location.replace). Replacing HOME
+      // on every SPA sign-in attempt caused a blank reload loop when the mapped
+      // cookie was dead / checkLogin raced. Real dead cookies → login-wall watch.
+      function blockSigninNav() { return; }
+      if (isLoginPath(location.pathname)) {
         try {
-          if (window.__h10SigninBounce) return;
-          window.__h10SigninBounce = true;
-          // SPA/history sign-in attempts during boot are usually a race (checkLogin
-          // not ready yet) — bounce HOME. Do NOT burn account failover; the login
-          // wall text watch + server HTML failover handle real dead cookies.
-          var soft = reason === 'navigation_api' || reason === 'pushState' ||
-            reason === 'replaceState' || reason === 'already_on_signin' ||
-            reason === 'location_assign' || reason === 'location_replace';
-          if (soft) {
+          if (sessionStorage.getItem('__h10_home_once') !== '1') {
+            sessionStorage.setItem('__h10_home_once', '1');
             location.replace(HOME);
-            return;
           }
-          location.replace('/__h10_switch?location=' + encodeURIComponent(HOME) +
-            '&reason=' + encodeURIComponent(reason || 'spa_signin'));
-        } catch (e) {}
-      }
-      if (isLoginPath(location.pathname + location.search)) {
-        switchFromSignin('already_on_signin');
+        } catch (e) {
+          location.replace(HOME);
+        }
         return;
       }
       function shouldBlock(u) { return sameURL(u) || isLoginRedirect(u); }
       var _replace = Location.prototype.replace;
       Location.prototype.replace = function(u) {
-        if (isLoginRedirect(u)) { switchFromSignin('location_replace'); return; }
+        if (isLoginRedirect(u)) { blockSigninNav(); return; }
         if (shouldBlock(u)) return;
         return _replace.apply(this, arguments);
       };
       var _assign = Location.prototype.assign;
       Location.prototype.assign = function(u) {
-        if (isLoginRedirect(u)) { switchFromSignin('location_assign'); return; }
+        if (isLoginRedirect(u)) { blockSigninNav(); return; }
         return _assign.apply(this, arguments);
       };
       var _push = history.pushState;
       history.pushState = function(state, title, url) {
-        if (url && isLoginRedirect(url)) { switchFromSignin('pushState'); return; }
+        if (url && isLoginRedirect(url)) { blockSigninNav(); return; }
         return _push.apply(this, arguments);
       };
       var _rep = history.replaceState;
       history.replaceState = function(state, title, url) {
-        if (url && isLoginRedirect(url)) { switchFromSignin('replaceState'); return; }
+        if (url && isLoginRedirect(url)) { blockSigninNav(); return; }
         return _rep.apply(this, arguments);
       };
       if (window.navigation && typeof navigation.addEventListener === 'function') {
         navigation.addEventListener('navigate', function(e) {
           try {
             var u = e.destination && e.destination.url;
-            if (u && isLoginRedirect(u)) {
-              if (e.canIntercept) {
-                e.intercept({ handler: function() { switchFromSignin('navigation_api'); } });
-              } else if (e.cancelable) {
-                e.preventDefault();
-                switchFromSignin('navigation_api');
-              }
-              return;
-            }
             if (u && shouldBlock(u) && e.canIntercept) {
               e.intercept({ handler: function() { return Promise.resolve(); } });
             } else if (u && shouldBlock(u) && e.cancelable) {

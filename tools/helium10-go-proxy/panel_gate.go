@@ -411,7 +411,7 @@ func claimPanelAccount(cfg Config, websiteID ...int) (ToolAccount, error) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, _ = db.Exec(`UPDATE accounts SET last_used_at=? WHERE id=?`, now, acc.ID)
-	log.Printf("[LB] claimed account '%s' (ID:%d) for %s", acc.Name, acc.ID, cfg.PublicHost)
+	log.Printf("[LB] claimed account '%s' (ID:%d) website_id=%d", acc.Name, acc.ID, wid)
 	return acc, nil
 }
 

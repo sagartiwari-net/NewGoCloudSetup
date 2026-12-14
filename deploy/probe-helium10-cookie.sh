@@ -159,8 +159,15 @@ PY
 
 echo "== members dashboard =="
 probe members "https://members.helium10.com/dashboard"
+if grep -qiE 'Log In to Helium|/user/signin|Forgot password' /tmp/h10-probe-body 2>/dev/null; then
+  echo "WARN: members body looks like LOGIN WALL (HTTP 200 alone is not enough)"
+fi
+echo "== members check-login =="
+probe check_login "https://members.helium10.com/extension/check-login"
 echo "== pacvue /customers/me =="
 probe pacvue_me "https://h10api.pacvue.com/customer-api/api/v1/customers/me"
 echo "== done =="
-echo "Expect: members logged-in HTML + pacvue_me HTTP 200."
-echo "If still 401: paste a NEW cookie captured while that same proxy is the browser egress."
+echo "Expect: check_login JSON logged:true + pacvue_me HTTP 200."
+echo "If pacvue 401: cookie is dead OR IP-bound. Capture a NEW cookie while browsing"
+echo "through the SAME proxy as accounts.proxy (amzpremium uses proxy_id=1)."
+echo "Cookie _identity IP must match that proxy's egress IP."
