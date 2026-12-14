@@ -1610,7 +1610,7 @@ func bustHeliumAssetURLs(html []byte) []byte {
 	// New query so Chromium cannot reuse a year-long immutable disk-cache of a
 	// previously rewritten (or broken) Helium bundle. Upstream query is stripped.
 	return regexp.MustCompile(`(?i)(<(?:script|link)\b[^>]*?\b(?:src|href)=["'])([^"']+\.(?:js|css))(?:\?[^"']*)?(["'])`).
-		ReplaceAll(html, []byte("${1}${2}?h10v=5${3}"))
+		ReplaceAll(html, []byte("${1}${2}?h10v=6${3}"))
 }
 
 func rewriteBody(body []byte, pairs [][2]string) []byte {
@@ -1946,7 +1946,7 @@ func patcherScript(cfg Config) string {
 			// Standalone/local cookie mode: rotate-session is a no-op but still
 			// location.href=HOME → infinite full reload when any trigger substring
 			// appears in Black Box chrome (e.g. plan/upsell copy).
-			if cfg.BypassAuth || !dbConnected {
+			if cfg.BypassAuth || !dbConnected || usesPanelAccountMode(cfg) {
 				return "false"
 			}
 			if len(cfg.WatchdogTriggers) > 0 {
@@ -2376,11 +2376,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_login_wall")
 			return
 		}
-		// Full document /user/signin: cookie is often still valid (check-login logged:true).
-		// Send them home. Client hooks preventDefault the SPA from committing a blank sign-in.
+		// A 302 from /user/signin back to HOME refresh-loops: cached bundles still
+		// assign the sign-in URL, the server sends them home, Helium assigns again.
+		// Serve the app document on this URL instead (no redirect).
 		if h10LoginDocument(r, path) {
-			http.Redirect(w, r, home, http.StatusFound)
-			return
+			homePath := home
+			if homePath == "" {
+				homePath = "/black-box/products"
+			}
+			r.URL.Path = homePath
+			path = homePath
 		}
 	}
 
@@ -2748,9 +2753,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		// Inject our patcher script before FIRST </head> only (ReplaceAll breaks
 		// embedded "</head>" strings in Helium bundles).
 		injectStr := ""
-		if usesPanelAccountMode(cfg) && !cfg.BypassAuth {
-			injectStr += h10LoginWatchScript(cfg)
-		}
+		// Login-wall watcher location.replace('/__h10_switch') was refresh-looping
+		// a valid check-login (logged:true) session. Real dead cookies are handled
+		// by the server HTML login detector.
 		injectStr += patcherScript(cfg)
 		if strings.TrimSpace(cfg.InjectCSS) != "" {
 			injectStr += "<style>" + cfg.InjectCSS + "</style>"
@@ -2769,8 +2774,13 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			bodyBytes = injectIntoHTMLHead(bodyBytes, injectStr)
 		}
 
+		// Drop Chromium's immutable disk cache of older bundles (it() still
+		// assigned /user/signin). Cookies and storage stay.
+		w.Header().Set("Clear-Site-Data", "\"cache\"")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		home := h10ConfiguredHome(cfg)
+		bodyBytes = injectIntoHTMLHead(bodyBytes, `<script>if(/\/user\/sign(?:in|up)/.test(location.pathname)){history.replaceState(null,"",`+strconv.Quote(home)+`);}</script>`)
 		bodyBytes = bustHeliumAssetURLs(bodyBytes)
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)
