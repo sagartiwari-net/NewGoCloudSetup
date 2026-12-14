@@ -626,6 +626,8 @@ func (s *server) issueAccessToken(websiteID int, domain, username, productID, ip
 	if err != nil {
 		return "", err
 	}
+	// Same Host reports path as panel Access — async so the open link is not delayed by IP lookup.
+	go s.recordOpenHostReport(websiteID, username, ip)
 	scheme := strings.TrimSpace(os.Getenv("TOOL_PUBLIC_SCHEME"))
 	if scheme != "https" {
 		scheme = "http"

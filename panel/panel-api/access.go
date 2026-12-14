@@ -77,11 +77,7 @@ func (s *server) openAccess(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if ip != "" {
-		kind, org, location := classifyIP(ip)
-		_, _ = s.db.Exec(`INSERT INTO host_reports (website_id, username, client_ip, ip_type, org, location, created_at) VALUES (?,?,?,?,?,?,?)`,
-			body.WebsiteID, body.Username, ip, kind, org, location, now.Format(time.RFC3339))
-	}
+	s.recordOpenHostReport(body.WebsiteID, body.Username, ip)
 	// TOOL_PUBLIC_SCHEME=https after SSL; default http so pre-SSL access links work.
 	// Browser/nginx still decide asset scheme via X-Forwarded-Proto on the tool itself.
 	scheme := strings.TrimSpace(os.Getenv("TOOL_PUBLIC_SCHEME"))
@@ -173,6 +169,28 @@ func requestIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// recordOpenHostReport writes VPN/proxy/hosting classification for Access opens
+// (panel Access tab and reseller website Access button). Skips private IPs and
+// duplicates within 30 minutes so tool-side watchers do not double-insert.
+func (s *server) recordOpenHostReport(websiteID int, username, rawIP string) {
+	if websiteID <= 0 || strings.TrimSpace(username) == "" {
+		return
+	}
+	ip := publicIP(rawIP)
+	if ip == "" {
+		return
+	}
+	var recent int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM host_reports WHERE website_id=? AND username=? AND client_ip=? AND created_at>=?`,
+		websiteID, username, ip, time.Now().UTC().Add(-30*time.Minute).Format(time.RFC3339)).Scan(&recent)
+	if recent > 0 {
+		return
+	}
+	kind, org, location := classifyIP(ip)
+	_, _ = s.db.Exec(`INSERT INTO host_reports (website_id, username, client_ip, ip_type, org, location, created_at) VALUES (?,?,?,?,?,?,?)`,
+		websiteID, username, ip, kind, org, location, time.Now().UTC().Format(time.RFC3339))
 }
 
 func classifyIP(ip string) (kind, org, location string) {
