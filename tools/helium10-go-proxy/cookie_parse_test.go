@@ -2,6 +2,22 @@ package main
 
 import "testing"
 
+func TestHeliumUpstreamNeedsCookie(t *testing.T) {
+	cases := map[string]bool{
+		"members.helium10.com": true,
+		"app.helium10.com":     true,
+		"h10api.pacvue.com":    true,
+		"cdn.pacvue.com":       true,
+		"example.com":          false,
+		"":                     false,
+	}
+	for host, want := range cases {
+		if got := heliumUpstreamNeedsCookie(host); got != want {
+			t.Fatalf("heliumUpstreamNeedsCookie(%q)=%v want %v", host, got, want)
+		}
+	}
+}
+
 func TestParseCookieFromDBDedupesHeliumAuth(t *testing.T) {
 	raw := `[
   {"domain":".members.helium10.com","hostOnly":false,"name":"sid","value":"dot-sid","expirationDate":1},

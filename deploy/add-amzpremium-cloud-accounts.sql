@@ -24,12 +24,20 @@ SELECT w.id,
    AND COALESCE(w.kind, '') != 'recloud'
    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.website_id = w.id);
 
--- Follow the upays.in mapped cookie (Helium / ChatGPT / …) so amzpremium is not blank.
+-- Follow the matching *.upays.in cookie for cloud tools — EXCEPT Helium 10.
+-- hhlm.amzpremium.com is a separate website with its own mapped cookie (do not link).
 DELETE acl FROM account_cookie_links acl
  JOIN accounts follower ON follower.id = acl.follower_account_id
  JOIN websites fw ON fw.id = follower.website_id
  WHERE fw.domain LIKE '%.amzpremium.com'
-   AND COALESCE(fw.kind, '') != 'recloud';
+   AND COALESCE(fw.kind, '') != 'recloud'
+   AND fw.domain != 'hhlm.amzpremium.com';
+
+-- Drop any accidental Helium cookie-share link so amzpremium stays independent.
+DELETE acl FROM account_cookie_links acl
+ JOIN accounts follower ON follower.id = acl.follower_account_id
+ JOIN websites fw ON fw.id = follower.website_id
+ WHERE fw.domain = 'hhlm.amzpremium.com';
 
 INSERT INTO account_cookie_links (follower_account_id, source_account_id, created_at)
 SELECT follower.id, source.id, UTC_TIMESTAMP()
@@ -38,6 +46,7 @@ SELECT follower.id, source.id, UTC_TIMESTAMP()
   JOIN websites ow ON ow.domain = CONCAT(SUBSTRING_INDEX(fw.domain, '.', 1), '.upays.in')
   JOIN accounts source ON source.website_id = ow.id
  WHERE fw.domain LIKE '%.amzpremium.com'
+   AND fw.domain != 'hhlm.amzpremium.com'
    AND COALESCE(fw.kind, '') != 'recloud'
    AND TRIM(COALESCE(source.cookie, '')) <> ''
    AND follower.id = (
@@ -48,7 +57,7 @@ SELECT follower.id, source.id, UTC_TIMESTAMP()
          WHERE a3.website_id = ow.id AND TRIM(COALESCE(a3.cookie, '')) <> ''
    );
 
--- Helium proxy reads accounts.cookie directly (does not resolve links at request time).
+-- Proxies read accounts.cookie directly (links are a panel convenience).
 UPDATE accounts follower
   JOIN account_cookie_links acl ON acl.follower_account_id = follower.id
   JOIN accounts source ON source.id = acl.source_account_id
@@ -58,5 +67,6 @@ UPDATE accounts follower
        follower.failure_count = 0,
        follower.cookie_updated_at = UTC_TIMESTAMP()
  WHERE fw.domain LIKE '%.amzpremium.com'
+   AND fw.domain != 'hhlm.amzpremium.com'
    AND COALESCE(fw.kind, '') != 'recloud'
    AND TRIM(COALESCE(source.cookie, '')) <> '';

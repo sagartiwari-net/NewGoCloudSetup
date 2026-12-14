@@ -586,6 +586,16 @@ func loadLocalCookieAccount(cfg Config) (ToolAccount, error) {
 	}, nil
 }
 
+// heliumUpstreamNeedsCookie reports whether the mapped Helium account cookie must be
+// forwarded to this upstream host. customer-api calls are rewritten to h10api.pacvue.com.
+func heliumUpstreamNeedsCookie(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.HasSuffix(host, "helium10.com") || strings.HasSuffix(host, "pacvue.com")
+}
+
 // heliumCookieDomainScore prefers members.helium10.com host-only auth cookies over
 // parent-domain duplicates. Exporting from Chrome often yields two sid/_identity values;
 // sending both in one Cookie header makes Helium /me return 401 while the official
@@ -2285,15 +2295,17 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Set account cookie and user-agent
 	accountCookieStr := parseCookieFromDB(activeAcc.Cookie)
 	clientCookies := accountCookieStr
-	// Helium10.com gets only the mapped account cookie. Browser leftovers from a
-	// previous account keep the dashboard spinning / signed-out after cookie swaps.
+	// Helium auth APIs also live on h10api.pacvue.com (extra-cdn-2). Stripping cookies
+	// there made /customers/me return 401 while members HTML still loaded.
 	hostWithoutPort := upstreamURL.Host
 	if h, _, err := net.SplitHostPort(upstreamURL.Host); err == nil {
 		hostWithoutPort = h
 	}
-	if strings.HasSuffix(hostWithoutPort, "helium10.com") {
+	cookieAttached := false
+	if heliumUpstreamNeedsCookie(hostWithoutPort) {
 		if accountCookieStr != "" {
 			upstreamReq.Header.Set("Cookie", accountCookieStr)
+			cookieAttached = true
 		} else {
 			upstreamReq.Header.Del("Cookie")
 		}
@@ -2427,9 +2439,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		lowPath := strings.ToLower(path)
 		if strings.Contains(lowPath, "/me") || strings.Contains(lowPath, "segment-traits") ||
 			strings.Contains(lowPath, "/api/") || strings.HasSuffix(lowPath, "/me") {
-			log.Printf("[AUTH] upstream %d user=%s account=%s(ID:%d) path=%s host=%s cookie_bytes=%d proxy=%v",
-				upstreamResp.StatusCode, currentUser, activeAcc.Name, activeAcc.ID, path, publicHost,
-				len(accountCookieStr), strings.TrimSpace(activeAcc.Proxy) != "")
+			log.Printf("[AUTH] upstream %d user=%s account=%s(ID:%d) path=%s public=%s upstream_host=%s cookie_attached=%v cookie_bytes=%d proxy=%v",
+				upstreamResp.StatusCode, currentUser, activeAcc.Name, activeAcc.ID, path, publicHost, hostWithoutPort,
+				cookieAttached, len(accountCookieStr), strings.TrimSpace(activeAcc.Proxy) != "")
 		}
 	}
 
