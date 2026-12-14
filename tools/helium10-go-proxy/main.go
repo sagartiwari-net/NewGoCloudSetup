@@ -1717,26 +1717,35 @@ func patcherScript(cfg Config) string {
         return /\/user\/(sign|log)in/i.test(s) || /\/signin/i.test(s);
       }
       function isLoginRedirect(u) {
-        var s = String(u || '');
-        if (isLoginPath(s)) return true;
-        if (/[?&]re=/.test(s)) return true;
-        return false;
+        return isLoginPath(u);
       }
-      // Soft: only BLOCK sign-in navigations (no location.replace HOME loop).
-      // Full document /user/signin is handled by the server (cookie-expired card).
+      // Stay on the current Helium page. Never intercept() a sign-in navigation:
+      // an empty intercept commits the URL to /user/signin and blanks the document
+      // even when check-login already returned logged:true.
       function blockSigninNav() { return; }
       if (isLoginPath(location.pathname)) {
-        // Force a full navigation so the server can render the cookie card.
-        try {
-          location.replace('/__h10_switch?location=' + encodeURIComponent(HOME) + '&reason=client_on_signin');
-        } catch (e) {}
+        try { location.replace(HOME); } catch (e) {}
         return;
       }
       function shouldBlock(u) { return sameURL(u) || isLoginRedirect(u); }
+      try {
+        var hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype, 'href');
+        if (hrefDesc && hrefDesc.set) {
+          Object.defineProperty(Location.prototype, 'href', {
+            configurable: true,
+            enumerable: hrefDesc.enumerable,
+            get: hrefDesc.get,
+            set: function(u) {
+              if (isLoginRedirect(u)) { blockSigninNav(); return; }
+              return hrefDesc.set.call(this, u);
+            }
+          });
+        }
+      } catch (e) {}
       var _replace = Location.prototype.replace;
       Location.prototype.replace = function(u) {
         if (isLoginRedirect(u)) { blockSigninNav(); return; }
-        if (shouldBlock(u)) return;
+        if (sameURL(u)) return;
         return _replace.apply(this, arguments);
       };
       var _assign = Location.prototype.assign;
@@ -1758,11 +1767,10 @@ func patcherScript(cfg Config) string {
         navigation.addEventListener('navigate', function(e) {
           try {
             var u = e.destination && e.destination.url;
-            if (u && shouldBlock(u) && e.canIntercept) {
-              e.intercept({ handler: function() { return Promise.resolve(); } });
-            } else if (u && shouldBlock(u) && e.cancelable) {
-              e.preventDefault();
-            }
+            // preventDefault only. intercept() replaces the document with an empty
+            // commit and leaves a white /user/signin.
+            if (u && isLoginRedirect(u) && e.cancelable) e.preventDefault();
+            else if (u && sameURL(u) && e.cancelable) e.preventDefault();
           } catch (err) {}
         });
       }
@@ -2436,10 +2444,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_login_wall")
 			return
 		}
-		// Hard /user/signin → clear cookie-expired card (never blank Helium shell,
-		// never HOME redirect loop when the only mapped cookie is dead).
+		// Full document /user/signin: cookie is often still valid (check-login logged:true).
+		// Send them home. Client hooks preventDefault the SPA from committing a blank sign-in.
 		if h10LoginDocument(r, path) {
-			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_signin_path")
+			http.Redirect(w, r, home, http.StatusFound)
 			return
 		}
 	}
