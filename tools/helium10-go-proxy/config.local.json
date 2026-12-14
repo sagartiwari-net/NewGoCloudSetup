@@ -1,14 +1,15 @@
 {
-  "panel_db": "/Users/sagartiwari/Desktop/oneclickgo/pending-tools/panel-api/data/panel.db",
+  "panel_db": "",
   "port": "5201",
   "bypass_auth": true,
+  "local_test_mode": true,
   "target_url": "https://members.helium10.com",
   "cdn_url": "https://members.helium10.com",
   "public_host": "127.0.0.1:5201",
   "public_scheme": "http",
   "tool_name": "Helium10 Local",
   "credit_label": "Searches",
-  "home_path": "/dashboard",
+  "home_path": "/black-box/products",
   "counted_paths": [],
   "counted_prefixes": [],
   "blocked_paths": [

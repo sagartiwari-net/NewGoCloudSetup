@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"net/url"
+	"testing"
+)
 
 func TestHeliumUpstreamNeedsCookie(t *testing.T) {
 	cases := map[string]bool{
@@ -15,6 +18,23 @@ func TestHeliumUpstreamNeedsCookie(t *testing.T) {
 		if got := heliumUpstreamNeedsCookie(host); got != want {
 			t.Fatalf("heliumUpstreamNeedsCookie(%q)=%v want %v", host, got, want)
 		}
+	}
+}
+
+func TestRemapPacvueCustomerAPIToMembers(t *testing.T) {
+	u, err := url.Parse("https://h10api.pacvue.com/customer-api/api/v1/customers/me?accountId=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !remapPacvueCustomerAPIToMembers(u, "members.helium10.com") {
+		t.Fatal("expected remap")
+	}
+	if u.Host != "members.helium10.com" || u.Path != "/api/v1/customers/me" || u.RawQuery != "accountId=1" {
+		t.Fatalf("got %s", u.String())
+	}
+	other, _ := url.Parse("https://h10api.pacvue.com/authhub/api/v1/token")
+	if remapPacvueCustomerAPIToMembers(other, "members.helium10.com") {
+		t.Fatal("authhub must stay on pacvue")
 	}
 }
 

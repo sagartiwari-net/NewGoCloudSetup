@@ -596,6 +596,36 @@ func heliumUpstreamNeedsCookie(host string) bool {
 	return strings.HasSuffix(host, "helium10.com") || strings.HasSuffix(host, "pacvue.com")
 }
 
+// remapPacvueCustomerAPIToMembers rewrites h10api.pacvue.com/customer-api/api/v1/... to
+// members.helium10.com/api/v1/... Cookie auth works on members; pacvue customer-api
+// returns 401 without a separate Bearer token the SPA does not send through our proxy.
+func remapPacvueCustomerAPIToMembers(upstreamURL *url.URL, membersHost string) bool {
+	if upstreamURL == nil {
+		return false
+	}
+	host := strings.ToLower(upstreamURL.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if host != "h10api.pacvue.com" {
+		return false
+	}
+	path := upstreamURL.Path
+	if !strings.HasPrefix(path, "/customer-api/") {
+		return false
+	}
+	if membersHost == "" {
+		membersHost = "members.helium10.com"
+	}
+	upstreamURL.Scheme = "https"
+	upstreamURL.Host = membersHost
+	upstreamURL.Path = strings.TrimPrefix(path, "/customer-api")
+	if upstreamURL.Path == "" {
+		upstreamURL.Path = "/"
+	}
+	return true
+}
+
 // heliumCookieDomainScore prefers members.helium10.com host-only auth cookies over
 // parent-domain duplicates. Exporting from Chrome often yields two sid/_identity values;
 // sending both in one Cookie header makes Helium /me return 401 while the official
@@ -2274,6 +2304,15 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			pathHost = host
 			isPathHost = true
 		}
+	}
+
+	// Black Box / MFE call h10api.pacvue.com/customer-api/... which 401s with session
+	// cookies. The same payloads work on members.helium10.com/api/v1/...
+	membersHost := targetParsed.Host
+	if remapPacvueCustomerAPIToMembers(&upstreamURL, membersHost) {
+		isExtraCDN = false
+		extraCDNIndex = -1
+		log.Printf("[H10] remapped pacvue customer-api → %s%s", upstreamURL.Host, upstreamURL.Path)
 	}
 
 	upstreamReq, err := http.NewRequestWithContext(
