@@ -48,8 +48,9 @@ else
 fi
 
 echo "== 3. rebuild + restart cloud tools that bake extension zips per host =="
-# selleramp: manifest + tenant allowlist. heliumlearning + cnva: zip host follows request host (tenantPublicHost).
-for tool in selleramp heliumlearning cnva; do
+# helium10: Black Box home + tenantPublicHost bake for hhlm.amzpremium.com.
+# selleramp / heliumlearning / cnva: zip host follows request host.
+for tool in helium10 selleramp heliumlearning cnva; do
   echo "--- $tool ---"
   "${ROOT}/deploy/build-one.sh" "$tool"
   "${ROOT}/deploy/start-tool.sh" "$tool"

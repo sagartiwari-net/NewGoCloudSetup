@@ -1579,7 +1579,11 @@ func patcherScript(cfg Config) string {
     var watchdogDone = false;
     function checkWatchdog() {
         if (watchdogDone) return;
-        var txt = document.body ? document.body.innerHTML || '' : '';
+        // innerText only — innerHTML matches strings inside our injected scripts / Helium bundles
+        // and false-triggered reconnect → blank Black Box / dashboard shells.
+        var txt = '';
+        try { txt = (document.body && document.body.innerText) || ''; } catch (e) {}
+        if (!txt || txt.length < 20) return;
         var isTrigger = false, reason = '';
         %s
         if (isTrigger) {
@@ -2143,10 +2147,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// ── 4b. Login wall → next account (panel) ─────────────────────────────────────
 	if usesPanelAccountMode(cfg) && !cfg.BypassAuth && currentUser != "" {
-		home := cfg.HomePath
-		if home == "" {
-			home = "/dashboard"
-		}
+		home := h10ConfiguredHome(cfg)
 		// Extension "Log in" opens /user/signup?type=chrome-extension (or signin).
 		// Stay in-tool and land on home; the extension SW then hits /extension/check-login
 		// (cookie bridge attaches ct_session) to finish login.

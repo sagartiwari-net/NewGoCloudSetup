@@ -84,10 +84,7 @@ func h10SafeReturn(raw, home string) string {
 
 // serveH10AccountSwitch runs when Helium 10 shows the login wall.
 func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, sessionToken, currentUser string, activeAcc ToolAccount, reason string) {
-	home := cfg.HomePath
-	if home == "" {
-		home = "/dashboard"
-	}
+	home := h10ConfiguredHome(cfg)
 	home = h10SafeReturn(r.URL.Query().Get("location"), home)
 	if qReason := strings.TrimSpace(r.URL.Query().Get("reason")); qReason != "" {
 		reason = qReason
@@ -129,11 +126,15 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 	})
 }
 
-func h10LoginWatchScript(cfg Config) string {
-	home := cfg.HomePath
-	if home == "" {
-		home = "/dashboard"
+func h10ConfiguredHome(cfg Config) string {
+	if home := strings.TrimSpace(cfg.HomePath); home != "" {
+		return home
 	}
+	return "/black-box/products"
+}
+
+func h10LoginWatchScript(cfg Config) string {
+	home := h10ConfiguredHome(cfg)
 	// NOTE: needle strings are split so body.textContent cannot match this script itself.
 	// Device-lock CSS sets html{visibility:hidden}; innerText is then empty and a
 	// textContent fallback would false-trigger failover ("h10_login_text") even when
