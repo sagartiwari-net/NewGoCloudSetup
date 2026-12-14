@@ -2838,6 +2838,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		home := h10ConfiguredHome(cfg)
 		bodyBytes = injectIntoHTMLHead(bodyBytes, `<script>if(/\/user\/sign(?:in|up)/.test(location.pathname)){history.replaceState(null,"",`+strconv.Quote(home)+`);}</script>`)
 		bodyBytes = bustHeliumAssetURLs(bodyBytes)
+		purgeStaleHeliumBrowserCache(w, r)
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)
 		return
@@ -3002,4 +3003,32 @@ func main() {
 	if err := server.ListenAndServe(); err != nil {
 		log.Fatalf("[SERVER] Fatal: %v", err)
 	}
+}
+
+// heliumCachePurgeVersion: bump to make every browser drop its HTTP cache for
+// this host once more. Older binaries marked rewritten Helium JS immutable for a
+// year; browsers kept serving a corrupt ext-install splice in
+// re-miscellaneous-*.js ("Unexpected identifier 'connectPage'"), the SPA died,
+// and Helium bounced to /user/signin → products → signin forever.
+const heliumCachePurgeVersion = "1"
+
+const heliumCachePurgeCookie = "__tm_h10_cc"
+
+// purgeStaleHeliumBrowserCache sends Clear-Site-Data: "cache" once per browser
+// (per host) on an HTML document. Only the HTTP cache is cleared — cookies,
+// localStorage and the device proof stay, so the session is not logged out.
+func purgeStaleHeliumBrowserCache(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(heliumCachePurgeCookie); err == nil && c.Value == heliumCachePurgeVersion {
+		return
+	}
+	w.Header().Set("Clear-Site-Data", `"cache"`)
+	http.SetCookie(w, &http.Cookie{
+		Name:     heliumCachePurgeCookie,
+		Value:    heliumCachePurgeVersion,
+		Path:     "/",
+		MaxAge:   400 * 24 * 3600,
+		HttpOnly: true,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		SameSite: http.SameSiteLaxMode,
+	})
 }
