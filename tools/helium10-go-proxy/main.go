@@ -2259,6 +2259,12 @@ func isPublicAssetPath(path string) bool {
 }
 
 func proxyHandler(w http.ResponseWriter, r *http.Request) {
+	// One :5201 process serves many tenant hosts (upays, amzpremium, seogbtools).
+	// aaPanel's global proxy_cache keys on 127.0.0.1:5201+URI, not Host, so a
+	// bundle rewritten for one tenant was served to another (Black Box chunks
+	// loaded from hhlm.seogbtools.com on hhlm.amzpremium.com -> CORS 403 -> signin
+	// loop). X-Accel-Expires: 0 tells nginx never to cache Helium responses.
+	w.Header().Set("X-Accel-Expires", "0")
 	cfg := loadConfig()
 	path := r.URL.Path
 
@@ -3011,7 +3017,7 @@ func main() {
 // year; browsers kept serving a corrupt ext-install splice in
 // re-miscellaneous-*.js ("Unexpected identifier 'connectPage'"), the SPA died,
 // and Helium bounced to /user/signin → products → signin forever.
-const heliumCachePurgeVersion = "2"
+const heliumCachePurgeVersion = "3"
 
 const heliumCachePurgeCookie = "__tm_h10_cc"
 
