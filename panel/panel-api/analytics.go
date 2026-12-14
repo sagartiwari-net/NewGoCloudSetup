@@ -409,6 +409,24 @@ func (s *server) userReportIPs(op operator, username string, websiteID int) []an
 		}
 	}
 
+	// Fallback: same IP already classified for another username (Host reports are per-user).
+	for _, row := range aggs {
+		if meta := hostByIP[row.ip]; meta[0] != "" {
+			continue
+		}
+		scopeWhere, scopeArgs := s.scope(op, "h.website_id")
+		var kind, org, location string
+		_ = s.db.QueryRow(`SELECT h.ip_type, h.org, h.location FROM host_reports h
+			WHERE h.client_ip=? AND LOWER(TRIM(COALESCE(h.ip_type,''))) NOT IN ('','unknown')
+			  AND (TRIM(COALESCE(h.org,''))<>'' OR TRIM(COALESCE(h.location,''))<>'')
+			  AND (`+scopeWhere+`)
+			ORDER BY h.created_at DESC LIMIT 1`, append([]any{row.ip}, scopeArgs...)...).
+			Scan(&kind, &org, &location)
+		if strings.TrimSpace(kind) != "" {
+			hostByIP[row.ip] = [3]string{kind, org, location}
+		}
+	}
+
 	items := []any{}
 	seen := map[string]bool{}
 	for _, row := range aggs {
