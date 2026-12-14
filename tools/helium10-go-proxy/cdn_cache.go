@@ -128,7 +128,7 @@ func serveDiskCDN(w http.ResponseWriter, key string) bool {
 	ct := strings.ToLower(meta.ContentType)
 	// Rewritten JS/CSS: never immutable (browser kept corrupt bodies via 304/ETag).
 	if strings.Contains(ct, "javascript") || strings.Contains(ct, "ecmascript") || strings.Contains(ct, "text/css") {
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Del("Expires")
 	} else {

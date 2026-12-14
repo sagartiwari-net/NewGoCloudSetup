@@ -1606,6 +1606,13 @@ func buildDomainReplacements(publicScheme, publicHost string, cfg Config) [][2]s
 	return pairs
 }
 
+func bustHeliumAssetURLs(html []byte) []byte {
+	// New query so Chromium cannot reuse a year-long immutable disk-cache of a
+	// previously rewritten (or broken) Helium bundle. Upstream query is stripped.
+	return regexp.MustCompile(`(?i)(<(?:script|link)\b[^>]*?\b(?:src|href)=["'])([^"']+\.(?:js|css))(?:\?[^"']*)?(["'])`).
+		ReplaceAll(html, []byte("${1}${2}?h10v=5${3}"))
+}
+
 func rewriteBody(body []byte, pairs [][2]string) []byte {
 	for _, pair := range pairs {
 		body = bytes.ReplaceAll(body, []byte(pair[0]), []byte(pair[1]))
@@ -1696,85 +1703,10 @@ func patcherScript(cfg Config) string {
     // Extra CDN domains proxied through our server (fixes CORS on external APIs)
     var EXTRA = %s;
 
-    // ── Kill Helium hard-refresh / login-redirect loops on proxy hosts ──
-    // Core it() calls window.location.assign (instance native method — NOT
-    // Location.prototype.assign), so prototype hooks never see it. Use the
-    // Navigation API + same-URL replace guard instead.
-    // If SPA already landed on /user/signin, bounce to account switch (not blank login).
+    // it() in the Helium bundle is already rewritten to a no-op (no location.assign
+    // to /user/signin). Do not hook Navigation/history here: preventDefault and an
+    // empty intercept left /black-box/products as a white document.
     try { sessionStorage.removeItem('not-match-reloaded'); } catch (e) {}
-    (function() {
-      function sameURL(u) {
-        try {
-          var a = new URL(String(u), location.href);
-          return a.href === location.href;
-        } catch (e) {
-          return String(u) === location.href;
-        }
-      }
-      function isLoginPath(u) {
-        var s = String(u || '');
-        try { s = new URL(s, location.href).pathname || s; } catch (e) {}
-        return /\/user\/(sign|log)in/i.test(s) || /\/signin/i.test(s);
-      }
-      function isLoginRedirect(u) {
-        return isLoginPath(u);
-      }
-      // Stay on the current Helium page. Never intercept() a sign-in navigation:
-      // an empty intercept commits the URL to /user/signin and blanks the document
-      // even when check-login already returned logged:true.
-      function blockSigninNav() { return; }
-      if (isLoginPath(location.pathname)) {
-        try { location.replace(HOME); } catch (e) {}
-        return;
-      }
-      function shouldBlock(u) { return sameURL(u) || isLoginRedirect(u); }
-      try {
-        var hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype, 'href');
-        if (hrefDesc && hrefDesc.set) {
-          Object.defineProperty(Location.prototype, 'href', {
-            configurable: true,
-            enumerable: hrefDesc.enumerable,
-            get: hrefDesc.get,
-            set: function(u) {
-              if (isLoginRedirect(u)) { blockSigninNav(); return; }
-              return hrefDesc.set.call(this, u);
-            }
-          });
-        }
-      } catch (e) {}
-      var _replace = Location.prototype.replace;
-      Location.prototype.replace = function(u) {
-        if (isLoginRedirect(u)) { blockSigninNav(); return; }
-        if (sameURL(u)) return;
-        return _replace.apply(this, arguments);
-      };
-      var _assign = Location.prototype.assign;
-      Location.prototype.assign = function(u) {
-        if (isLoginRedirect(u)) { blockSigninNav(); return; }
-        return _assign.apply(this, arguments);
-      };
-      var _push = history.pushState;
-      history.pushState = function(state, title, url) {
-        if (url && isLoginRedirect(url)) { blockSigninNav(); return; }
-        return _push.apply(this, arguments);
-      };
-      var _rep = history.replaceState;
-      history.replaceState = function(state, title, url) {
-        if (url && isLoginRedirect(url)) { blockSigninNav(); return; }
-        return _rep.apply(this, arguments);
-      };
-      if (window.navigation && typeof navigation.addEventListener === 'function') {
-        navigation.addEventListener('navigate', function(e) {
-          try {
-            var u = e.destination && e.destination.url;
-            // preventDefault only. intercept() replaces the document with an empty
-            // commit and leaves a white /user/signin.
-            if (u && isLoginRedirect(u) && e.cancelable) e.preventDefault();
-            else if (u && sameURL(u) && e.cancelable) e.preventDefault();
-          } catch (err) {}
-        });
-      }
-    })();
 
     // ── Black Box Products: seed credentialsStore.checkLogin ──
     // Products filters render only when checkLogin is truthy. If the SPA's
@@ -2460,6 +2392,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	upstreamURL := *r.URL
+	if q := upstreamURL.Query(); q.Has("h10v") {
+		q.Del("h10v")
+		upstreamURL.RawQuery = q.Encode()
+	}
 	upstreamURL.Scheme = targetParsed.Scheme
 	upstreamURL.Host = targetParsed.Host
 
@@ -2743,7 +2679,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Del("Pragma")
 		w.Header().Del("Expires")
 	} else if isJSOrCSS {
-		w.Header().Set("Cache-Control", "no-cache")
+		// no-store: Chromium kept rewritten JS in disk cache ("disk cache" in DevTools)
+		// and a white SPA survived no-cache revalidation.
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Del("Expires")
 	} else {
@@ -2832,6 +2770,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		bodyBytes = bustHeliumAssetURLs(bodyBytes)
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)
 		return
