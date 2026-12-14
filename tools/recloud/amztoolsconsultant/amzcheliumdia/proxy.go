@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,6 +167,43 @@ func locationIsLogin(loc string) bool {
 		return strings.Contains(strings.ToLower(loc), "/login")
 	}
 	return isLoginPath(u.Path)
+}
+
+const loginHomeBounceCookie = "tm_login_bounce"
+
+// loginHomeBounceExceeded tracks /login → home redirects. Helium's SPA can 200 the
+// home shell while auth is dead, then send the browser back to /login in a loop.
+func loginHomeBounceExceeded(w http.ResponseWriter, r *http.Request, cfg Config) bool {
+	n := 0
+	if c, err := r.Cookie(loginHomeBounceCookie); err == nil {
+		n, _ = strconv.Atoi(strings.TrimSpace(c.Value))
+	}
+	n++
+	http.SetCookie(w, &http.Cookie{
+		Name:     loginHomeBounceCookie,
+		Value:    strconv.Itoa(n),
+		Path:     "/",
+		MaxAge:   90,
+		HttpOnly: true,
+		Secure:   cookieSecure(r, cfg),
+		SameSite: http.SameSiteLaxMode,
+	})
+	return n >= 2
+}
+
+func clearLoginHomeBounce(w http.ResponseWriter, r *http.Request, cfg Config) {
+	if _, err := r.Cookie(loginHomeBounceCookie); err != nil {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     loginHomeBounceCookie,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   cookieSecure(r, cfg),
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func responseLooksLoggedOut(status int, location string, body []byte) bool {
@@ -361,9 +399,22 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 			return
 		}
 		if isLoginPath(r.URL.Path) && resp.StatusCode < 400 {
+			// Helium SPA often returns 200 shell HTML while session is dead, then navigates
+			// back to /login — bouncing /login → home forever. Cap that loop.
+			if loginHomeBounceExceeded(w, r, cfg) {
+				token := sessionTokenFromRequest(r)
+				switched, _ := noteLogout(cfg, r, acc, token, "logout")
+				if switched && cfg.HomePath != "" {
+					http.Redirect(w, r, cfg.HomePath, http.StatusFound)
+					return
+				}
+				renderLoggedOutPage(w, cfg)
+				return
+			}
 			http.Redirect(w, r, requestURI, http.StatusFound)
 			return
 		}
+		clearLoginHomeBounce(w, r, cfg)
 		if isDocumentNavigation(r) && strings.Contains(strings.ToLower(ct), "text/html") {
 			viewer := ""
 			if name, err := panelSessionUsername(r); err == nil {

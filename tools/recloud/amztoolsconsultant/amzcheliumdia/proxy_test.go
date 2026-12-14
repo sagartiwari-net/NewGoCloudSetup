@@ -104,6 +104,38 @@ func TestLoginPageRetriesThenOpensHome(t *testing.T) {
 	}
 }
 
+func TestLoginHomeBounceStopsRefreshLoop(t *testing.T) {
+	oldWait := loginRetryWait
+	loginRetryWait = 0
+	t.Cleanup(func() { loginRetryWait = oldWait })
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body>helium shell</body></html>`))
+	}))
+	defer upstream.Close()
+
+	cfg := Config{
+		TargetURL:    upstream.URL,
+		HomePath:     "/black-box/products",
+		PublicHost:   "amzcheliumdia.gt4rents.com",
+		PublicScheme: "http",
+		ToolName:     "Amztoolsconsultant Helium10 Diamond",
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://amzcheliumdia.gt4rents.com/login", nil)
+	req.Header.Set("Accept", "text/html")
+	req.Host = "amzcheliumdia.gt4rents.com"
+	req.AddCookie(&http.Cookie{Name: loginHomeBounceCookie, Value: "1"})
+	rr := httptest.NewRecorder()
+	proxyUpstream(rr, req, cfg, ToolAccount{Cookie: "PHPSESSID=stale"})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "Signing you in") {
+		t.Fatalf("expected logged-out page, got %s", rr.Body.String())
+	}
+}
+
 func TestOnlyLayoutNotificationIsHidden(t *testing.T) {
 	in := []byte(`<html><head></head><body><ul class="experiment-sidebar-navigationList_f1guxiff"><a data-name="support-lnk">Support</a></ul><a class="docs-lnk">Docs</a></body></html>`)
 	out := string(injectDeviceHTML(in, "sagar"))

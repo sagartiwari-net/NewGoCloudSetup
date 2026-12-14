@@ -892,6 +892,9 @@ func TestAmzKeepaLogsInWithoutHomepage(t *testing.T) {
 
 func TestAmzHomepageCookieLandsOnDiamond(t *testing.T) {
 	s, _ := openAutomationTestDB(t)
+	prevProbe := amzDiamondProbe
+	amzDiamondProbe = func(context.Context, []cookieJSON) error { return nil }
+	t.Cleanup(func() { amzDiamondProbe = prevProbe })
 	id := insertMarkhorWebsite(t, s, "Helium10 Diamond", "amzcheliumdia.example")
 	if _, err := s.db.Exec(`UPDATE websites SET upstream_url=? WHERE id=?`, "https://ht01.amztoolsconsultant.com", id); err != nil {
 		t.Fatal(err)

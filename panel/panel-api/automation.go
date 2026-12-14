@@ -2375,8 +2375,15 @@ func (s *server) writeAutomationStorage(credentialID int, raw, userAgent string)
 	return tx.Commit()
 }
 
+// amzDiamondProbe verifies Helium Diamond opens before stamping shared tool cookies.
+// Overridable in tests so unit suites do not hit the live portal.
+var amzDiamondProbe = amz.ProbeDiamond
+
 func (s *server) writeAmzDiamondCookie(portal []cookieJSON) (string, error) {
 	cookies := amz.HomepageCookies(portal)
+	if err := amzDiamondProbe(context.Background(), cookies); err != nil {
+		return "", err
+	}
 	raw, err := cookiesToJSON(cookies)
 	if err != nil {
 		return "", err
