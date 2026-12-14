@@ -22,6 +22,19 @@ func TestRewriteBodyRemovesCheckLoginLockout(t *testing.T) {
 	}
 }
 
+func TestStripHeliumVWORemovesBodyHide(t *testing.T) {
+	in := []byte(`<head><!-- Start VWO Async SmartCode -->
+<script>var hide_element = "body";</script>
+<!-- End VWO Async SmartCode --><title>Helium 10</title></head>`)
+	out := string(stripHeliumVWO(in))
+	if strings.Contains(out, "VWO") || strings.Contains(out, `hide_element = "body"`) {
+		t.Fatalf("VWO anti-flicker snippet should be removed:\n%s", out)
+	}
+	if !strings.Contains(out, "<title>Helium 10</title>") {
+		t.Fatalf("rest of head should stay:\n%s", out)
+	}
+}
+
 func TestBuildDomainReplacementsKeepsCDNHostnamesIntact(t *testing.T) {
 	cfg := Config{
 		TargetURL: "https://members.helium10.com",

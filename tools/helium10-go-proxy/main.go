@@ -1606,6 +1606,18 @@ func buildDomainReplacements(publicScheme, publicHost string, cfg Config) [][2]s
 	return pairs
 }
 
+// stripHeliumVWO removes Visual Website Optimizer's anti-flicker snippet.
+// It sets body{opacity:0 !important} and only removes that style after j.php
+// finishes. On a proxy host j.php never finishes, so Black Box stays a white
+// page while check-login still returns logged:true.
+func stripHeliumVWO(body []byte) []byte {
+	body = regexp.MustCompile(`(?is)<!--\s*Start VWO Async SmartCode\s*-->.*?<!--\s*End VWO Async SmartCode\s*-->`).
+		ReplaceAll(body, nil)
+	body = bytes.ReplaceAll(body, []byte(`hide_element = "body"`), []byte(`hide_element = ""`))
+	body = bytes.ReplaceAll(body, []byte(`hide_element="body"`), []byte(`hide_element=""`))
+	return body
+}
+
 func bustHeliumAssetURLs(html []byte) []byte {
 	// New query so Chromium cannot reuse a year-long immutable disk-cache of a
 	// previously rewritten (or broken) Helium bundle. Upstream query is stripped.
@@ -2735,6 +2747,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		bodyBytes = rewriteBody(bodyBytes, pairs)
 		bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
 		bodyBytes = stripMetaCSP(bodyBytes)
+		bodyBytes = stripHeliumVWO(bodyBytes)
 
 		// Remove CSP header (prevents our injected scripts)
 		w.Header().Del("Content-Security-Policy")
@@ -2753,6 +2766,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		// Inject our patcher script before FIRST </head> only (ReplaceAll breaks
 		// embedded "</head>" strings in Helium bundles).
 		injectStr := ""
+		// If a VWO snippet still runs, drop its anti-flicker style. Otherwise the
+		// SPA stays opacity:0 and the tab looks blank.
+		injectStr += `<script>(function(){function show(){var n=document.getElementById("_vis_opt_path_hides");if(!n)return;n.remove();try{document.documentElement.style.setProperty("opacity","1","important");if(document.body)document.body.style.setProperty("opacity","1","important");}catch(e){}}show();try{new MutationObserver(show).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})();</script>`
 		// Login-wall watcher location.replace('/__h10_switch') was refresh-looping
 		// a valid check-login (logged:true) session. Real dead cookies are handled
 		// by the server HTML login detector.
@@ -2774,9 +2790,6 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			bodyBytes = injectIntoHTMLHead(bodyBytes, injectStr)
 		}
 
-		// Drop Chromium's immutable disk cache of older bundles (it() still
-		// assigned /user/signin). Cookies and storage stay.
-		w.Header().Set("Clear-Site-Data", "\"cache\"")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		home := h10ConfiguredHome(cfg)
