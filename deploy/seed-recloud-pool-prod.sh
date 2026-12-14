@@ -35,8 +35,9 @@ export NOX_USER='gebilalge73'
 export NOX_PASS='Best@73786'
 export AZAD_USER='uzairejaz.seo@gmail.com'
 export AZAD_PASS='uzair@123'
-export AMZ_USER='SAN_726'
-export AMZ_PASS='7nFMMUcH9'
+# Amz Semrush Pool (sr02) only — do NOT overwrite AmzToolsConsultant Keepa/Home/Shared login.
+export AMZ_SR02_USER='SAN_726'
+export AMZ_SR02_PASS='7nFMMUcH9'
 EOF
   chmod 600 "${CREDS_ENV}"
   echo "Wrote ${CREDS_ENV} — review passwords if needed"
@@ -45,6 +46,9 @@ fi
 set -a
 source "${CREDS_ENV}"
 set +a
+# Back-compat if older env still has AMZ_USER/AMZ_PASS only.
+export AMZ_SR02_USER="${AMZ_SR02_USER:-${AMZ_USER:-SAN_726}}"
+export AMZ_SR02_PASS="${AMZ_SR02_PASS:-${AMZ_PASS:-}}"
 
 MYSQL=(mysql -h"${GT4RENTS_MYSQL_HOST:-127.0.0.1}" -P"${GT4RENTS_MYSQL_PORT:-3306}" \
   -u"${GT4RENTS_MYSQL_USER:-gt4rents}" -p"${GT4RENTS_MYSQL_PASSWORD}" "${GT4RENTS_MYSQL_DB:-gt4rents}")
@@ -120,7 +124,8 @@ upsert_cred() {
 upsert_cred "Seoshope Main" "seoshope" "${SEOSHOPE_USER}" "${SEOSHOPE_PASS}"
 upsert_cred "NoxTools Main" "noxtools" "${NOX_USER}" "${NOX_PASS}"
 upsert_cred "Azad Main" "azad" "${AZAD_USER}" "${AZAD_PASS}"
-upsert_cred "Amz Tools Consultant" "amztoolsconsultant" "${AMZ_USER}" "${AMZ_PASS}"
+# Separate from AmzToolsConsultant (Keepa/Home/Shared) — never upsert provider amztoolsconsultant here.
+upsert_cred "Amz Semrush Pool" "amz_sr02" "${AMZ_SR02_USER}" "${AMZ_SR02_PASS}"
 
 echo "== remove Markhor from recloud pool (slots + disable jobs) =="
 "${MYSQL[@]}" -e "
@@ -201,10 +206,10 @@ UPDATE automation_jobs
 SET running=0, run_cause='', run_requested=1, queued_cause='seed', updated_at=UTC_TIMESTAMP()
 WHERE enabled=1
   AND COALESCE(job_kind,'tool') IN ('session','tool')
-  AND provider IN ('seoshope','noxtools','azad','amztoolsconsultant')
+  AND provider IN ('seoshope','noxtools','azad','amz_sr02')
   AND (COALESCE(job_kind,'tool')='session' OR target_website_id=${WID});
 SELECT id, name, provider, job_kind, enabled, run_requested, queued_cause, last_result FROM automation_jobs
-WHERE provider IN ('seoshope','markhor','noxtools','azad','amztoolsconsultant')
+WHERE provider IN ('seoshope','markhor','noxtools','azad','amz_sr02','amztoolsconsultant')
 ORDER BY provider, job_kind, id;
 "
 

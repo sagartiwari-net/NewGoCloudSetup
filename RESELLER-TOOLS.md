@@ -30,6 +30,40 @@ Nginx map (host → port) hamesha update: `deploy/nginx-host-port.map.conf` → 
 
 ---
 
+## Semrush Pro (`:5341`) — server deploy (owner + har reseller)
+
+**Ek hi process:** `gt4-smrspro` / `tools/semrush-official-pool` on `127.0.0.1:5341`.  
+**Host → `websites.id`** — owner `smrspro.upays.in`, Pride `smrspro.prideseotools.com`, kal ka naya reseller host **sab isi binary** se chalenge; alag deploy per friend **nahi** (sirf map line + panel website + accounts).
+
+**Is deploy mein kya aata hai (Dec 2026+):**
+
+- Reseller isolation (owner cookies kabhi doosre host pe nahi)
+- Mapped Account cookie support jab Auto-Pool empty ho
+- Hourly report limit → account switch + `cooldown` + panel **30s** silent HTTP probe se auto-recover
+
+**Jab bhi repo me Semrush Pro / panel pool changes pull karo, server pe yeh chalao:**
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo
+git pull origin main
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh   # 30s cooldown recovery + pool APIs
+./deploy/push-semrush-pro.sh                              # :5341 official-pool binary + nginx map + restart gt4-smrspro
+```
+
+Optional UI: `./deploy/build-panel-ui.sh && ./deploy/start-panel-ui.sh` (e.g. Mapped Accounts `cooldown` badge).
+
+**Naya reseller Semrush Pro add:** map host → `5341`, SQL/seed row, **us website ke** Mapped / Official / Auto-Pool accounts — upar wala deploy **same**; extra script nahi.
+
+**Classic Semrush (`:5141`, e.g. `smrs.upays.in`, `psem.*`)** alag tool hai — hourly limit wahan `semrush-new-go-proxy` me hai:
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo
+git pull origin main
+./deploy/build-one.sh smrs && systemctl restart gt4-smrs.service
+```
+
+---
+
 ## 1. SeoGroupBuy
 
 | Field | Value |
@@ -130,13 +164,26 @@ Seed is reseller ko **sirf** `*.amzpremiumsoftware.com` websites pe rakhta hai (
 
 ## 4. AmzToolsConsultant (automation)
 
+Keepa / Home / Shared tools and Semrush pool use **different** credentials — do not mix.
+
+### 4a. Keepa + Home + Shared tools
+
 | Field | Value |
 |-------|--------|
-| Credential | `AmzToolsConsultant` / provider `amztoolsconsultant` |
-| Homepage job | `AmzToolsConsultant Home` (`job_kind=session`) — portal login → Storage |
-| Shared update job | **`AmzToolsConsultant Shared`** — one job writes homepage cookie to Helium10 Diamond; Platinum / SellerAmp / ChatGPT / Freedom Ticket / Niche Scraper / Envato follow via Shared cookies |
+| Credential | `Amz Tools Consultant` / provider `amztoolsconsultant` (panel password = portal login for tools) |
+| Homepage job | `AmzToolsConsultant Home` (`job_kind=session`) — portal login → Storage + Diamond/shared tools |
+| Shared update job | **`AmzToolsConsultant Shared`** — Helium10 Diamond; Platinum / SellerAmp / ChatGPT / Freedom Ticket / Niche Scraper / Envato follow via Shared cookies |
 | Separate job | **`AmzToolsConsultant Keepa`** — browseanywhere cookie (not shared with the others) |
-| Seed | `ensureAmzToolsConsultantJobs` — creates Shared + Keepa only; deletes extra per-tool jobs |
+| Seed | `ensureAmzToolsConsultantJobs` — Home + Shared + Keepa; never touches Semrush pool |
+
+### 4b. Semrush recloud pool (sr02) — separate login
+
+| Field | Value |
+|-------|--------|
+| Credential | `Amz Semrush Pool` / provider `amz_sr02` |
+| Jobs | `Amz Semrush Pool Home` + `Amz Semrush Pool (sr02)` |
+| Seed | `ensureAmzRecloudPoolJob` + `deploy/seed-recloud-pool-prod.sh` (`AMZ_SR02_USER` / `AMZ_SR02_PASS`) |
+| Note | Pool seed must **not** upsert `amztoolsconsultant` |
 
 Restart panel-api after deploy. Interval copies Home (default 22 min).
 
@@ -276,6 +323,7 @@ Baaki `ryk*` tools product `5` pe mapped rahte hain (`deploy/map-rankytools-prod
 5. Seed ya SQL idempotent rakho (dobara run safe)  
 6. **Mapped account** isi website pe — owner cookie mat share karo  
 7. Is file mein table update  
-8. `git pull` conflict (local nginx map) pehle stash/commit, phir build tool
+8. `git pull` conflict (local nginx map) pehle stash/commit, phir build tool  
+9. **Semrush Pro (`5341`)** ho to deploy runbook (section **Semrush Pro server deploy**) — panel-api + `push-semrush-pro.sh`
 
 Related how-to (older, ToolWaly-focused): `RESELLERS.md`

@@ -62,18 +62,21 @@ var (
 		"azad":               azad.Recipe{},
 		"toolbaazar":         toolbaazar.Recipe{},
 		"amztoolsconsultant": amz.Recipe{},
-		"ahrefs":             ahrefs.Recipe{},
-		"chatgpt":            chatgpt.Recipe{},
-		"zikaanalytics":      zik.Recipe{},
-		"erank":              erank.Recipe{},
-		"noxtools":           noxtools.Recipe{},
-		"rankytools":         rankytools.Recipe{},
-		"5starseotools":      fivestar.Recipe{},
-		"seoshope":           seoshope.Recipe{},
+		// Semrush recloud pool (sr02) — separate login from Keepa/Home/Shared tools.
+		"amz_sr02":      amz.Recipe{},
+		"ahrefs":        ahrefs.Recipe{},
+		"chatgpt":       chatgpt.Recipe{},
+		"zikaanalytics": zik.Recipe{},
+		"erank":         erank.Recipe{},
+		"noxtools":      noxtools.Recipe{},
+		"rankytools":    rankytools.Recipe{},
+		"5starseotools": fivestar.Recipe{},
+		"seoshope":      seoshope.Recipe{},
 	}
 	automationProviderNames = map[string]string{
 		"markhor": "Markhor", "azad": "Azad", "toolbaazar": "Toolbaazar",
 		"amztoolsconsultant": "Amz Tools Consultant",
+		"amz_sr02":           "Amz Semrush Pool",
 		"ahrefs":             "Ahrefs",
 		"chatgpt":            "ChatGPT",
 		"zikaanalytics":      "ZikAnalytics",
@@ -300,10 +303,9 @@ func ensureAutomationTables(db *sql.DB) {
 	})
 }
 
-// ensureAmzToolsConsultantJobs keeps only two tool jobs besides Home:
-//   1) Shared — writes homepage PHPSESSID to Helium10 Diamond; followers get it via cookie share
-//   2) Keepa — separate browseanywhere cookie
-// Extra per-tool jobs from an earlier seed are removed.
+// ensureAmzToolsConsultantJobs restores the original ATC automation only:
+//   Home (session) + Shared (Helium Diamond + cookie followers) + Keepa (browseanywhere).
+// Semrush pool (sr02) lives on provider amz_sr02 — never mixed here.
 func ensureAmzToolsConsultantJobs(db *sql.DB) {
 	if db == nil {
 		return
@@ -316,6 +318,20 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 	var homeInterval int
 	if db.QueryRow(`SELECT interval_minutes FROM automation_jobs WHERE credential_id=? AND job_kind='session' ORDER BY id LIMIT 1`, credID).Scan(&homeInterval) == nil && homeInterval >= 5 {
 		interval = homeInterval
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var sessionID int
+	if db.QueryRow(`SELECT id FROM automation_jobs WHERE credential_id=? AND job_kind='session' ORDER BY id LIMIT 1`, credID).Scan(&sessionID) != nil || sessionID <= 0 {
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,0,0,?,1,0,?,'','','',?,?, 'session')`,
+			"AmzToolsConsultant Home", "amztoolsconsultant", credID, interval, next, now, now); err != nil {
+			log.Printf("[automation] amztoolsconsultant home job: %v", err)
+		} else {
+			log.Printf("[automation] added AmzToolsConsultant Home session job")
+		}
+	} else {
+		_, _ = db.Exec(`UPDATE automation_jobs SET name=?, provider='amztoolsconsultant' WHERE id=?`, "AmzToolsConsultant Home", sessionID)
 	}
 
 	sharedPrefixes := []string{
@@ -386,7 +402,6 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 		}
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	ensureOne := func(name string, websiteID int) {
 		if websiteID <= 0 {
 			return
@@ -396,7 +411,7 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 			credID, websiteID).Scan(&jobID)
 		if err == nil && jobID > 0 {
 			// Never force enabled=1 — operator disable must stick across ensure/list calls.
-			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=?, provider='amztoolsconsultant' WHERE id=?`, name, jobID)
 			return
 		}
 		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
@@ -1014,7 +1029,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "seoshope" && job.Provider != "amztoolsconsultant" {
+	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "seoshope" && job.Provider != "amztoolsconsultant" && job.Provider != amzRecloudPoolProvider {
 		log.Printf("[automation] job %d credential could not be decrypted", job.ID)
 		s.failAutomation(job, errAutomationDecrypt, nil)
 		return
@@ -1106,6 +1121,14 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 				message = message + "; " + extra
 			}
 		}
+		if job.Provider == amzRecloudPoolProvider {
+			raw, err := cookiesToJSON(amz.HomepageCookies(portal))
+			if err == nil {
+				if n := s.writeAmzRecloudPoolHomepage(raw); n > 0 {
+					message = message + "; wrote " + strconv.Itoa(n) + " recloud pool slot(s)"
+				}
+			}
+		}
 		if job.Provider == "rankytools" {
 			if extra, err := s.writeRankytoolsCookies(portal); err == nil && extra != "" {
 				message = message + "; " + extra
@@ -1143,7 +1166,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		s.failAutomation(job, errors.New("Markhor was removed from the Unified Recloud Pool"), secrets)
 		return
 	}
-	if job.Provider == "amztoolsconsultant" && site.Kind == "recloud_pool" {
+	if job.Provider == amzRecloudPoolProvider && site.Kind == "recloud_pool" {
 		// Cookie-first only when we did NOT just mint a new homepage session.
 		s.ensureAmzRecloudPoolSlot(job)
 		if !freshPortalLogin {
@@ -1348,13 +1371,14 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 }
 
 const (
+	amzRecloudPoolProvider = "amz_sr02"
 	amzRecloudPoolGroup    = "amz_sr02"
 	amzRecloudPoolUpstream = "https://sr02.amztoolsconsultant.com"
 	amzRecloudPoolLabel    = "Server 12"
 )
 
-// ensureAmzRecloudPoolJob seeds Amz credential/session/tool jobs for the Semrush recloud pool
-// and binds Server 12 (sr02) via stable pool_group amz_sr02 (not renumberable Server N labels).
+// ensureAmzRecloudPoolJob seeds a SEPARATE Semrush-pool credential (amz_sr02).
+// Never touches AmzToolsConsultant Home / Shared / Keepa (provider amztoolsconsultant).
 func recloudPoolWebsiteID(db *sql.DB) int {
 	if db == nil {
 		return 0
@@ -1383,19 +1407,49 @@ func ensureAmzRecloudPoolJob(db *sql.DB) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var credID int
-	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='amztoolsconsultant' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider=? ORDER BY id LIMIT 1`, amzRecloudPoolProvider).Scan(&credID) != nil || credID <= 0 {
+		// Migrate Semrush login off the shared amztoolsconsultant credential if present.
+		var legacyID int
+		var legacyUser, legacyPass string
+		_ = db.QueryRow(`SELECT id, COALESCE(username,''), COALESCE(password_enc,'') FROM automation_credentials
+			WHERE provider='amztoolsconsultant' ORDER BY id LIMIT 1`).Scan(&legacyID, &legacyUser, &legacyPass)
+		user := strings.TrimSpace(legacyUser)
+		if user == "" {
+			user = "SAN_726"
+		}
 		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
-			VALUES (?,?,?,?,?,?)`, "Amz Tools Consultant", "amztoolsconsultant", "members", "", now, now)
+			VALUES (?,?,?,?,?,?)`, "Amz Semrush Pool", amzRecloudPoolProvider, user, legacyPass, now, now)
 		if err != nil {
-			log.Printf("[automation] amz recloud pool credential: %v", err)
+			log.Printf("[automation] amz_sr02 credential: %v", err)
 			return
 		}
 		id, _ := res.LastInsertId()
 		credID = int(id)
-		log.Printf("[automation] added Amz Tools Consultant credential #%d (paste portal cookies or set password)", credID)
+		log.Printf("[automation] added Amz Semrush Pool credential #%d (provider %s)", credID, amzRecloudPoolProvider)
+		if legacyID > 0 {
+			log.Printf("[automation] NOTE: credential #%d (amztoolsconsultant) may still have Semrush username %q — set the Keepa/Home portal password in the panel", legacyID, user)
+			// Detach pool tool jobs from ATC credential so Home/Keepa keep their own Storage.
+			if res, err := db.Exec(`UPDATE automation_jobs
+				SET provider=?, credential_id=?, name=CASE
+					WHEN COALESCE(job_kind,'tool')='session' THEN name
+					ELSE 'Amz Semrush Pool (sr02)' END, updated_at=?
+				WHERE credential_id=? AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?`,
+				amzRecloudPoolProvider, credID, now, legacyID, wid); err != nil {
+				log.Printf("[automation] migrate amz pool tool job: %v", err)
+			} else if n, _ := res.RowsAffected(); n > 0 {
+				log.Printf("[automation] moved %d Amz Semrush pool job(s) off amztoolsconsultant → amz_sr02", n)
+			}
+			// Copy Storage so pool can keep cookie-first until next login.
+			var stored string
+			_ = db.QueryRow(`SELECT COALESCE(cookies_json,'') FROM automation_storage WHERE credential_id=? ORDER BY updated_at DESC LIMIT 1`, legacyID).Scan(&stored)
+			if strings.TrimSpace(stored) != "" {
+				_, _ = db.Exec(`INSERT INTO automation_storage (credential_id, cookies_json, updated_at, user_agent) VALUES (?,?,?,?)`,
+					credID, strings.TrimSpace(stored), now, "")
+			}
+		}
 	}
 
-	ensureAmzJob := func(name, kind string, targetWid int) int {
+	ensureAmzPoolJob := func(name, kind string, targetWid int) int {
 		var jobID int
 		q := `SELECT id FROM automation_jobs WHERE credential_id=? AND COALESCE(job_kind,'tool')=?`
 		args := []any{credID, kind}
@@ -1405,29 +1459,39 @@ func ensureAmzRecloudPoolJob(db *sql.DB) {
 		}
 		q += ` ORDER BY id LIMIT 1`
 		if db.QueryRow(q, args...).Scan(&jobID) == nil && jobID > 0 {
-			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
+			_, _ = db.Exec(`UPDATE automation_jobs SET name=?, provider=? WHERE id=?`, name, amzRecloudPoolProvider, jobID)
 			return jobID
+		}
+		// Also reclaim any leftover pool tool still on amztoolsconsultant.
+		if kind == "tool" && targetWid > 0 {
+			if db.QueryRow(`SELECT id FROM automation_jobs
+				WHERE provider='amztoolsconsultant' AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?
+				ORDER BY id LIMIT 1`, targetWid).Scan(&jobID) == nil && jobID > 0 {
+				_, _ = db.Exec(`UPDATE automation_jobs SET name=?, provider=?, credential_id=? WHERE id=?`,
+					name, amzRecloudPoolProvider, credID, jobID)
+				log.Printf("[automation] reassigned leftover Amz pool job #%d → amz_sr02", jobID)
+				return jobID
+			}
 		}
 		interval := 22
 		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
 		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
 			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
-			name, "amztoolsconsultant", credID, targetWid, interval, next, now, now, kind)
+			name, amzRecloudPoolProvider, credID, targetWid, interval, next, now, now, kind)
 		if err != nil {
-			log.Printf("[automation] amz recloud pool job %s: %v", name, err)
+			log.Printf("[automation] amz_sr02 job %s: %v", name, err)
 			return 0
 		}
 		id, _ := res.LastInsertId()
 		log.Printf("[automation] added job %s → website %d", name, targetWid)
 		return int(id)
 	}
-	_ = ensureAmzJob("AmzToolsConsultant Home", "session", 0)
-	toolJobID := ensureAmzJob("Amz Semrush Pool (sr02)", "tool", wid)
+	_ = ensureAmzPoolJob("Amz Semrush Pool Home", "session", 0)
+	toolJobID := ensureAmzPoolJob("Amz Semrush Pool (sr02)", "tool", wid)
 	if toolJobID <= 0 {
 		return
 	}
 	ensureAmzRecloudPoolSlotDB(db, toolJobID, wid)
-	// Bootstrap Storage from the bound slot when credential has no cookies yet (password optional).
 	var stored string
 	_ = db.QueryRow(`SELECT COALESCE(cookies_json,'') FROM automation_storage WHERE credential_id=? ORDER BY updated_at DESC LIMIT 1`, credID).Scan(&stored)
 	if strings.TrimSpace(stored) == "" {
@@ -1436,7 +1500,7 @@ func ensureAmzRecloudPoolJob(db *sql.DB) {
 		if strings.TrimSpace(slotCookie) != "" {
 			_, _ = db.Exec(`INSERT INTO automation_storage (credential_id, cookies_json, updated_at, user_agent) VALUES (?,?,?,?)`,
 				credID, strings.TrimSpace(slotCookie), now, "")
-			log.Printf("[automation] seeded Amz storage from %s pool slot", amzRecloudPoolLabel)
+			log.Printf("[automation] seeded amz_sr02 storage from %s pool slot", amzRecloudPoolLabel)
 		}
 	}
 }
@@ -2012,10 +2076,10 @@ func upstreamHost(raw string) string {
 func (s *server) loginForAutomationJob(ctx context.Context, recipe automation.Recipe, job automationJobRow, username, password string, secrets []string) ([]cookieJSON, error) {
 	// Prefer the dedicated homepage/session job when Storage is dead, same as Azad/AMZ:
 	// that job refreshes Storage, then the tool job continues with the new cookie.
-	if job.Kind != "session" && (job.Provider == "noxtools" || job.Provider == "rankytools" || job.Provider == "azad" || job.Provider == "seoshope" || (job.Provider == "amztoolsconsultant" && !s.amzKeepaJob(job))) {
+	if job.Kind != "session" && (job.Provider == "noxtools" || job.Provider == "rankytools" || job.Provider == "azad" || job.Provider == "seoshope" || job.Provider == amzRecloudPoolProvider || (job.Provider == "amztoolsconsultant" && !s.amzKeepaJob(job))) {
 		log.Printf("[automation] job %d cookie expired, running the homepage job", job.ID)
 		if err := s.runAmzHomepage(ctx, job.CredentialID); err != nil {
-			if job.Provider == "amztoolsconsultant" {
+			if job.Provider == "amztoolsconsultant" || job.Provider == amzRecloudPoolProvider {
 				return nil, err
 			}
 			// No homepage job yet — fall through to a direct Login into Storage.
@@ -2346,10 +2410,7 @@ func (s *server) writeAmzDiamondCookie(portal []cookieJSON) (string, error) {
 		s.shareCookieFrom(accountID)
 		wrote = append(wrote, strings.TrimSpace(site.Name))
 	}
-	// Semrush recloud pool (sr02 etc.) — same homepage aMember cookies, stable pool_group amz_*.
-	if n := s.writeAmzRecloudPoolHomepage(raw); n > 0 {
-		wrote = append(wrote, strconv.Itoa(n)+" recloud pool slot(s)")
-	}
+	// Semrush pool (sr02) uses provider amz_sr02 — never write pool slots from ATC Home/Shared.
 	if len(wrote) == 0 {
 		return "", nil
 	}
