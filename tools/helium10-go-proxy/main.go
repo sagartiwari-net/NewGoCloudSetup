@@ -2848,6 +2848,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		// No ?h10v= on script/link tags: a module loaded both with and without the
 		// query becomes two instances (two Reacts → useMemo of null). JS is no-store
 		// and Clear-Site-Data purges old browser copies instead.
+		bodyBytes = injectExtensionDownload(bodyBytes)
 		purgeStaleHeliumBrowserCache(w, r)
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)

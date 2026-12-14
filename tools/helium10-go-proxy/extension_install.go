@@ -426,3 +426,24 @@ func extensionZipHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[EXT] ✅ served extension.zip for origin=%s (%d bytes)", origin, len(zipBytes))
 	_, _ = w.Write(zipBytes)
 }
+
+// injectExtensionDownload adds the same floating "Download extension" pill the
+// amztoolsconsultant Helium recloud tools show. /ext-install is relative, so it
+// always bakes the zip for the host the user is on (owner or reseller domain).
+func injectExtensionDownload(body []byte) []byte {
+	if bytes.Contains(body, []byte(`data-tm-ext-download`)) {
+		return body
+	}
+	style := `<style data-tm-ext-download>#tm-ext-download{position:fixed;right:16px;bottom:16px;z-index:2147483646;display:inline-flex;align-items:center;padding:10px 14px;border-radius:999px;background:#0f172a;color:#fff;font:600 13px/1 system-ui,sans-serif;text-decoration:none;box-shadow:0 8px 24px rgba(15,23,42,.28)}#tm-ext-download:hover{background:#1e293b}</style>`
+	link := `<a id="tm-ext-download" data-tm-ext-download href="/ext-install">Download extension</a>`
+	body = injectIntoHTMLHead(body, style)
+	lower := bytes.ToLower(body)
+	if i := bytes.LastIndex(lower, []byte("</body>")); i >= 0 {
+		out := make([]byte, 0, len(body)+len(link))
+		out = append(out, body[:i]...)
+		out = append(out, link...)
+		out = append(out, body[i:]...)
+		return out
+	}
+	return append(body, link...)
+}
