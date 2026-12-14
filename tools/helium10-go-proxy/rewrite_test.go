@@ -22,6 +22,31 @@ func TestRewriteBodyRemovesCheckLoginLockout(t *testing.T) {
 	}
 }
 
+func TestBustJSModuleSpecifiersChangesCacheKey(t *testing.T) {
+	in := []byte("import(`./remoteEntry-DUFaftYA.js`);from\"./core.js\";import(\"./hostInit-CQefNzz2.js?x=1\")")
+	out := string(bustJSModuleSpecifiers(in))
+	for _, want := range []string{
+		"import(`./remoteEntry-DUFaftYA.js?h10v=7`)",
+		"from\"./core.js?h10v=7\"",
+		"import(\"./hostInit-CQefNzz2.js?h10v=7\")",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in\n%s", want, out)
+		}
+	}
+}
+
+func TestEffectiveExtraCDNKeepsConfiguredIndex(t *testing.T) {
+	cfg := Config{ExtraCDNDomains: []string{"app.helium10.com", "re-cdn.helium10.com"}}
+	got := effectiveExtraCDNDomains(cfg)
+	if got[0] != "app.helium10.com" || got[1] != "re-cdn.helium10.com" {
+		t.Fatalf("configured order changed: %#v", got)
+	}
+	if len(got) < 4 {
+		t.Fatalf("builtin hosts should be appended: %#v", got)
+	}
+}
+
 func TestStripHeliumVWORemovesBodyHide(t *testing.T) {
 	in := []byte(`<head><!-- Start VWO Async SmartCode -->
 <script>var hide_element = "body";</script>

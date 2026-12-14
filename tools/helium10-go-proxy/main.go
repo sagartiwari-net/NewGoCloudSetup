@@ -1579,9 +1579,7 @@ func buildDomainReplacements(publicScheme, publicHost string, cfg Config) [][2]s
 		pairs = append(pairs, [2]string{"https://" + cdnParsed.Host, publicBase + "/cdn-proxy"})
 		pairs = append(pairs, [2]string{"http://" + cdnParsed.Host, publicBase + "/cdn-proxy"})
 	}
-	for i, extra := range cfg.ExtraCDNDomains {
-		extra = strings.TrimPrefix(strings.TrimPrefix(extra, "https://"), "http://")
-		extra = strings.Split(extra, "/")[0]
+	for i, extra := range effectiveExtraCDNDomains(cfg) {
 		pairs = append(pairs, [2]string{"https://" + extra, fmt.Sprintf("%s/extra-cdn-%d", publicBase, i)})
 		pairs = append(pairs, [2]string{"http://" + extra, fmt.Sprintf("%s/extra-cdn-%d", publicBase, i)})
 	}
@@ -1622,7 +1620,7 @@ func bustHeliumAssetURLs(html []byte) []byte {
 	// New query so Chromium cannot reuse a year-long immutable disk-cache of a
 	// previously rewritten (or broken) Helium bundle. Upstream query is stripped.
 	return regexp.MustCompile(`(?i)(<(?:script|link)\b[^>]*?\b(?:src|href)=["'])([^"']+\.(?:js|css))(?:\?[^"']*)?(["'])`).
-		ReplaceAll(html, []byte("${1}${2}?h10v=6${3}"))
+		ReplaceAll(html, []byte("${1}${2}?h10v="+heliumAssetVersion+"${3}"))
 }
 
 func rewriteBody(body []byte, pairs [][2]string) []byte {
@@ -1635,6 +1633,12 @@ func rewriteBody(body []byte, pairs [][2]string) []byte {
 	body = bytes.ReplaceAll(body,
 		[]byte("window.location.assign(`${E}${pe}?re=${e}`)"),
 		[]byte("void 0"),
+	)
+	// 403 on a token refresh used to assign(E). After members.helium10.com is
+	// rewritten to this tenant, that assignment reloads the same host forever.
+	body = bytes.ReplaceAll(body,
+		[]byte("e?.responseStatus===403&&window.location.assign(E)"),
+		[]byte("e?.responseStatus===403&&void 0"),
 	)
 	// Black Box Products mounts only when credentialsStore.checkLogin is set.
 	// After one failed /extension/check-login, core sets bG and replaces the
@@ -1653,6 +1657,46 @@ func rewriteBody(body []byte, pairs [][2]string) []byte {
 		[]byte("fulfilled:({result:e})=>{!e.logged&&(CG(),it())}"),
 	)
 	return body
+}
+
+// heliumAssetVersion is appended to module URLs. Chromium will not re-fetch a
+// previously immutable /extra-cdn JS file, so a new query is the only way the
+// sign-in assign() rewrite actually reaches the browser.
+const heliumAssetVersion = "7"
+
+func effectiveExtraCDNDomains(cfg Config) []string {
+	// Built-ins stay on this request's host. A missing config list must not
+	// send hhlm.amzpremium.com's shell out to re-cdn / members.helium10.com
+	// while hhlm.upays.in is the process public_host.
+	builtins := []string{
+		"app.helium10.com",
+		"re-cdn.helium10.com",
+		"h10api.pacvue.com",
+		"mrs.helium10.com",
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		h := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "https://"), "http://")
+		h = strings.ToLower(strings.Split(h, "/")[0])
+		if h == "" || seen[h] {
+			return
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	for _, d := range cfg.ExtraCDNDomains {
+		add(d)
+	}
+	for _, d := range builtins {
+		add(d)
+	}
+	return out
+}
+
+func bustJSModuleSpecifiers(body []byte) []byte {
+	re := regexp.MustCompile(`((?:import\s*\(\s*|from\s*)["'` + "`" + `])([^"'` + "`" + `?\s]+\.js)(\?[^"'` + "`" + `]*)?(["'` + "`" + `])`)
+	return re.ReplaceAll(body, []byte("${1}${2}?h10v="+heliumAssetVersion+"${4}"))
 }
 
 // ── CLIENT-SIDE PATCHER SCRIPT ────────────────────────────────────────────────
@@ -1692,9 +1736,8 @@ func patcherScript(cfg Config) string {
 	// Each extra CDN domain gets proxied through /extra-cdn-N/ on our server.
 	var extraCDNJS strings.Builder
 	extraCDNJS.WriteString("[")
-	for i, extra := range cfg.ExtraCDNDomains {
-		extraClean := strings.TrimPrefix(strings.TrimPrefix(extra, "https://"), "http://")
-		extraClean = strings.Split(extraClean, "/")[0]
+	for i, extra := range effectiveExtraCDNDomains(cfg) {
+		extraClean := extra
 		proxyPath := fmt.Sprintf("/extra-cdn-%d", i)
 		extraCDNJS.WriteString(fmt.Sprintf(`["https://%s",%q],["http://%s",%q],`, extraClean, proxyPath, extraClean, proxyPath))
 	}
@@ -2427,7 +2470,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Handle Extra CDN routes
 	isExtraCDN := false
 	extraCDNIndex := -1
-	for i, extra := range cfg.ExtraCDNDomains {
+	extraCDNs := effectiveExtraCDNDomains(cfg)
+	for i, extra := range extraCDNs {
 		prefix := fmt.Sprintf("/extra-cdn-%d/", i)
 		if strings.HasPrefix(path, prefix) {
 			extraClean := strings.TrimPrefix(strings.TrimPrefix(extra, "https://"), "http://")
@@ -2524,8 +2568,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(path, "/cdn-proxy/") && cdnParsed != nil {
 		upstreamReq.Host = cdnParsed.Host
 	} else if isExtraCDN && extraCDNIndex >= 0 {
-		extraClean := strings.TrimPrefix(strings.TrimPrefix(cfg.ExtraCDNDomains[extraCDNIndex], "https://"), "http://")
-		upstreamReq.Host = strings.Split(extraClean, "/")[0]
+		upstreamReq.Host = extraCDNs[extraCDNIndex]
 	} else if isPathHost && pathHost != "" {
 		upstreamReq.Host = pathHost
 	}
@@ -2768,7 +2811,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		injectStr := ""
 		// If a VWO snippet still runs, drop its anti-flicker style. Otherwise the
 		// SPA stays opacity:0 and the tab looks blank.
-		injectStr += `<script>(function(){function show(){var n=document.getElementById("_vis_opt_path_hides");if(!n)return;n.remove();try{document.documentElement.style.setProperty("opacity","1","important");if(document.body)document.body.style.setProperty("opacity","1","important");}catch(e){}}show();try{new MutationObserver(show).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})();</script>`
+		injectStr += `<script>(function(){function show(){var n=document.getElementById("_vis_opt_path_hides");if(!n)return;n.remove();try{document.documentElement.style.setProperty("opacity","1","important");if(document.body)document.body.style.setProperty("opacity","1","important");}catch(e){}}show();try{new MutationObserver(show).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){navigator.serviceWorker.getRegistrations().then(function(regs){regs.forEach(function(r){r.unregister();});});}})();</script>`
 		// Login-wall watcher location.replace('/__h10_switch') was refresh-looping
 		// a valid check-login (logged:true) session. Real dead cookies are handled
 		// by the server HTML login detector.
@@ -2817,6 +2860,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 			bodyBytes = rewriteBody(bodyBytes, pairs)
 			bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
+			if strings.Contains(contentType, "javascript") || strings.Contains(contentType, "ecmascript") {
+				bodyBytes = bustJSModuleSpecifiers(bodyBytes)
+			}
 			if canBrowserCache {
 				storeCDNCache(r, upstreamResp.StatusCode, contentType, bodyBytes)
 			}
