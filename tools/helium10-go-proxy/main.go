@@ -1486,18 +1486,12 @@ func buildDomainReplacements(publicScheme, publicHost string, cfg Config) [][2]s
 		pairs = append(pairs, [2]string{"https://" + host, publicBase + prefix})
 		pairs = append(pairs, [2]string{"http://" + host, publicBase + prefix})
 	}
-	// Also replace raw hostnames to handle Javascript comparisons (e.g. location.host == 'members.helium10.com')
+	// Raw hostname → public host ONLY when the replacement is still a bare hostname.
+	// Never rewrite app.helium10.com → hhlm…/extra-cdn-0 (path inside a "hostname" string).
+	// That breaks module-federation / webpack host checks and leaves Black Box blank
+	// while OneTrust + tracking scripts still load.
 	if targetParsed != nil {
 		pairs = append(pairs, [2]string{targetParsed.Host, publicHost})
-	}
-	for i, extra := range cfg.ExtraCDNDomains {
-		extra = strings.TrimPrefix(strings.TrimPrefix(extra, "https://"), "http://")
-		extra = strings.Split(extra, "/")[0]
-		pairs = append(pairs, [2]string{extra, fmt.Sprintf("%s/extra-cdn-%d", publicHost, i)})
-	}
-	for _, ph := range heliumPathHosts() {
-		prefix, host := strings.TrimSuffix(ph[0], "/"), ph[1]
-		pairs = append(pairs, [2]string{host, publicHost + prefix})
 	}
 	ownerHost := panelHostOnly(cfg.PublicHost)
 	if ownerHost != "" && ownerHost != panelHostOnly(publicHost) {

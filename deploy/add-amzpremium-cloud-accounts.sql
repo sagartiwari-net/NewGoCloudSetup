@@ -1,6 +1,6 @@
--- amzpremium.com cloud one-click sites: create one empty account row each (no cookie, no pool).
--- Panel login needs an account row to exist. Cookies are pasted later in the panel
--- (or pooled manually via Use-from-account). Recloud amzc* sites are not touched here.
+-- amzpremium.com cloud one-click sites: create one account row each and cookie-share
+-- from the matching *.upays.in owner (so hhlm.amzpremium.com uses hhlm.upays.in cookie).
+-- Recloud amzc* sites are not touched here.
 
 SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION';
 
@@ -23,3 +23,40 @@ SELECT w.id,
  WHERE w.domain LIKE '%.amzpremium.com'
    AND COALESCE(w.kind, '') != 'recloud'
    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.website_id = w.id);
+
+-- Follow the upays.in mapped cookie (Helium / ChatGPT / …) so amzpremium is not blank.
+DELETE acl FROM account_cookie_links acl
+ JOIN accounts follower ON follower.id = acl.follower_account_id
+ JOIN websites fw ON fw.id = follower.website_id
+ WHERE fw.domain LIKE '%.amzpremium.com'
+   AND COALESCE(fw.kind, '') != 'recloud';
+
+INSERT INTO account_cookie_links (follower_account_id, source_account_id, created_at)
+SELECT follower.id, source.id, UTC_TIMESTAMP()
+  FROM websites fw
+  JOIN accounts follower ON follower.website_id = fw.id
+  JOIN websites ow ON ow.domain = CONCAT(SUBSTRING_INDEX(fw.domain, '.', 1), '.upays.in')
+  JOIN accounts source ON source.website_id = ow.id
+ WHERE fw.domain LIKE '%.amzpremium.com'
+   AND COALESCE(fw.kind, '') != 'recloud'
+   AND TRIM(COALESCE(source.cookie, '')) <> ''
+   AND follower.id = (
+        SELECT MIN(a2.id) FROM accounts a2 WHERE a2.website_id = fw.id
+   )
+   AND source.id = (
+        SELECT MIN(a3.id) FROM accounts a3
+         WHERE a3.website_id = ow.id AND TRIM(COALESCE(a3.cookie, '')) <> ''
+   );
+
+-- Helium proxy reads accounts.cookie directly (does not resolve links at request time).
+UPDATE accounts follower
+  JOIN account_cookie_links acl ON acl.follower_account_id = follower.id
+  JOIN accounts source ON source.id = acl.source_account_id
+  JOIN websites fw ON fw.id = follower.website_id
+   SET follower.cookie = source.cookie,
+       follower.status = 'active',
+       follower.failure_count = 0,
+       follower.cookie_updated_at = UTC_TIMESTAMP()
+ WHERE fw.domain LIKE '%.amzpremium.com'
+   AND COALESCE(fw.kind, '') != 'recloud'
+   AND TRIM(COALESCE(source.cookie, '')) <> '';

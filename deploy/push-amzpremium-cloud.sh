@@ -53,6 +53,11 @@ echo "== 3. rebuild + restart cloud tools that bake extension zips per host =="
 for tool in helium10 selleramp heliumlearning cnva; do
   echo "--- $tool ---"
   "${ROOT}/deploy/build-one.sh" "$tool"
+  # Drop rewritten JS cache so hostname→extra-cdn bugs cannot stick after a fix.
+  if [[ "$tool" == "helium10" ]]; then
+    rm -rf /www/wwwroot/gt4rents.com/helium10/cdn-cache
+    echo "cleared helium10/cdn-cache"
+  fi
   "${ROOT}/deploy/start-tool.sh" "$tool"
 done
 
