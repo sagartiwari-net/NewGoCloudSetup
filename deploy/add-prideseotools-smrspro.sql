@@ -50,10 +50,7 @@ SELECT w.id, w.name, '["5"]'
  WHERE w.domain = 'smrspro.prideseotools.com'
    AND NOT EXISTS (SELECT 1 FROM products p WHERE p.website_id = w.id);
 
-UPDATE products p
-JOIN websites w ON w.id = p.website_id
-SET p.product_ids_json = '["5"]', p.product_name = w.name
-WHERE w.domain = 'smrspro.prideseotools.com';
+-- Do not force product_ids_json on existing rows — panel Product Mapping wins.
 
 INSERT IGNORE INTO operator_websites (operator_id, website_id)
 SELECT o.id, w.id

@@ -476,11 +476,10 @@ func ensurePrideSeoToolsSmrsPro(db *sql.DB) {
 		log.Printf("added %s website %d at %s (kind=%s)", name, websiteID, domain, kind)
 	} else {
 		_, _ = db.Exec(`UPDATE websites SET name=?, access_slug=?, kind=? WHERE id=?`, name, slug, kind, websiteID)
+		// Never overwrite product_ids_json — Product Mapping edits must stick across API restarts.
 		var productID int64
 		if db.QueryRow(`SELECT id FROM products WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&productID) != nil || productID <= 0 {
 			_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, name, product)
-		} else {
-			_, _ = db.Exec(`UPDATE products SET product_name=?, product_ids_json=? WHERE id=?`, name, product, productID)
 		}
 	}
 	var opID int64
@@ -745,11 +744,10 @@ func ensureT4ToolzSmrs(db *sql.DB) {
 		log.Printf("added %s website %d at %s", name, websiteID, domain)
 	} else {
 		_, _ = db.Exec(`UPDATE websites SET name=?, access_slug=? WHERE id=?`, name, slug, websiteID)
+		// Keep manual Product Mapping IDs — only seed when the website has no products row yet.
 		var productID int64
 		if db.QueryRow(`SELECT id FROM products WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&productID) != nil || productID <= 0 {
 			_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, name, product)
-		} else {
-			_, _ = db.Exec(`UPDATE products SET product_name=?, product_ids_json=? WHERE id=?`, name, product, productID)
 		}
 	}
 	for _, opID := range opIDs {
@@ -1004,17 +1002,10 @@ func ensureAmzPremiumExtraSellerAmp(db *sql.DB) {
 		_ = db.QueryRow(`SELECT COUNT(*) FROM products WHERE website_id=?`, websiteID).Scan(&productCount)
 		if productCount == 0 {
 			_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, site.name, `["5"]`)
-		} else {
-			_, _ = db.Exec(`UPDATE products SET product_ids_json=? WHERE website_id=?`, `["5"]`, websiteID)
 		}
 		if len(destIDs) > 0 {
 			attachRoute(db, int(websiteID), destIDs)
 		}
-	}
-	// Base seller product → 5 as well.
-	var baseID int64
-	if db.QueryRow(`SELECT id FROM websites WHERE lower(trim(domain))=lower(trim(?))`, owner).Scan(&baseID) == nil && baseID > 0 {
-		_, _ = db.Exec(`UPDATE products SET product_ids_json=? WHERE website_id=?`, `["5"]`, baseID)
 	}
 }
 
