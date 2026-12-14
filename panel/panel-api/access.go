@@ -189,6 +189,10 @@ func (s *server) recordOpenHostReport(websiteID int, username, rawIP string) {
 		return
 	}
 	kind, org, location := classifyIP(ip)
+	// Failed lookup → unknown so the refresh poller can retry later (do not fake residential).
+	if strings.TrimSpace(org) == "" && strings.TrimSpace(location) == "" {
+		kind = "unknown"
+	}
 	_, _ = s.db.Exec(`INSERT INTO host_reports (website_id, username, client_ip, ip_type, org, location, created_at) VALUES (?,?,?,?,?,?,?)`,
 		websiteID, username, ip, kind, org, location, time.Now().UTC().Format(time.RFC3339))
 }
