@@ -2442,6 +2442,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[AUTH] upstream %d user=%s account=%s(ID:%d) path=%s public=%s upstream_host=%s cookie_attached=%v cookie_bytes=%d proxy=%v",
 				upstreamResp.StatusCode, currentUser, activeAcc.Name, activeAcc.ID, path, publicHost, hostWithoutPort,
 				cookieAttached, len(accountCookieStr), strings.TrimSpace(activeAcc.Proxy) != "")
+			if cookieAttached && strings.TrimSpace(activeAcc.Proxy) == "" &&
+				(strings.Contains(lowPath, "/customers/me") || strings.Contains(lowPath, "segment-traits")) {
+				log.Printf("[AUTH] hint: Helium/_identity is IP-bound — account has no proxy so egress is this server IP; attach residential proxy + refresh cookie via that proxy")
+			}
 		}
 	}
 
