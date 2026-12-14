@@ -586,6 +586,39 @@ func loadLocalCookieAccount(cfg Config) (ToolAccount, error) {
 	}, nil
 }
 
+// heliumCookieDomainScore prefers members.helium10.com host-only auth cookies over
+// parent-domain duplicates. Exporting from Chrome often yields two sid/_identity values;
+// sending both in one Cookie header makes Helium /me return 401 while the official
+// site still works in the same browser.
+func heliumCookieDomainScore(name, domain string, hostOnly bool) int {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	d = strings.TrimPrefix(d, ".")
+	auth := name == "_identity" || name == "sid" || name == "dsik" || name == "_csrf" ||
+		name == "securityUpgradeSignedIn"
+	score := 0
+	switch {
+	case d == "members.helium10.com" && hostOnly:
+		score = 100
+	case d == "members.helium10.com":
+		score = 90
+	case strings.HasSuffix(d, "members.helium10.com"):
+		score = 80
+	case d == "helium10.com":
+		score = 40
+	case strings.HasSuffix(d, "helium10.com"):
+		score = 30
+	default:
+		score = 10
+	}
+	if auth && score >= 80 {
+		score += 20
+	}
+	if hostOnly {
+		score += 5
+	}
+	return score
+}
+
 func parseCookieFromDB(raw string) string {
 	raw = sanitizeCookieHeader(raw)
 	if raw == "" {
@@ -607,17 +640,41 @@ func parseCookieFromDB(raw string) string {
 		return raw
 	}
 	var cookies []struct {
-		Name  string `json:"name"`
-		Value string `json:"value"`
+		Name     string  `json:"name"`
+		Value    string  `json:"value"`
+		Domain   string  `json:"domain"`
+		HostOnly bool    `json:"hostOnly"`
+		Expires  float64 `json:"expirationDate"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &cookies); err != nil {
 		return raw
 	}
-	parts := make([]string, 0, len(cookies))
+	type picked struct {
+		value string
+		score int
+		exp   float64
+	}
+	best := map[string]picked{}
+	order := make([]string, 0, len(cookies))
 	for _, c := range cookies {
-		if c.Name != "" {
-			parts = append(parts, c.Name+"="+c.Value)
+		name := strings.TrimSpace(c.Name)
+		if name == "" || strings.TrimSpace(c.Value) == "" {
+			continue
 		}
+		score := heliumCookieDomainScore(name, c.Domain, c.HostOnly)
+		prev, ok := best[name]
+		if !ok {
+			best[name] = picked{value: c.Value, score: score, exp: c.Expires}
+			order = append(order, name)
+			continue
+		}
+		if score > prev.score || (score == prev.score && c.Expires > prev.exp) {
+			best[name] = picked{value: c.Value, score: score, exp: c.Expires}
+		}
+	}
+	parts := make([]string, 0, len(order))
+	for _, name := range order {
+		parts = append(parts, name+"="+best[name].value)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -2366,6 +2423,15 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer upstreamResp.Body.Close()
 	maybeLogExtensionEvent(cfg, r, currentUser, path, upstreamResp.StatusCode)
+	if upstreamResp.StatusCode == http.StatusUnauthorized || upstreamResp.StatusCode == http.StatusForbidden {
+		lowPath := strings.ToLower(path)
+		if strings.Contains(lowPath, "/me") || strings.Contains(lowPath, "segment-traits") ||
+			strings.Contains(lowPath, "/api/") || strings.HasSuffix(lowPath, "/me") {
+			log.Printf("[AUTH] upstream %d user=%s account=%s(ID:%d) path=%s host=%s cookie_bytes=%d proxy=%v",
+				upstreamResp.StatusCode, currentUser, activeAcc.Name, activeAcc.ID, path, publicHost,
+				len(accountCookieStr), strings.TrimSpace(activeAcc.Proxy) != "")
+		}
+	}
 
 	// ── 7. Handle Set-Cookie and Location headers from upstream ──────────────────
 	contentType := upstreamResp.Header.Get("Content-Type")
