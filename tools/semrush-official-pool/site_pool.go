@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -284,7 +285,19 @@ func (st *siteState) markSlotDown(rt *slotRuntime, reason, panelUser, panelIP st
 	st.mu.Lock()
 	rt.downUntil = time.Now().Add(45 * time.Second)
 	st.mu.Unlock()
+	// Transient transport failures: keep trying other slots locally.
+	// Do NOT tell panel to mark the mapped/pool cookie logged_out/disabled.
+	if isSoftSlotFailure(reason) {
+		log.Printf("[SMO] soft slot-down wid=%d slot=%d reason=%s (no panel kill)", st.websiteID, rt.slot.ID, reason)
+		return
+	}
 	notifyPanelFailover(st.websiteID, rt, reason, panelUser, panelIP)
+}
+
+func isSoftSlotFailure(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	return strings.HasPrefix(r, "network_error") ||
+		strings.HasPrefix(r, "multilogin_")
 }
 
 func (st *siteState) slotCount() int {

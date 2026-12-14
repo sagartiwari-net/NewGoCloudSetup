@@ -1102,6 +1102,14 @@ func (s *server) internalSemrushOfficialSlots(w http.ResponseWriter, r *http.Req
 	writeJSON(w, 200, map[string]any{"ok": true, "website_id": wid, "slots": slots})
 }
 
+// isSemrushSoftFailoverReason: transient proxy/upstream issues — rotate request only,
+// never mark mapped/pool cookies logged_out/disabled (avoids false logout on network blips).
+func isSemrushSoftFailoverReason(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	return strings.HasPrefix(r, "network_error") ||
+		strings.HasPrefix(r, "multilogin_")
+}
+
 func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		WebsiteID  int    `json:"website_id"`
@@ -1118,13 +1126,15 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 	now := time.Now().UTC().Format(time.RFC3339)
 	reason := strings.TrimSpace(body.Reason)
 	hourly := strings.Contains(strings.ToLower(reason), "hourly_report_limit")
+	soft := isSemrushSoftFailoverReason(reason)
 	appendSMOLog(body.WebsiteID, "warn", fmt.Sprintf("Failover slot=%d (%s): %s", body.SlotID, body.SourceType, reason))
 
 	// Strictly isolated failover by source_type!
+	// Soft reasons (network blip / multilogin wall): rotate request to another slot but do NOT kill cookies.
 	switch {
 	case body.SourceType == "account_pool" || body.SlotID < 0:
 		apID := -body.SlotID
-		if apID > 0 {
+		if apID > 0 && !soft {
 			markStatus := "disabled"
 			if hourly {
 				markStatus = "cooldown"
@@ -1135,7 +1145,7 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 		}
 	case body.SourceType == "mapped_account" || (body.SlotID >= 1000000 && body.SlotID < 2000000):
 		aid := body.SlotID - 1000000
-		if aid > 0 {
+		if aid > 0 && !soft {
 			if hourly {
 				_, _ = s.db.Exec(`UPDATE accounts SET status='cooldown', description=?, failure_count=failure_count+1 WHERE id=?`,
 					"Cooldown: hourly report limit", aid)
@@ -1149,14 +1159,14 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 			if hourly {
 				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='cooldown', last_error=?, last_checked_at=? WHERE id=?`,
 					"Hourly report limit — silent auto-check every 30s", now, body.SlotID)
-			} else {
+			} else if !soft {
 				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='down', last_error=?, last_checked_at=? WHERE id=?`,
 					"Logged out — triggering RankyTools dynamic sync", now, body.SlotID)
 				go func(wid int) {
 					_, _, _, _ = s.syncRankyToolsOfficialPool(wid, false)
 				}(body.WebsiteID)
 			}
-		} else if !hourly {
+		} else if !hourly && !soft {
 			go func(wid int) {
 				_, _, _, _ = s.syncRankyToolsOfficialPool(wid, false)
 			}(body.WebsiteID)
@@ -1167,7 +1177,7 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 			if hourly {
 				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='cooldown', last_error=?, last_checked_at=? WHERE id=?`,
 					"Hourly report limit — silent auto-check every 30s", now, body.SlotID)
-			} else {
+			} else if !soft {
 				_, _ = s.db.Exec(`UPDATE semrush_official_slots SET status='down', last_error=?, last_checked_at=? WHERE id=?`,
 					"Cookie Expired ("+reason+")", now, body.SlotID)
 			}
