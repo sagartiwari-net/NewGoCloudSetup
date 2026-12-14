@@ -12,5 +12,5 @@
   "mysql_password": "${GT4RENTS_MYSQL_PASSWORD}",
   "mysql_db": "gt4rents",
   "watchdog_triggers": ["Your session has expired", "Log In to Helium 10", "Subscribe to unlock"],
-  "_note": "HTTPS + Black Box home. Build with: source /www/wwwroot/gt4rents.com/_secrets/mysql.env"
+  "_note": "HTTPS + Black Box home. website_id is stripped at build (do not set 1clk/toolsmandi ids). Build with: source /www/wwwroot/gt4rents.com/_secrets/mysql.env"
 }

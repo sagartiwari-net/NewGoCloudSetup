@@ -113,6 +113,13 @@ if "bypass_auth" in base:
 if str(base.get("panel_db") or "").strip():
     base["use_database"] = False
     base["local_test_mode"] = False
+    # config.json is gitignored; servers often fall back to config.production.json
+    # (old 1clk/toolsmandi website_id + mysql). Panel mode must not keep those.
+    base.pop("website_id", None)
+    for junk in ("secret_key", "member_area_url"):
+        v = str(base.get(junk) or "")
+        if "toolsmandi" in v.lower() or "1clkaccess" in v.lower() or "helium_secret" in v.lower():
+            base.pop(junk, None)
     # Neutralize toolsmandi leftovers if a production template was used as base
     if isinstance(base.get("logout_detection"), dict):
         base["logout_detection"]["enabled"] = False
