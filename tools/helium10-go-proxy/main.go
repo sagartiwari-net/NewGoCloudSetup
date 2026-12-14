@@ -1722,19 +1722,14 @@ func patcherScript(cfg Config) string {
         if (/[?&]re=/.test(s)) return true;
         return false;
       }
-      // Soft: only BLOCK sign-in navigations (no location.replace). Replacing HOME
-      // on every SPA sign-in attempt caused a blank reload loop when the mapped
-      // cookie was dead / checkLogin raced. Real dead cookies → login-wall watch.
+      // Soft: only BLOCK sign-in navigations (no location.replace HOME loop).
+      // Full document /user/signin is handled by the server (cookie-expired card).
       function blockSigninNav() { return; }
       if (isLoginPath(location.pathname)) {
+        // Force a full navigation so the server can render the cookie card.
         try {
-          if (sessionStorage.getItem('__h10_home_once') !== '1') {
-            sessionStorage.setItem('__h10_home_once', '1');
-            location.replace(HOME);
-          }
-        } catch (e) {
-          location.replace(HOME);
-        }
+          location.replace('/__h10_switch?location=' + encodeURIComponent(HOME) + '&reason=client_on_signin');
+        } catch (e) {}
         return;
       }
       function shouldBlock(u) { return sameURL(u) || isLoginRedirect(u); }
@@ -2441,10 +2436,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_login_wall")
 			return
 		}
-		// Hard /user/signin navigations must not render Helium's blank login shell.
-		// Prefer HOME first; real dead-cookie detection is login-wall HTML + text watch.
+		// Hard /user/signin → clear cookie-expired card (never blank Helium shell,
+		// never HOME redirect loop when the only mapped cookie is dead).
 		if h10LoginDocument(r, path) {
-			http.Redirect(w, r, home, http.StatusFound)
+			serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_signin_path")
 			return
 		}
 	}
@@ -2839,6 +2834,15 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if isRewritable {
 		bodyBytes, err := decompressBody(upstreamResp)
 		if err == nil {
+			if strings.Contains(strings.ToLower(path), "check-login") || strings.Contains(upstreamURL.Path, "check-login") {
+				logged := strings.Contains(string(bodyBytes), `"logged":true`) || strings.Contains(string(bodyBytes), `"logged": true`)
+				snip := string(bodyBytes)
+				if len(snip) > 160 {
+					snip = snip[:160]
+				}
+				log.Printf("[H10] check-login status=%d logged=%v account=%s(ID:%d) host=%s body=%q",
+					upstreamResp.StatusCode, logged, activeAcc.Name, activeAcc.ID, publicHost, snip)
+			}
 			pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 			bodyBytes = rewriteBody(bodyBytes, pairs)
 			bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)

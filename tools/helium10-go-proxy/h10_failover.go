@@ -96,10 +96,12 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 	if h10SwitchCooldownOK(sessionToken) {
 		next, err := panelSwitchAccount(cfg, sessionToken, activeAcc.ID, activeAcc.Name, currentUser, reason)
 		if err != nil {
-			heading = "Waiting for an account"
-			message = "Update the Helium 10 cookie in the panel, then this page will continue."
-			delay = 8000
-			log.Printf("[FAILOVER] login wall user=%s account=%s reason=%s no other account: %v", currentUser, activeAcc.Name, reason, err)
+			heading = "Helium cookie expired"
+			message = "Update the Helium 10 cookie for this site in the panel (mapped account: " +
+				activeAcc.Name + "). Capture a fresh cookie while browsing through the same proxy as this account, then reopen from the access link."
+			delay = 0
+			log.Printf("[FAILOVER] login wall user=%s account=%s (ID:%d) reason=%s no other account: %v cookie_len=%d",
+				currentUser, activeAcc.Name, activeAcc.ID, reason, err, len(strings.TrimSpace(activeAcc.Cookie)))
 		} else {
 			switched = true
 			log.Printf("[FAILOVER] login wall user=%s %s (ID:%d) -> %s (ID:%d) reason=%s", currentUser, activeAcc.Name, activeAcc.ID, next.Name, next.ID, reason)
@@ -111,8 +113,12 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 		log.Printf("[FAILOVER] cooldown user=%s account=%s reason=%s", currentUser, activeAcc.Name, reason)
 	}
 	footer := "This page continues automatically"
+	redirectTo := home
 	if !switched {
-		footer = "Paste a fresh cookie in mapped accounts if this keeps waiting"
+		// No other account — do NOT auto-redirect HOME (that caused blank reload loops).
+		footer = "Paste a fresh cookie in this site's mapped account, then open again from the panel"
+		redirectTo = ""
+		delay = 0
 	}
 	writeLightCard(w, http.StatusOK, lightCard{
 		Title:      heading,
@@ -120,8 +126,8 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 		Message:    html.EscapeString(message),
 		Badge:      "Checking the next account",
 		Footer:     footer,
-		Spin:       true,
-		Redirect:   home,
+		Spin:       switched || delay > 0,
+		Redirect:   redirectTo,
 		RedirectMS: delay,
 	})
 }
