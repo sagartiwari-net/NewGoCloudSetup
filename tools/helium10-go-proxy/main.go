@@ -1761,7 +1761,9 @@ func patcherScript(cfg Config) string {
     // it() in the Helium bundle is already rewritten to a no-op (no location.assign
     // to /user/signin). Do not hook Navigation/history here: preventDefault and an
     // empty intercept left /black-box/products as a white document.
-    try { sessionStorage.removeItem('not-match-reloaded'); } catch (e) {}
+    // Do NOT clear sessionStorage 'not-match-reloaded': Helium reloads once on an
+    // accountId mismatch and relies on that flag to stop. Clearing it on every
+    // load made /black-box/products?accountId=… reload forever.
 
     // ── Black Box Products: seed credentialsStore.checkLogin ──
     // Products filters render only when checkLogin is truthy. If the SPA's
