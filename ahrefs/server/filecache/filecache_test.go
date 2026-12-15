@@ -187,6 +187,72 @@ func TestLRUEvictsLeastRecentlyUsed(t *testing.T) {
 	}
 }
 
+func TestTTLZeroServesPastAge(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(Config{Dir: dir, Enabled: true, TTLHours: 0, URLCapGB: 1, KWCapGB: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	body := []byte(`["Ok",{"page":{"stats":{"url_rating":1}},"root_domain":{"stats":{"domain_rating":50}}}]`)
+	key := NormalizeURL("https://stale.example/")
+	if err := s.PutAhrefsBody(KindURL, key, body, "upstream"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	shardID, hexed := hashKey(key)
+	sh, err := s.loadShardLocked(KindURL, shardID)
+	if err != nil {
+		s.mu.Unlock()
+		t.Fatal(err)
+	}
+	rec := sh.ents[hexed]
+	if rec == nil {
+		s.mu.Unlock()
+		t.Fatal("missing rec")
+	}
+	rec.FetchedAt = time.Now().Add(-200 * time.Hour).Unix()
+	sh.dirty = true
+	s.hotDelLocked(KindURL, hexed)
+	_ = s.flushShardLocked(sh)
+	s.mu.Unlock()
+
+	if _, ok, err := s.GetAhrefsBody(KindURL, key); err != nil || !ok {
+		t.Fatalf("TTL=0 should still serve old entry: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestPositiveTTLMissesAfterAge(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(Config{Dir: dir, Enabled: true, TTLHours: 1, URLCapGB: 1, KWCapGB: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	body := []byte(`["Ok",{"page":{"stats":{"url_rating":1}},"root_domain":{"stats":{"domain_rating":50}}}]`)
+	key := NormalizeURL("https://expire.example/")
+	if err := s.PutAhrefsBody(KindURL, key, body, "upstream"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	shardID, hexed := hashKey(key)
+	sh, err := s.loadShardLocked(KindURL, shardID)
+	if err != nil {
+		s.mu.Unlock()
+		t.Fatal(err)
+	}
+	rec := sh.ents[hexed]
+	rec.FetchedAt = time.Now().Add(-2 * time.Hour).Unix()
+	sh.dirty = true
+	s.hotDelLocked(KindURL, hexed)
+	_ = s.flushShardLocked(sh)
+	s.mu.Unlock()
+
+	if _, ok, err := s.GetAhrefsBody(KindURL, key); err != nil || ok {
+		t.Fatalf("TTL=1h should miss after 2h: ok=%v err=%v", ok, err)
+	}
+}
+
 func keepMostRecentlyUsedLocked(s *Store, kind Kind, keep int) {
 	root := filepath.Join(s.cfg.Dir, "urls")
 	if kind == KindKeyword {

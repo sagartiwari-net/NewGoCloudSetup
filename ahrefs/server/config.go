@@ -62,7 +62,8 @@ func loadConfig() config {
 		FileCacheDir:        envOr("AHREFS_BAR_FILE_CACHE_DIR", "data/ahrefs-file-cache"),
 		FileCacheURLGB:      envInt("AHREFS_BAR_FILE_CACHE_URL_GB", 35),
 		FileCacheKWGB:       envInt("AHREFS_BAR_FILE_CACHE_KW_GB", 15),
-		FileCacheTTLHours:   envInt("AHREFS_BAR_FILE_CACHE_TTL_HOURS", 72),
+		// 0 = serve shared file cache forever until Fresh / disk-cap eviction.
+		FileCacheTTLHours:   envInt("AHREFS_BAR_FILE_CACHE_TTL_HOURS", 0),
 		FileCacheEnabled:    envOr("AHREFS_BAR_FILE_CACHE", "1") == "1",
 	}
 	// Same secret shape as panel-api: GT4RENTS_MYSQL_* → DSN when AHREFS_BAR_DSN empty.

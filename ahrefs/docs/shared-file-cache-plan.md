@@ -195,9 +195,9 @@ File cache is **data**; access still requires valid portal session (`panel_sessi
 
 ## 6. TTL & freshness
 
-- Default align with reseller setting `cache_ttl_hours` (currently **72h**) for “serve from cache without upstream”.
-- Stale-while-revalidate optional later (serve stale + async refresh).
-- User **Refresh / Current fetch** always bypasses TTL and updates the shared file.
+- Default soft TTL is **off** (`AHREFS_BAR_FILE_CACHE_TTL_HOURS=0`): serve from disk until **Fresh** replaces or GB-cap LRU evicts.
+- Positive TTL hours still supported if ops re-enable soft miss.
+- User **Refresh / Current fetch** always bypasses cache and updates the shared file.
 
 ---
 
@@ -218,7 +218,7 @@ Suggested env / settings (names TBD):
 | `AHREFS_BAR_FILE_CACHE_DIR` | Root folder |
 | `AHREFS_BAR_FILE_CACHE_URL_GB` | Cap for URLs/domains (default **35**) |
 | `AHREFS_BAR_FILE_CACHE_KW_GB` | Cap for keywords (default **15**) |
-| `AHREFS_BAR_FILE_CACHE_TTL_HOURS` | Default 72 |
+| `AHREFS_BAR_FILE_CACHE_TTL_HOURS` | Default 0 (no soft expire) |
 | Enable/disable file cache | Kill switch |
 
 Metrics to expose later: hit rate, upstream calls saved, disk used, eviction counts, 429 rate before/after.
@@ -252,7 +252,7 @@ export AHREFS_BAR_FILE_CACHE=1
 export AHREFS_BAR_FILE_CACHE_DIR=/var/lib/toolsmandi/ahrefs-cache
 export AHREFS_BAR_FILE_CACHE_URL_GB=35
 export AHREFS_BAR_FILE_CACHE_KW_GB=15
-export AHREFS_BAR_FILE_CACHE_TTL_HOURS=72
+export AHREFS_BAR_FILE_CACHE_TTL_HOURS=0
 ```
 
 Local default dir: `ahrefs/server/data/ahrefs-file-cache`.

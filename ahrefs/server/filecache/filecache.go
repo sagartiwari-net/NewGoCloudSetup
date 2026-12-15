@@ -37,6 +37,9 @@ type Config struct {
 	Dir      string
 	URLCapGB int
 	KWCapGB  int
+	// TTLHours: soft serve window. 0 = never expire on age (serve until Fresh
+	// replaces the entry or GB-cap LRU evicts it). Positive = hours after
+	// FetchedAt before Get returns miss.
 	TTLHours int
 	Enabled  bool
 }
@@ -119,8 +122,9 @@ func Open(cfg Config) (*Store, error) {
 	if cfg.KWCapGB <= 0 {
 		cfg.KWCapGB = 15
 	}
-	if cfg.TTLHours <= 0 {
-		cfg.TTLHours = 72
+	// TTLHours <= 0 means no soft expire (keep serving from disk).
+	if cfg.TTLHours < 0 {
+		cfg.TTLHours = 0
 	}
 	for _, sub := range []string{"urls", "keywords", "dict", "meta"} {
 		if err := os.MkdirAll(filepath.Join(cfg.Dir, sub), 0o755); err != nil {

@@ -65,7 +65,11 @@ ensure_env_line AHREFS_BAR_FILE_CACHE 1
 ensure_env_line AHREFS_BAR_FILE_CACHE_DIR "${CACHE_DIR}"
 ensure_env_line AHREFS_BAR_FILE_CACHE_URL_GB 35
 ensure_env_line AHREFS_BAR_FILE_CACHE_KW_GB 15
-ensure_env_line AHREFS_BAR_FILE_CACHE_TTL_HOURS 72
+ensure_env_line AHREFS_BAR_FILE_CACHE_TTL_HOURS 0
+# Flip legacy soft-TTL (72h miss) off on existing installs — serve until Fresh / GB cap.
+if grep -q '^AHREFS_BAR_FILE_CACHE_TTL_HOURS=' "${EXTRA_ENV}" 2>/dev/null; then
+  sed -i 's/^AHREFS_BAR_FILE_CACHE_TTL_HOURS=.*/AHREFS_BAR_FILE_CACHE_TTL_HOURS=0/' "${EXTRA_ENV}"
+fi
 ensure_env_line AHREFS_BAR_ADDR "127.0.0.1:8088"
 ensure_env_line AHREFS_BAR_DEV_AUTH 0
 ensure_env_line AHREFS_BAR_SEED_DEV_ACCOUNTS 0
