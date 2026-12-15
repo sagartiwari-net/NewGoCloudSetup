@@ -600,7 +600,12 @@ func serveSemrushAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	username := strings.TrimSpace(dbUser)
 	if err != nil || username == "" {
-		log.Printf("[PANEL] token rejected host=%s public_host=%s err=%v", reqHost, cfg.PublicHost, err)
+		prefix := token
+		if len(prefix) > 8 {
+			prefix = prefix[:8]
+		}
+		log.Printf("[PANEL] token rejected host=%s public_host=%s err=%v token_prefix=%s",
+			reqHost, cfg.PublicHost, err, prefix)
 		renderSemrushDenied(w)
 		return
 	}

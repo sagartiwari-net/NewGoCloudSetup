@@ -7,12 +7,13 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 var (
-	semrushPanelOnce   sync.Once
+	semrushPanelMu     sync.Mutex
 	semrushPanel       *sql.DB
 	semrushPanelErr    error
 	semrushPanelLogged int
@@ -54,19 +55,37 @@ func semrushPanelDBPath() string {
 }
 
 func openSemrushPanel() (*sql.DB, error) {
-	semrushPanelOnce.Do(func() {
-		semrushPanelPath = semrushPanelDBPath()
-		semrushPanel, semrushPanelErr = sql.Open("mysql", panelMySQLDSN(loadConfig()))
-		if semrushPanelErr == nil {
-			semrushPanel.SetMaxOpenConns(8)
-			semrushPanelErr = semrushPanel.Ping()
-		}
-		if semrushPanelErr != nil {
-			log.Printf("[PANEL] open failed path=%s err=%v", semrushPanelPath, semrushPanelErr)
+	semrushPanelMu.Lock()
+	defer semrushPanelMu.Unlock()
+	// After a server reboot MySQL often comes up after gt4-smrs. A sync.Once that
+	// cached the first Ping failure left every reseller on Access Denied until a
+	// manual restart. Retry when the previous open failed.
+	if semrushPanel != nil && semrushPanelErr == nil {
+		if err := semrushPanel.Ping(); err != nil {
+			log.Printf("[PANEL] ping lost err=%v — reconnecting", err)
+			_ = semrushPanel.Close()
+			semrushPanel = nil
+			semrushPanelErr = err
 		} else {
-			log.Printf("[PANEL] opened %s", semrushPanelPath)
+			return semrushPanel, nil
 		}
-	})
+	}
+	semrushPanelPath = semrushPanelDBPath()
+	semrushPanel, semrushPanelErr = sql.Open("mysql", panelMySQLDSN(loadConfig()))
+	if semrushPanelErr == nil {
+		semrushPanel.SetMaxOpenConns(8)
+		semrushPanel.SetConnMaxLifetime(5 * time.Minute)
+		semrushPanelErr = semrushPanel.Ping()
+	}
+	if semrushPanelErr != nil {
+		if semrushPanel != nil {
+			_ = semrushPanel.Close()
+			semrushPanel = nil
+		}
+		log.Printf("[PANEL] open failed path=%s err=%v", semrushPanelPath, semrushPanelErr)
+	} else {
+		log.Printf("[PANEL] opened mysql gt4rents (panel_db marker=%s)", semrushPanelPath)
+	}
 	return semrushPanel, semrushPanelErr
 }
 
