@@ -117,10 +117,10 @@ func Open(cfg Config) (*Store, error) {
 		return &Store{cfg: cfg}, nil
 	}
 	if cfg.URLCapGB <= 0 {
-		cfg.URLCapGB = 35
+		cfg.URLCapGB = 80
 	}
 	if cfg.KWCapGB <= 0 {
-		cfg.KWCapGB = 15
+		cfg.KWCapGB = 20
 	}
 	// TTLHours <= 0 means no soft expire (keep serving from disk).
 	if cfg.TTLHours < 0 {

@@ -27,7 +27,7 @@ type config struct {
 	SpikeCredits       int // billable credits in window → alert (0 = off)
 	SpikeWindowMin     int
 	VerifyRatePerMin   int // per client IP; 0 = off
-	// Shared file cache (35GB urls + 15GB keywords)
+	// Shared file cache (80GB urls + 20GB keywords)
 	FileCacheDir     string
 	FileCacheURLGB   int
 	FileCacheKWGB    int
@@ -60,8 +60,8 @@ func loadConfig() config {
 		SpikeWindowMin:     envInt("AHREFS_BAR_SPIKE_WINDOW_MIN", 5),
 		VerifyRatePerMin:    envInt("AHREFS_BAR_VERIFY_RATE", 60),
 		FileCacheDir:        envOr("AHREFS_BAR_FILE_CACHE_DIR", "data/ahrefs-file-cache"),
-		FileCacheURLGB:      envInt("AHREFS_BAR_FILE_CACHE_URL_GB", 35),
-		FileCacheKWGB:       envInt("AHREFS_BAR_FILE_CACHE_KW_GB", 15),
+		FileCacheURLGB:      envInt("AHREFS_BAR_FILE_CACHE_URL_GB", 80),
+		FileCacheKWGB:       envInt("AHREFS_BAR_FILE_CACHE_KW_GB", 20),
 		// 0 = serve shared file cache forever until Fresh / disk-cap eviction.
 		FileCacheTTLHours:   envInt("AHREFS_BAR_FILE_CACHE_TTL_HOURS", 0),
 		FileCacheEnabled:    envOr("AHREFS_BAR_FILE_CACHE", "1") == "1",

@@ -63,12 +63,18 @@ ensure_env_line() {
 }
 ensure_env_line AHREFS_BAR_FILE_CACHE 1
 ensure_env_line AHREFS_BAR_FILE_CACHE_DIR "${CACHE_DIR}"
-ensure_env_line AHREFS_BAR_FILE_CACHE_URL_GB 35
-ensure_env_line AHREFS_BAR_FILE_CACHE_KW_GB 15
+ensure_env_line AHREFS_BAR_FILE_CACHE_URL_GB 80
+ensure_env_line AHREFS_BAR_FILE_CACHE_KW_GB 20
 ensure_env_line AHREFS_BAR_FILE_CACHE_TTL_HOURS 0
-# Flip legacy soft-TTL (72h miss) off on existing installs — serve until Fresh / GB cap.
+# Keep live env aligned with current product caps / soft-TTL policy.
 if grep -q '^AHREFS_BAR_FILE_CACHE_TTL_HOURS=' "${EXTRA_ENV}" 2>/dev/null; then
   sed -i 's/^AHREFS_BAR_FILE_CACHE_TTL_HOURS=.*/AHREFS_BAR_FILE_CACHE_TTL_HOURS=0/' "${EXTRA_ENV}"
+fi
+if grep -q '^AHREFS_BAR_FILE_CACHE_URL_GB=' "${EXTRA_ENV}" 2>/dev/null; then
+  sed -i 's/^AHREFS_BAR_FILE_CACHE_URL_GB=.*/AHREFS_BAR_FILE_CACHE_URL_GB=80/' "${EXTRA_ENV}"
+fi
+if grep -q '^AHREFS_BAR_FILE_CACHE_KW_GB=' "${EXTRA_ENV}" 2>/dev/null; then
+  sed -i 's/^AHREFS_BAR_FILE_CACHE_KW_GB=.*/AHREFS_BAR_FILE_CACHE_KW_GB=20/' "${EXTRA_ENV}"
 fi
 ensure_env_line AHREFS_BAR_ADDR "127.0.0.1:8088"
 ensure_env_line AHREFS_BAR_DEV_AUTH 0

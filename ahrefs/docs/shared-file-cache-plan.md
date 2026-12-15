@@ -2,7 +2,7 @@
 
 **Status:** LOCAL READY — **packed shards + compact + zstd+dict + O(1) hot LRU**; next = push to Hetzner `65.109.16.196`.  
 **Goal:** cut Ahrefs official upstream hits → fewer 429s → higher uptime, shared across all users/resellers.  
-**Server disk budget (locked):** **35 GB domains/URLs** + **15 GB keywords** = **50 GB** total → **crore-scale** entries.  
+**Server disk budget:** **80 GB domains/URLs** + **20 GB keywords** = **100 GB** total → **crore-scale** entries.  
 **Lookup:** **O(1)** hash→1 shard→map + in-memory hot cache (~1 ms Hits) — never scan crores.  
 **Deploy home:** same tools server as `refs` / panel; cache dir `/var/lib/toolsmandi/ahrefs-cache`.
 
@@ -124,8 +124,8 @@ Compact JSON field names (`dr`,`ur`,…) keep payloads ~200–300 B before compr
 
 | Pool | Cap | Approx with zstd+dict |
 |------|-----|------------------------|
-| URLs | **35 GB** | **~tens of crore** compact entries |
-| Keywords | **15 GB** | **~several crore** |
+| URLs | **80 GB** | **~tens of crore** compact entries |
+| Keywords | **20 GB** | **~several crore** |
 | **Total** | **50 GB** | crore-scale shared corpus |
 
 Dicts live at `dict/url-v1.zdict` + `dict/keyword-v1.zdict` (trained on open if missing).
@@ -216,8 +216,8 @@ Suggested env / settings (names TBD):
 | Setting | Intent |
 |---------|--------|
 | `AHREFS_BAR_FILE_CACHE_DIR` | Root folder |
-| `AHREFS_BAR_FILE_CACHE_URL_GB` | Cap for URLs/domains (default **35**) |
-| `AHREFS_BAR_FILE_CACHE_KW_GB` | Cap for keywords (default **15**) |
+| `AHREFS_BAR_FILE_CACHE_URL_GB` | Cap for URLs/domains (default **80**) |
+| `AHREFS_BAR_FILE_CACHE_KW_GB` | Cap for keywords (default **20**) |
 | `AHREFS_BAR_FILE_CACHE_TTL_HOURS` | Default 0 (no soft expire) |
 | Enable/disable file cache | Kill switch |
 
@@ -250,8 +250,8 @@ sudo chown -R <bar-api-user>:<bar-api-user> /var/lib/toolsmandi/ahrefs-cache
 
 export AHREFS_BAR_FILE_CACHE=1
 export AHREFS_BAR_FILE_CACHE_DIR=/var/lib/toolsmandi/ahrefs-cache
-export AHREFS_BAR_FILE_CACHE_URL_GB=35
-export AHREFS_BAR_FILE_CACHE_KW_GB=15
+export AHREFS_BAR_FILE_CACHE_URL_GB=80
+export AHREFS_BAR_FILE_CACHE_KW_GB=20
 export AHREFS_BAR_FILE_CACHE_TTL_HOURS=0
 ```
 
@@ -278,7 +278,7 @@ Local default dir: `ahrefs/server/data/ahrefs-file-cache`.
 | DB for corpus? | **No** — shared folder + compressed files |
 | Compression | **zstd + shared dictionary** (trained on open) |
 | Lookup | **O(1)** hash→shard→map + hot LRU (~1 ms) |
-| Space | **35 GB URLs + 15 GB keywords** → crore-scale (packed shards) |
+| Space | **80 GB URLs + 20 GB keywords** → crore-scale (packed shards) |
 | Fields | **Toolbar metrics only** (domain/page + keyword SV/KD/CPC/…) |
 | Full / replace | **Least-recently-used** (last Get); hot keys stay |
 | Browser | **10–15k URLs**, keywords LRU alongside |
