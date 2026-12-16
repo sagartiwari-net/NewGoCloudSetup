@@ -3149,6 +3149,7 @@ func ahrefsStayOnTool(r *http.Request) string {
 }
 
 func proxyHandler(w http.ResponseWriter, r *http.Request) {
+	tmStart, tmUpMS, tmUpCalls := time.Now(), int64(0), 0 // for the [TIMING] line of page loads
 	var err error
 	// Hot-reload config on every request (reads file only if modified)
 	cfg := loadConfig()
@@ -3747,7 +3748,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// ── Execute upstream request ──────────────────────────────────────────────
+		tmSent := time.Now()
 		resp, execErr = httpClient.Do(upReq)
+		tmUpMS += time.Since(tmSent).Milliseconds()
+		tmUpCalls++
 		if execErr != nil {
 			// Network failure — just retry, do NOT change any account status
 			log.Printf("[LB] Attempt %d network error: %v — retrying...", attempt, execErr)
@@ -4247,6 +4251,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(resp.StatusCode)
 		w.Write([]byte(processed))
 		log.Printf("[HTML] %d bytes → %d bytes", len(rawBody), len(processed))
+		// total - ahrefs = our own work plus reading the page body
+		log.Printf("[TIMING] page %s total=%dms ahrefs_first_byte=%dms calls=%d", r.URL.Path, time.Since(tmStart).Milliseconds(), tmUpMS, tmUpCalls)
 	} else if isJS {
 		processed := string(rawBody)
 		if bytes.Contains(rawBody, []byte("ahrefs.com")) || bytes.Contains(rawBody, []byte("/assets/esbuild/")) || bytes.Contains(rawBody, []byte("/assets/fonts/")) || bytes.Contains(rawBody, []byte("/assets/css/")) {
