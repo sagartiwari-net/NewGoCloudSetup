@@ -107,3 +107,12 @@ The old Ahrefs and the Bar extension keep working throughout.
 ## Not done
 - Panel cookie automation works only for the tool named "Ahrefs"; here cookies are pasted.
 - Least load counts every unexpired session, idle ones too.
+
+## Panel: request logs and how long numbers are kept
+
+- **Single requests** (`cache_events`): today and yesterday (IST). The panel's cleanup (every 2 minutes) removes older ones.
+- **Daily totals** (`cache_daily`): 90 days. A row is added to the totals in the same transaction that removes it from
+  the log, so Overview, Reports and Users never count twice and do not change when logs are removed.
+- **Clear logs** (Logs tab, master only): empties the log for the chosen website, or one user from "View logs".
+- Code: `panel/panel-api/ahrefs_cache_retention.go`.
+

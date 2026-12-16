@@ -35,19 +35,14 @@ func (s *server) ahrefsCacheStats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_ = ensureCacheEventsTable(s.db)
-	days := queryInt(r, "days")
-	if days < 1 || days > 365 {
-		days = 30
+	if err := s.ensureCacheTables(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
-	ist := time.FixedZone("IST", 5*3600+1800)
-	since := time.Now().In(ist).AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+	since, until, days := cacheRange(r, 30, cacheDailyDays)
 	where, args := s.analyticsScope(op, r, "website_id")
-	where += " AND day >= ?"
-	args = append(args, since)
-	// page-shell / settings calls (tkGet*, agent*, ...) carry no cache class and no cache tag: they are never cacheable,
-	// so they are counted separately and kept out of the cache share.
-	where += " AND NOT (class = '' AND tag = '')"
+	where += " AND day >= ? AND day <= ?"
+	args = append(args, since, until)
 
 	type counts struct {
 		Cache    int `json:"cache"`
@@ -69,7 +64,7 @@ func (s *server) ahrefsCacheStats(w http.ResponseWriter, r *http.Request) {
 	query := func(group string) (map[string]*counts, []string) {
 		out := map[string]*counts{}
 		order := []string{}
-		rows, err := s.db.Query(`SELECT `+group+`, source, COUNT(*) FROM cache_events WHERE `+where+` GROUP BY `+group+`, source ORDER BY `+group, args...)
+		rows, err := s.db.Query(`SELECT `+group+`, source, SUM(n) FROM `+cacheAll+` WHERE `+where+` GROUP BY `+group+`, source ORDER BY `+group, args...)
 		if err != nil {
 			return out, order
 		}
@@ -98,8 +93,12 @@ func (s *server) ahrefsCacheStats(w http.ResponseWriter, r *http.Request) {
 	byDay, dayOrder := query("day")
 	var daily []dayRow
 	var totals counts
-	for i := days - 1; i >= 0; i-- { // fill empty days so the chart has no gaps
-		d := time.Now().In(ist).AddDate(0, 0, -i).Format("2006-01-02")
+	last := 0
+	if until != istDay(0) {
+		last = 1 // yesterday
+	}
+	for i := last + days - 1; i >= last; i-- { // fill empty days so the chart has no gaps
+		d := istDay(i)
 		row := dayRow{Day: d}
 		if c, found := byDay[d]; found {
 			row.counts = *c
@@ -137,7 +136,7 @@ func (s *server) ahrefsCacheStats(w http.ResponseWriter, r *http.Request) {
 		pct = float64(totals.Cache) * 100 / float64(totals.Total)
 	}
 	evSites := []int{}
-	if rows, err := s.db.Query(`SELECT DISTINCT website_id FROM cache_events WHERE website_id > 0`); err == nil {
+	if rows, err := s.db.Query(`SELECT DISTINCT website_id FROM ` + cacheAll + ` WHERE website_id > 0`); err == nil {
 		for rows.Next() {
 			var id int
 			if rows.Scan(&id) == nil {
@@ -149,30 +148,33 @@ func (s *server) ahrefsCacheStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"cache_now": proxyCacheNow(), "event_websites": evSites,
 		"days": days, "since": since, "daily": daily, "totals": totals, "cache_percent": pct,
-		"by_class": list("class", 10), "by_endpoint": list("endpoint", 15), "by_user": list("username", 15),
+		"by_class": list("class", 10), "by_endpoint": list("endpoint", 15),
 	})
 }
 
-// GET /api/ahrefs-cache/logs?days=&websiteId=&username=&source=&q=&limit=&offset=
+// GET /api/ahrefs-cache/logs?days=&websiteId=&username=&source=&q=&page=&pageSize=&group=
 // One row per data request: who, what they looked up, which report, and where the answer came from.
 func (s *server) ahrefsCacheLogs(w http.ResponseWriter, r *http.Request) {
 	op, ok := s.auth(w, r)
 	if !ok {
 		return
 	}
-	_ = ensureCacheEventsTable(s.db)
-	days := queryInt(r, "days")
-	if days < 1 || days > 365 {
-		days = 7
+	if err := s.ensureCacheTables(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
-	ist := time.FixedZone("IST", 5*3600+1800)
-	since := time.Now().In(ist).AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+	since, until, _ := cacheRange(r, 2, 2)
 	where, args := s.analyticsScope(op, r, "website_id")
-	where += " AND day >= ?"
-	args = append(args, since)
+	where += " AND day >= ? AND day <= ?"
+	args = append(args, since, until)
 	if u := r.URL.Query().Get("username"); u != "" {
-		where += " AND username LIKE ?"
-		args = append(args, "%"+u+"%")
+		if r.URL.Query().Get("group") == "user" {
+			where += " AND username LIKE ?"
+			args = append(args, "%"+u+"%")
+		} else {
+			where += " AND username = ?" // one user's detail log
+			args = append(args, u)
+		}
 	}
 	if src := r.URL.Query().Get("source"); src == "cache" || src == "official" || src == "mixed" {
 		where += " AND source = ?"
@@ -182,48 +184,46 @@ func (s *server) ahrefsCacheLogs(w http.ResponseWriter, r *http.Request) {
 		where += " AND (target LIKE ? OR endpoint LIKE ?)"
 		args = append(args, "%"+q+"%", "%"+q+"%")
 	}
-	limit := queryInt(r, "limit")
-	if limit < 1 || limit > 200 {
-		limit = 50
-	}
-	offset := queryInt(r, "offset")
-	if offset < 0 {
-		offset = 0
-	}
+	page, size, _ := pageQuery(r)
+	var total int
 	if r.URL.Query().Get("group") == "user" {
 		// one row per user: totals and last activity; the panel opens that user's detail log on click
-		urows, err := s.db.Query(`SELECT username, COUNT(*), SUM(source='cache'), SUM(source='official'), SUM(source='mixed'), MAX(ts) FROM cache_events WHERE `+where+` GROUP BY username ORDER BY MAX(id) DESC LIMIT 500`, args...)
-		users := []map[string]any{}
-		if err == nil {
-			defer urows.Close()
-			for urows.Next() {
-				var u, last string
-				var total, c, o, m int
-				if urows.Scan(&u, &total, &c, &o, &m, &last) != nil {
-					continue
-				}
-				users = append(users, map[string]any{"username": u, "total": total, "cache": c, "official": o, "mixed": m, "last": last})
+		_ = s.db.QueryRow(`SELECT COUNT(DISTINCT username) FROM cache_events WHERE `+where, args...).Scan(&total)
+		page = clampPage(page, size, total)
+		urows, err := s.db.Query(`SELECT username, COUNT(*), SUM(source='cache'), SUM(source='official'), SUM(source='mixed'), MAX(ts) FROM cache_events WHERE `+where+` GROUP BY username ORDER BY MAX(id) DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		defer urows.Close()
+		users := []any{}
+		for urows.Next() {
+			var u, last string
+			var all, c, o, m int
+			if urows.Scan(&u, &all, &c, &o, &m, &last) == nil {
+				users = append(users, map[string]any{"username": u, "total": all, "cache": c, "official": o, "mixed": m, "last": last})
 			}
 		}
-		writeJSON(w, 200, map[string]any{"users": users})
+		s.writePage(w, page, size, total, users)
 		return
 	}
-	var total int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM cache_events WHERE `+where, args...).Scan(&total)
-	rows, err := s.db.Query(`SELECT ts, username, class, source, tag, status, endpoint, target FROM cache_events WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
-	out := []map[string]any{}
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var ts, user, class, source, tag, endpoint, target string
-			var status int
-			if rows.Scan(&ts, &user, &class, &source, &tag, &status, &endpoint, &target) != nil {
-				continue
-			}
-			out = append(out, map[string]any{"ts": ts, "username": user, "class": class, "source": source, "tag": tag, "status": status, "endpoint": endpoint, "target": target})
+	page = clampPage(page, size, total)
+	rows, err := s.db.Query(`SELECT id, ts, username, class, source, tag, status, endpoint, target FROM cache_events WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := []any{}
+	for rows.Next() {
+		var ts, user, class, source, tag, endpoint, target string
+		var id, status int
+		if rows.Scan(&id, &ts, &user, &class, &source, &tag, &status, &endpoint, &target) == nil {
+			out = append(out, map[string]any{"id": id, "ts": ts, "username": user, "class": class, "source": source, "tag": tag, "status": status, "endpoint": endpoint, "target": target})
 		}
 	}
-	writeJSON(w, 200, map[string]any{"total": total, "rows": out})
+	s.writePage(w, page, size, total, out)
 }
 
 // cache_events in both dialects: the server panel is MySQL, the local sandbox SQLite. The index is created

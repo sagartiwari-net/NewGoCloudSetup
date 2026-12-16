@@ -769,7 +769,8 @@ export async function listAutomationJobs(query: {
   page: number
   pageSize: number
   query: string
-}): Promise<PageResult<AutomationJob>> {
+  state?: "enabled" | "disabled"
+}): Promise<PageResult<AutomationJob> & { enabled_count: number; disabled_count: number }> {
   return api(`/api/automation/jobs${qs(query)}`)
 }
 
@@ -1664,16 +1665,16 @@ export type AhrefsCacheStats = {
   cache_percent: number
   by_class: Array<AhrefsCacheCounts & { name: string }>
   by_endpoint: Array<AhrefsCacheCounts & { name: string }>
-  by_user: Array<AhrefsCacheCounts & { name: string }>
   event_websites: number[]
   cache_now: Record<string, unknown> | null
 }
 
-export async function getAhrefsCacheStats(query: { websiteId: number; days: number }): Promise<AhrefsCacheStats> {
+export async function getAhrefsCacheStats(query: { websiteId: number; days: string }): Promise<AhrefsCacheStats> {
   return api(`/api/ahrefs-cache/stats${qs(query)}`)
 }
 
 export type AhrefsCacheLogRow = {
+  id: number
   ts: string
   username: string
   class: string
@@ -1686,13 +1687,13 @@ export type AhrefsCacheLogRow = {
 
 export async function getAhrefsCacheLogs(query: {
   websiteId: number
-  days: number
-  username: string
-  source: string
-  q: string
-  limit: number
-  offset: number
-}): Promise<{ total: number; rows: AhrefsCacheLogRow[] }> {
+  days: string
+  username?: string
+  source?: string
+  q?: string
+  page: number
+  pageSize: number
+}): Promise<PageResult<AhrefsCacheLogRow>> {
   return api(`/api/ahrefs-cache/logs${qs(query)}`)
 }
 
@@ -1700,8 +1701,24 @@ export type AhrefsCacheLogUser = { username: string; total: number; cache: numbe
 
 export async function getAhrefsCacheLogUsers(query: {
   websiteId: number
-  days: number
-  username: string
-}): Promise<{ users: AhrefsCacheLogUser[] }> {
+  days: string
+  username?: string
+  page: number
+  pageSize: number
+}): Promise<PageResult<AhrefsCacheLogUser>> {
   return api(`/api/ahrefs-cache/logs${qs({ ...query, group: "user" })}`)
+}
+
+export async function getAhrefsCacheUsers(query: {
+  websiteId: number
+  days: string
+  query: string
+  page: number
+  pageSize: number
+}): Promise<PageResult<AhrefsCacheCounts & { name: string }>> {
+  return api(`/api/ahrefs-cache/users${qs(query)}`)
+}
+
+export async function clearAhrefsCacheLogs(input: { website_id: number; username?: string }): Promise<{ cleared: number }> {
+  return api("/api/ahrefs-cache/logs/clear", { method: "POST", body: JSON.stringify(input) })
 }

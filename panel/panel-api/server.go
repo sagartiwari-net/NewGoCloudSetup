@@ -157,6 +157,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/analytics/summary", s.analyticsSummary)
 	mux.HandleFunc("GET /api/ahrefs-cache/stats", s.ahrefsCacheStats)
 	mux.HandleFunc("GET /api/ahrefs-cache/logs", s.ahrefsCacheLogs)
+	mux.HandleFunc("POST /api/ahrefs-cache/logs/clear", s.clearAhrefsCacheLogs)
+	mux.HandleFunc("GET /api/ahrefs-cache/users", s.ahrefsCacheUsers)
 	mux.HandleFunc("GET /api/user-report", s.userReport)
 	mux.HandleFunc("GET /api/user-report/events", s.userReportEvents)
 	mux.HandleFunc("GET /api/ip-report", s.ipReport)

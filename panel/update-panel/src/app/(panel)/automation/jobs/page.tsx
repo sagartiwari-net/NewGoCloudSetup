@@ -20,6 +20,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useResource } from "@/hooks/use-resource"
 import {
   automationOptions,
@@ -74,10 +75,11 @@ type FormValues = z.infer<ReturnType<typeof jobSchema>>
 
 export default function AutomationJobsPage() {
   const [query, setQuery] = useState("")
+  const [state, setState] = useState<"enabled" | "disabled">("enabled")
   const { page, setPage, pageSize } = useListPage()
-  const { data, loading, reload } = useResource(`automation-jobs-${page}-${pageSize}-${query}`, async () => {
+  const { data, loading, reload } = useResource(`automation-jobs-${state}-${page}-${pageSize}-${query}`, async () => {
     const [jobs, options] = await Promise.all([
-      listAutomationJobs({ page, pageSize, query }),
+      listAutomationJobs({ page, pageSize, query, state }),
       automationOptions(),
     ])
     return { jobs, options }
@@ -99,7 +101,7 @@ export default function AutomationJobsPage() {
 
   useEffect(() => {
     setSelected([])
-  }, [query])
+  }, [query, state])
 
   async function applyBulk(input: { enabled?: boolean; interval_minutes?: number }, success: string) {
     if (selected.length === 0) return
@@ -278,6 +280,18 @@ export default function AutomationJobsPage() {
           </div>
         }
       />
+      <Tabs
+        value={state}
+        onValueChange={(next) => {
+          setState(next === "disabled" ? "disabled" : "enabled")
+          setPage(1)
+        }}
+      >
+        <TabsList>
+          <TabsTrigger value="enabled">Enabled ({data?.jobs.enabled_count ?? "…"})</TabsTrigger>
+          <TabsTrigger value="disabled">Disabled ({data?.jobs.disabled_count ?? "…"})</TabsTrigger>
+        </TabsList>
+      </Tabs>
       <Field className="md:max-w-sm">
         <FieldLabel htmlFor="job-search">Search</FieldLabel>
         <Input
@@ -303,8 +317,8 @@ export default function AutomationJobsPage() {
               pageSize,
               onPageChange: setPage,
             }}
-            resetKey={query}
-            emptyTitle={query ? "No matches" : "No jobs"}
+            resetKey={`${state}-${query}`}
+            emptyTitle={query ? "No matches" : state === "enabled" ? "No enabled jobs" : "No disabled jobs"}
             emptyDescription="Save a job with a website, an interval, and Run now."
           />
         </CardContent>

@@ -182,6 +182,7 @@ func (s *server) runPurge(force bool) {
 	lastPurge = time.Now()
 
 	s.refreshLimits()
+	s.compactCacheEvents()
 	now := time.Now().UTC()
 	if _, err := s.db.Exec(`DELETE FROM live_sessions WHERE expires_at <= ?`, now.Format(time.RFC3339)); err != nil {
 		log.Printf("[maintenance] live_sessions cleanup: %v", err)

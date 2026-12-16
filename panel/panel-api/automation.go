@@ -2764,6 +2764,18 @@ func (s *server) listAutomationJobs(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN websites w ON w.id=j.target_website_id
 		LEFT JOIN accounts a ON a.id=j.target_account_id
 		WHERE `
+	// tab counts follow the search box, not the selected tab
+	var enabledCount, disabledCount int
+	if err := s.db.QueryRow(`SELECT COALESCE(SUM(CASE WHEN j.enabled=1 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN j.enabled=1 THEN 0 ELSE 1 END),0) `+from+where, args...).Scan(&enabledCount, &disabledCount); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	switch r.URL.Query().Get("state") {
+	case "enabled":
+		where += " AND j.enabled=1"
+	case "disabled":
+		where += " AND COALESCE(j.enabled,0)<>1"
+	}
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) `+from+where, args...).Scan(&total); err != nil {
 		writeErr(w, 500, err.Error())
@@ -2801,13 +2813,22 @@ func (s *server) listAutomationJobs(w http.ResponseWriter, r *http.Request) {
 			"target_website_id": websiteID, "target_label": label,
 			"job_kind":          kind,
 			"target_account_id": accountID, "target_account_name": accountName,
-			"wake_website_ids": s.automationWakeIDs(id),
 			"interval_minutes": interval, "enabled": enabled == 1,
 			"running":     runningFlag == 1,
 			"last_run_at": lastRun, "last_result": lastResult, "last_reason": lastReason, "next_run_at": nextRun,
 		})
 	}
-	s.writePage(w, page, size, total, items)
+	// close the list before the per-job lookup: a single-connection database would wait on itself
+	rows.Close()
+	for _, item := range items {
+		job := item.(map[string]any)
+		job["wake_website_ids"] = s.automationWakeIDs(job["id"].(int))
+	}
+	if items == nil {
+		items = []any{}
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": size,
+		"enabled_count": enabledCount, "disabled_count": disabledCount})
 }
 
 func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
