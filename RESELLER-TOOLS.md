@@ -200,6 +200,7 @@ Restart panel-api after deploy. Interval copies Home (default 22 min).
 | Panel name | URL | Access slug | Port | Shares |
 |------------|-----|-------------|------|--------|
 | T4 Toolz Ahrefs | `https://ah2.t4toolz.com` | `t4refs` | 5291 | Ahrefs / `refs.upays.in` |
+| T4 Toolz Ahrefs with cache | `https://neref.t4toolz.com` | `t4neref` | 5391 | `AHREFS-CACHE.md` |
 | T4 Toolz ChatGPT | `https://cgpt.t4toolz.com` | `t4cgpt` | 5151 | ChatGPT / `cgpt.upays.in` |
 | T4 Toolz Claude AI | `https://clud.t4toolz.com` | `t4clud` | 5171 | Claude / `clud.upays.in` |
 | T4 Toolz Semrush | `https://smrs.t4toolz.com` | `t4smrs` | 5141 | Semrush / `smrs.upays.in` |
@@ -234,6 +235,7 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Panel name | URL | Access slug | Port | Shares |
 |------------|-----|-------------|------|--------|
 | Tanveer Ahrefs | `https://refs.prideseotools.com` | `pdrefs` | 5291 | Ahrefs / `refs.upays.in` |
+| Tanveer Ahrefs with cache | `https://neref.prideseotools.com` | `pdneref` | 5391 | `AHREFS-CACHE.md` |
 | Tanveer Semrush Pro | `https://smrspro.prideseotools.com` | `pdsmrspro` | 5341 | Semrush Pro / `smrspro.upays.in` (`auto_pool`) |
 
 **Semrush Pro (Dec 2026):** Method C+D — `deploy/add-prideseotools-smrspro.sql` + `ensurePrideSeoToolsSmrsPro`.  

@@ -75,6 +75,18 @@ map, then in the panel add ToolWaly's cookie and user agent, map their product i
 Same process and port: DNS A record, aaPanel site proxying to `127.0.0.1:5391` (see `RESELLERS.md`), then in the panel a new
 website with tool **Ahrefs with cache**, the reseller assigned, its own cookie, product id and limits. The report cache is shared.
 
+### Tanveer (`neref.prideseotools.com`, slug `pdneref`) and T4 Toolz (`neref.t4toolz.com`, slug `t4neref`)
+
+panel-api creates both websites on start (`ahrefs_cache_resellers.go`) and never edits them again. Tanveer's goes to the
+reseller `Tanveer`; T4 Toolz's goes to whoever manages `ah2.t4toolz.com`. Their old Ahrefs websites stay as they are.
+DNS and SSL already answer for both names. On the server:
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo && git pull origin main && ./deploy/build-panel.sh && systemctl restart gt4-panel-api && bash deploy/add-ahrefs-cache-resellers.sh
+```
+
+Then in the panel, for each: add the cookie and user agent, map the product id and allow it on the Access page.
+
 ## Check on the server
 - [ ] Login from the member area, device lock, session length, a copied cookie in a second browser is refused
 - [ ] Account assignment (least load) and switching when an account is logged out; credit refunded
