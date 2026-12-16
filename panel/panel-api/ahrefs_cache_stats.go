@@ -148,7 +148,7 @@ func (s *server) ahrefsCacheStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"cache_now": proxyCacheNow(), "event_websites": evSites,
 		"days": days, "since": since, "daily": daily, "totals": totals, "cache_percent": pct,
-		"by_class": list("class", 10), "by_endpoint": list("endpoint", 15),
+		"by_class": list("CASE WHEN class='' THEN 'domain' ELSE class END", 10), "by_endpoint": list("endpoint", 15),
 	})
 }
 

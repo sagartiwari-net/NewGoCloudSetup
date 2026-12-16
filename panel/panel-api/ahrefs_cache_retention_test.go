@@ -116,4 +116,13 @@ func TestCacheLogRetention(t *testing.T) {
 	if got := totals(89); got != before {
 		t.Fatal("clear changed totals", got, before)
 	}
+	check("/api/ahrefs-cache/users?days=90&page=1&pageSize=10", 1, 1) // b left the list
+	check("/api/ahrefs-cache/users?days=90&page=1&pageSize=10&query=b", 0, 0)
+	if code, out := get("boss-t", "POST", "/api/ahrefs-cache/logs/clear", `{}`); code != 200 {
+		t.Fatal(code, out)
+	}
+	check("/api/ahrefs-cache/users?days=90&page=1&pageSize=10", 0, 0)
+	if got := totals(89); got != before {
+		t.Fatal("clearing everything changed totals", got, before)
+	}
 }

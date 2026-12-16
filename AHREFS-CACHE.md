@@ -114,6 +114,7 @@ The old Ahrefs and the Bar extension keep working throughout.
 - **Daily totals** (`cache_daily`): 90 days. A row is added to the totals in the same transaction that removes it from
   the log, so Overview, Reports and Users never count twice and do not change when logs are removed.
 - **Clear logs** (Logs tab, master only): empties the log for the chosen website, or one user from "View logs".
+  The cleared users also leave the Users list; Overview and Reports keep their numbers.
 - Code: `panel/panel-api/ahrefs_cache_retention.go`.
 
 

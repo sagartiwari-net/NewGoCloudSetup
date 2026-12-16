@@ -111,7 +111,7 @@ function ClearLogsButton({ websiteId, username, onDone }: { websiteId: number; u
         open={open}
         onOpenChange={setOpen}
         title={username ? `Clear logs of ${username}?` : websiteId ? "Clear logs of this website?" : "Clear logs of all websites?"}
-        description="The list of single requests is removed and cannot be brought back. Overview, Reports and Users keep their numbers."
+        description="The list of single requests and the Users list are emptied and cannot be brought back. Overview and Reports keep their numbers."
         confirmLabel="Clear logs"
         pending={pending}
         onConfirm={() => {

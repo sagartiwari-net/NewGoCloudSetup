@@ -101,7 +101,8 @@ func (s *server) compactCacheEvents() {
 }
 
 // POST /api/ahrefs-cache/logs/clear {website_id, username} — empties the request log (0 / "" = all).
-// The daily totals are kept, so Overview does not change.
+// The users' names are also taken off the daily totals, so the Users list empties too; the numbers stay, and
+// Overview and Reports do not change.
 func (s *server) clearAhrefsCacheLogs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.master(w, r); !ok {
 		return
@@ -132,6 +133,10 @@ func (s *server) clearAhrefsCacheLogs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	if _, err := s.db.Exec(`UPDATE cache_daily SET username = '' WHERE `+where, args...); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]any{"cleared": n})
 }
 
@@ -148,7 +153,7 @@ func (s *server) ahrefsCacheUsers(w http.ResponseWriter, r *http.Request) {
 	from, to, _ := cacheRange(r, 30, cacheDailyDays)
 	page, size, q := pageQuery(r)
 	where, args := s.analyticsScope(op, r, "website_id")
-	where += " AND day >= ? AND day <= ?"
+	where += " AND day >= ? AND day <= ? AND username <> ''" // '' = cleared
 	args = append(args, from, to)
 	if q != "" {
 		where += " AND username LIKE ?"
