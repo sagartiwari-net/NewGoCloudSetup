@@ -31,10 +31,10 @@ type panelGateSession struct {
 }
 
 var (
-	panelDBOnce sync.Once
-	panelDB     *sql.DB
-	panelDBErr  error
-	panelSess   sync.Map
+	panelDBMu  sync.Mutex
+	panelDB    *sql.DB
+	panelDBErr error
+	panelSess  sync.Map
 )
 
 // canonicalPanelDBPath is the Update Panel database — the only allowed cookie source on server.
@@ -93,19 +93,33 @@ func fileExists(path string) bool {
 }
 
 func openPanelDB(cfg Config) (*sql.DB, error) {
-	panelDBOnce.Do(func() {
-		path := resolvePanelDBPath(cfg)
-		log.Printf("[PANEL] opening Update Panel DB for cookies path=%s", path)
-		panelDB, panelDBErr = sql.Open("mysql", panelMySQLDSN(loadConfig()))
-		if panelDBErr != nil {
-			return
+	panelDBMu.Lock()
+	defer panelDBMu.Unlock()
+	// After reboot MySQL often comes up after the tool. A sync.Once that cached
+	// the first Ping failure left every access link on Access Denied until restart.
+	if panelDB != nil && panelDBErr == nil {
+		if err := panelDB.Ping(); err != nil {
+			log.Printf("[PANEL] ping lost err=%v — reconnecting", err)
+			_ = panelDB.Close()
+			panelDB = nil
+			panelDBErr = err
+		} else {
+			return panelDB, nil
 		}
-		panelDB.SetMaxOpenConns(1)
-		panelDBErr = panelDB.Ping()
-		if panelDBErr != nil {
-			log.Printf("[PANEL] ping failed path=%s err=%v", path, panelDBErr)
-		}
-	})
+	}
+	path := resolvePanelDBPath(cfg)
+	log.Printf("[PANEL] opening Update Panel DB for cookies path=%s", path)
+	panelDB, panelDBErr = sql.Open("mysql", panelMySQLDSN(loadConfig()))
+	if panelDBErr != nil {
+		return panelDB, panelDBErr
+	}
+	panelDB.SetMaxOpenConns(1)
+	panelDBErr = panelDB.Ping()
+	if panelDBErr != nil {
+		_ = panelDB.Close()
+		panelDB = nil
+		log.Printf("[PANEL] ping failed path=%s err=%v", path, panelDBErr)
+	}
 	return panelDB, panelDBErr
 }
 

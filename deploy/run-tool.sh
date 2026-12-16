@@ -29,4 +29,16 @@ export GT4RENTS_MYSQL_PORT="${GT4RENTS_MYSQL_PORT:-3306}"
 export GT4RENTS_MYSQL_USER="${GT4RENTS_MYSQL_USER:-gt4rents}"
 export GT4RENTS_MYSQL_DB="${GT4RENTS_MYSQL_DB:-gt4rents}"
 exec >>"${LOG}" 2>&1
+# Boot race: systemd used to start tools before MySQL. Wait so the first panel
+# Ping does not fail and stick the process on Access Denied.
+for _ in $(seq 1 90); do
+  if command -v mysqladmin >/dev/null 2>&1; then
+    if mysqladmin ping -h"${GT4RENTS_MYSQL_HOST}" -P"${GT4RENTS_MYSQL_PORT}" -u"${GT4RENTS_MYSQL_USER}" ${GT4RENTS_MYSQL_PASSWORD:+-p"${GT4RENTS_MYSQL_PASSWORD}"} --silent >/dev/null 2>&1; then
+      break
+    fi
+  elif (echo >/dev/tcp/"${GT4RENTS_MYSQL_HOST}"/"${GT4RENTS_MYSQL_PORT}") >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
 exec ./app

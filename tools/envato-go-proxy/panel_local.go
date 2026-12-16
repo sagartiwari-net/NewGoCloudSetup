@@ -39,11 +39,11 @@ type envatoLocalSession struct {
 }
 
 var (
-	envatoPanelOnce sync.Once
-	envatoPanel     *sql.DB
-	envatoPanelErr  error
-	envatoSessions  sync.Map
-	envatoPickMu    sync.Mutex // serializes claim/switch so concurrent Access opens round-robin
+	envatoPanelMu  sync.Mutex
+	envatoPanel    *sql.DB
+	envatoPanelErr error
+	envatoSessions sync.Map
+	envatoPickMu   sync.Mutex // serializes claim/switch so concurrent Access opens round-robin
 )
 
 // Unused. Live data is MySQL gt4rents via panelMySQLDSN. panel.db is a frozen backup; do not open it.
@@ -82,17 +82,32 @@ func panelDBPath() string {
 }
 
 func openEnvatoPanel() (*sql.DB, error) {
-	envatoPanelOnce.Do(func() {
-		path := panelDBPath()
-		envatoPanel, envatoPanelErr = sql.Open("mysql", panelMySQLDSN(loadConfig()))
-		if envatoPanelErr == nil {
-			envatoPanel.SetMaxOpenConns(1)
-			envatoPanelErr = envatoPanel.Ping()
+	envatoPanelMu.Lock()
+	defer envatoPanelMu.Unlock()
+	if envatoPanel != nil && envatoPanelErr == nil {
+		if err := envatoPanel.Ping(); err != nil {
+			log.Printf("[PANEL] ping lost err=%v — reconnecting", err)
+			_ = envatoPanel.Close()
+			envatoPanel = nil
+			envatoPanelErr = err
+		} else {
+			return envatoPanel, nil
 		}
-		if envatoPanelErr == nil {
-			log.Printf("[PANEL] opened %s", path)
+	}
+	path := panelDBPath()
+	envatoPanel, envatoPanelErr = sql.Open("mysql", panelMySQLDSN(loadConfig()))
+	if envatoPanelErr == nil {
+		envatoPanel.SetMaxOpenConns(1)
+		envatoPanelErr = envatoPanel.Ping()
+	}
+	if envatoPanelErr != nil {
+		if envatoPanel != nil {
+			_ = envatoPanel.Close()
+			envatoPanel = nil
 		}
-	})
+	} else {
+		log.Printf("[PANEL] opened %s", path)
+	}
 	return envatoPanel, envatoPanelErr
 }
 

@@ -1,7 +1,7 @@
 # Template — copy to /etc/systemd/system/gt4-<subdomain>.service
 [Unit]
 Description=gt4rents tool __SUB__ (port __PORT__)
-After=network-online.target
+After=network-online.target mysql.service mysqld.service mariadb.service
 Wants=network-online.target
 
 [Service]

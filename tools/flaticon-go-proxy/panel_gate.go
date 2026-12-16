@@ -30,10 +30,10 @@ type panelGateSession struct {
 }
 
 var (
-	panelDBOnce sync.Once
-	panelDB     *sql.DB
-	panelDBErr  error
-	panelSess   sync.Map
+	panelDBMu  sync.Mutex
+	panelDB    *sql.DB
+	panelDBErr error
+	panelSess  sync.Map
 )
 
 // Unused. Live data is MySQL gt4rents via panelMySQLDSN. panel.db is a frozen backup; do not open it.
@@ -62,14 +62,30 @@ func usesPanelAccountMode(cfg Config) bool {
 }
 
 func openPanelDB(cfg Config) (*sql.DB, error) {
-	panelDBOnce.Do(func() {
-		panelDB, panelDBErr = sql.Open("mysql", panelMySQLDSN(cfg))
-		if panelDBErr != nil {
-			return
+	panelDBMu.Lock()
+	defer panelDBMu.Unlock()
+	// After reboot MySQL often comes up after the tool. A sync.Once that cached
+	// the first Ping failure left every access link on Access Denied until restart.
+	if panelDB != nil && panelDBErr == nil {
+		if err := panelDB.Ping(); err != nil {
+			log.Printf("[PANEL] ping lost err=%v — reconnecting", err)
+			_ = panelDB.Close()
+			panelDB = nil
+			panelDBErr = err
+		} else {
+			return panelDB, nil
 		}
-		panelDB.SetMaxOpenConns(1)
-		panelDBErr = panelDB.Ping()
-	})
+	}
+	panelDB, panelDBErr = sql.Open("mysql", panelMySQLDSN(cfg))
+	if panelDBErr != nil {
+		return panelDB, panelDBErr
+	}
+	panelDB.SetMaxOpenConns(1)
+	panelDBErr = panelDB.Ping()
+	if panelDBErr != nil {
+		_ = panelDB.Close()
+		panelDB = nil
+	}
 	return panelDB, panelDBErr
 }
 
@@ -582,10 +598,10 @@ func flaticonWAFCleanupScript() string {
 
 func flaticonWAFNeedsProxyCard(cfg Config) lightCard {
 	return lightCard{
-		Title:   "Temporarily Unavailable",
-		Heading: "Temporarily Unavailable",
-		Message: "Flaticon blocks this server IP. Add a working residential proxy on the Flaticon account (or website), then open again.",
-		Footer:  "Cookie alone is not enough — Freepik requires a residential exit IP",
+		Title:       "Temporarily Unavailable",
+		Heading:     "Temporarily Unavailable",
+		Message:     "Flaticon blocks this server IP. Add a working residential proxy on the Flaticon account (or website), then open again.",
+		Footer:      "Cookie alone is not enough — Freepik requires a residential exit IP",
 		ExtraScript: flaticonWAFCleanupScript(),
 	}
 }
