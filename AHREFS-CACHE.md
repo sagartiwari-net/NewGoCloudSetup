@@ -23,6 +23,13 @@ First rollout: owner only, on `neref.upays.in`. Status: built and tested locally
    each keeps whole shards in memory and would overwrite the other's entries.
 3. Batch full rows also live in the Bar store, so its 80 GB fills somewhat faster than before.
 
+## Compression (report cache only)
+`ahrefs_cache_pack.go` writes each new report in the background: column layout (for lists of same-shaped objects) plus
+Brotli 11, or Brotli 11 alone, whichever is smaller, checked byte for byte; until written it is served from memory. On 215
+saved reports (mostly ahrefs.com) it needed **1.79x less space** than the earlier zstd. Older records stay readable and are
+not rewritten. Cost: CPU only (up to 4 cores, about 1 MB/s of raw data each). A restart drops reports not yet written.
+`AHREFS_CACHE_PACK=0` returns to fast zstd; packed records stay readable. The Bar store is not affected.
+
 ## Bar change (for future Bar work)
 - `internal_store.go`: two loopback-only endpoints, off unless `AHREFS_BAR_STORE_SECRET` (16+ chars) is set. Requests with
   `X-Forwarded-For` / `X-Real-IP` are refused. Never expose `/internal/` in nginx. Extension and Bar behaviour are unchanged.

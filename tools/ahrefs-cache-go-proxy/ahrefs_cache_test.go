@@ -13,6 +13,7 @@ func testCache(t *testing.T, capMB int) *acCache {
 	t.Setenv("AHREFS_CACHE_DIR", t.TempDir())
 	t.Setenv("AHREFS_CACHE_DOMAIN_GB", fmt.Sprintf("%f", float64(capMB)/1024))
 	t.Setenv("AHREFS_CACHE_KEYWORD_GB", "0.05")
+	t.Setenv("AHREFS_CACHE_PACK", "0") // write at once; the background packer has its own test
 	os.Unsetenv("AHREFS_CACHE")
 	acInit()
 	if acInst == nil {

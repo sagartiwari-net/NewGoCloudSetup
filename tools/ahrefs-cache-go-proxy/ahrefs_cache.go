@@ -91,6 +91,11 @@ type acCache struct {
 	hotB   int64
 	hotCap int64
 
+	pendMu  sync.Mutex
+	pending map[acKey]*acPending
+	pendB   int
+	jobs    chan *acPending
+
 	freshMu  sync.Mutex
 	freshLog map[string][]time.Time
 	freshMax int
@@ -142,6 +147,7 @@ func acInit() {
 		c.cls[name] = cs
 		log.Printf("[CACHE] class=%s cap=%.2fGB entries=%d used=%.1fMB", name, float64(cs.cap)/(1<<30), len(cs.idx), float64(cs.used)/(1<<20))
 	}
+	c.startPacker()
 	acInst = c
 }
 
@@ -466,6 +472,9 @@ func (c *acCache) Has(class string, k acKey) bool {
 	if cs == nil {
 		return false
 	}
+	if it := c.waiting(k); it != nil && it.cs == cs {
+		return true
+	}
 	cs.mu.RLock()
 	e, ok := cs.idx[k]
 	cs.mu.RUnlock()
@@ -476,6 +485,13 @@ func (c *acCache) Get(class string, k acKey) ([]byte, string, bool) {
 	cs := c.cls[class]
 	if cs == nil {
 		return nil, "", false
+	}
+	// written but still being packed
+	if it := c.waiting(k); it != nil && it.cs == cs {
+		if exp := acSignedExpiry(it.body); exp == 0 || !acExpired(&acEntry{expires: exp}) {
+			atomic.AddInt64(&cs.hits, 1)
+			return it.body, it.ctype, true
+		}
 	}
 	if it, ok := c.hotGet(k); ok {
 		cs.mu.RLock()
@@ -508,7 +524,7 @@ func (c *acCache) Get(class string, k acKey) ([]byte, string, bool) {
 		atomic.AddInt64(&cs.misses, 1)
 		return nil, "", false
 	}
-	body, err := c.dec.DecodeAll(buf, nil)
+	body, err := c.acUnpack(buf)
 	if err != nil || uint32(len(body)) != e.rlen {
 		atomic.AddInt64(&cs.misses, 1)
 		return nil, "", false
@@ -524,16 +540,10 @@ func (c *acCache) Put(class string, k acKey, ctype string, body []byte, isFresh 
 	if cs == nil || len(body) == 0 || len(body) > acMaxBody || len(ctype) > 200 {
 		return
 	}
-	comp := c.enc.EncodeAll(body, nil)
-	cs.mu.Lock()
-	cs.evictLocked(int64(len(comp)) + 64)
-	err := cs.appendLocked(k, ctype, comp, uint32(len(body)), uint32(time.Now().Unix()), acSignedExpiry(body), 0)
-	cs.mu.Unlock()
-	if err != nil {
-		log.Printf("[CACHE] put %s: %v", class, err)
-		return
+	it := &acPending{cs: cs, k: k, ctype: ctype, body: append([]byte(nil), body...), created: uint32(time.Now().Unix())}
+	if !c.queue(it) {
+		c.write(it, c.enc.EncodeAll(it.body, nil))
 	}
-	atomic.AddInt64(&cs.stores, 1)
 	if isFresh {
 		atomic.AddInt64(&cs.fresh, 1)
 	}
