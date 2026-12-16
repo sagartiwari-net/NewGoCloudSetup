@@ -1884,9 +1884,9 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		proto = conn.ConnectionState().NegotiatedProtocol
-		log.Printf("[TLS] %s → ALPN=%q via proxy (cached 10m)", req.URL.Host, proto)
+		log.Printf("[TLS] %s → ALPN=%q via proxy (cached 24h)", req.URL.Host, proto)
 		_ = conn.Close()
-		alpnCache.Store(protoKey, alpnEntry{proto: proto, expires: time.Now().Add(10 * time.Minute)})
+		alpnCache.Store(protoKey, alpnEntry{proto: proto, expires: time.Now().Add(alpnTTL)})
 	}
 
 	if proto == "h2" {
@@ -1894,6 +1894,16 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return pool.h1.RoundTrip(req)
 }
+
+// The protocol a host speaks hardly ever changes; asking again costs a whole extra connection through the proxy.
+const alpnTTL = 24 * time.Hour
+
+// An HTTP/2 connection that has been quiet this long gets a PING frame (not a request): it keeps the proxy from
+// dropping it, so the next page load does not pay for a new connection, and a dead one is closed early.
+const (
+	h2PingAfter   = 30 * time.Second
+	h2PingTimeout = 10 * time.Second
+)
 
 type alpnEntry struct {
 	proto   string
@@ -1927,11 +1937,13 @@ func (rt *roundTripper) poolFor(pxKey string) *transportPool {
 			DialTLSContext:        dialTLS,
 			MaxIdleConns:          100,
 			MaxIdleConnsPerHost:   10,
-			IdleConnTimeout:       90 * time.Second,
+			IdleConnTimeout:       5 * time.Minute,
 			TLSHandshakeTimeout:   20 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
 		}
 		p.h2 = &http2.Transport{
+			ReadIdleTimeout: h2PingAfter,
+			PingTimeout:     h2PingTimeout,
 			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 				return dialChrome(ctx, addr)
 			},
@@ -1954,7 +1966,7 @@ func buildChromeHTTPClient() *http.Client {
 		DialTLSContext:        dialTLS,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   10,
-		IdleConnTimeout:       90 * time.Second,
+		IdleConnTimeout:       5 * time.Minute,
 		TLSHandshakeTimeout:   20 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		DisableCompression:    false,
@@ -1962,6 +1974,8 @@ func buildChromeHTTPClient() *http.Client {
 	}
 
 	h2Transport := &http2.Transport{
+		ReadIdleTimeout: h2PingAfter,
+		PingTimeout:     h2PingTimeout,
 		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 			return dialChrome(ctx, addr)
 		},
