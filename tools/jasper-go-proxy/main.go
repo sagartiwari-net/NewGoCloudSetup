@@ -2542,7 +2542,27 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var activeAcc ToolAccount
 	if usesPanelAccountMode(cfg) && staticFast {
+		// Skip the Firebase dump, but keep the account proxy. Vercel 403s the
+		// server IP, so JS/CSS fetched without that proxy leave the app blank.
 		activeAcc = ToolAccount{UserAgent: cfg.UserAgent}
+		if acc, ok := peekPanelAccount(sessionToken); ok {
+			activeAcc.ID = acc.ID
+			activeAcc.Name = acc.Name
+			activeAcc.Proxy = acc.Proxy
+			if acc.UserAgent != "" {
+				activeAcc.UserAgent = acc.UserAgent
+			}
+		} else if sessionToken != "" {
+			if acc, err := loadPanelSessionAccount(cfg, sessionToken); err == nil {
+				activeAcc.ID = acc.ID
+				activeAcc.Name = acc.Name
+				activeAcc.Proxy = acc.Proxy
+				if acc.UserAgent != "" {
+					activeAcc.UserAgent = acc.UserAgent
+				}
+				rememberPanelAccount(sessionToken, acc)
+			}
+		}
 	} else if usesPanelAccountMode(cfg) {
 		if sessionToken == "" {
 			if c, cErr := r.Cookie("ct_session"); cErr == nil {
