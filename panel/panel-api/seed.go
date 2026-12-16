@@ -435,6 +435,36 @@ func ensureToolWalySites(db *sql.DB) {
 			attachRoute(db, int(websiteID), destIDs)
 		}
 	}
+	ensureToolWalyAhrefsCache(db, opID, destIDs)
+}
+
+// ensureToolWalyAhrefsCache adds "Ahrefs with cache" for ToolWaly next to their old Ahrefs. Same process
+// (5391) and report cache; its own cookie, users and limits. No product is mapped, so nobody can open it
+// until an admin maps one. Slug differs from the owner's "neref" because slugs are unique.
+func ensureToolWalyAhrefsCache(db *sql.DB, opID int64, destIDs []int) {
+	const domain, slug = "neref.toolwaly.com", "twneref"
+	var toolID, websiteID int64
+	if db.QueryRow(`SELECT id FROM tools WHERE name=?`, ahrefsCacheToolName).Scan(&toolID) != nil || toolID <= 0 {
+		return
+	}
+	if db.QueryRow(`SELECT id FROM websites WHERE lower(trim(domain))=?`, domain).Scan(&websiteID) != nil {
+		limits := ""
+		_ = db.QueryRow(`SELECT COALESCE(default_limits_json, '') FROM websites WHERE lower(trim(domain))=?`, "neref.upays.in").Scan(&limits)
+		if strings.TrimSpace(limits) == "" {
+			limits = `{"credits":100,"exports":20,"exports_daily":10000}`
+		}
+		res, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+			VALUES (?,?,?,?,30,?,1,?)`, toolID, "ToolWaly Ahrefs with cache", domain, newSiteKey(), limits, slug)
+		if err != nil {
+			log.Printf("ToolWaly ahrefs cache website: %v", err)
+			return
+		}
+		websiteID, _ = res.LastInsertId()
+	}
+	_, _ = db.Exec(`INSERT IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
+	if len(destIDs) > 0 {
+		attachRoute(db, int(websiteID), destIDs)
+	}
 }
 
 // PrideSeoTools (Tanveer) Semrush Pro shares smrspro :5341 (auto_pool).

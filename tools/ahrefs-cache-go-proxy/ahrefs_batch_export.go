@@ -11,6 +11,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -231,4 +232,61 @@ func baLocalExport(query string, body []byte) (csvBytes []byte, handled bool, ms
 	}
 	out, _ := baEncodeCSV(mode, recs)
 	return out, true, ""
+}
+
+// tmBatchExport: the whole Batch list as CSV, from what is already stored. Never calls Ahrefs and uses no
+// export limit. body is the page's own /v4/baTable request (targets + filter).
+func tmBatchExport(mode string, body []byte) ([]byte, string) {
+	if mode != "csv-utf8" && mode != "csv-utf16" {
+		return nil, "unsupported format"
+	}
+	var in struct {
+		Targets []json.RawMessage `json:"targets"`
+		Filter  json.RawMessage   `json:"filter"`
+	}
+	if json.Unmarshal(body, &in) != nil || len(in.Targets) == 0 {
+		return nil, "run the batch again, then press Export"
+	}
+	filter := baFilterSuffix(in.Filter)
+	// The stored answer of exactly this request (if any), then the per-target rows.
+	answered := map[string]json.RawMessage{}
+	if acInst != nil {
+		req := &http.Request{Method: http.MethodPost, URL: &url.URL{Path: "/v4/baTable"}}
+		if cls := acClassify(req); cls != "" {
+			if b, _, hit := acInst.Get(cls, acMakeKey(req, body)); hit {
+				if rows, _, ok := baRows(b); ok {
+					for _, row := range rows {
+						if k, _ := baRowKey(row, filter); k != "" {
+							answered[k] = row
+						}
+					}
+				}
+			}
+		}
+	}
+	recs := [][]string{baCSVHeader}
+	for i, raw := range in.Targets {
+		var t baTargetT
+		if json.Unmarshal(raw, &t) != nil || t.Target == "" {
+			return nil, "unsupported target"
+		}
+		k, _ := baKey(t, filter)
+		data := answered[k]
+		if data == nil && baStore != nil {
+			if rec, ok, _ := baStore.Get(filecache.KindURL, k); ok {
+				var pl map[string]json.RawMessage
+				if json.Unmarshal(rec.Payload, &pl) == nil {
+					data = pl["ba"]
+				}
+			}
+		}
+		var row map[string]json.RawMessage
+		if data == nil || json.Unmarshal(data, &row) != nil {
+			return nil, "this list is not saved yet; run the batch again, then press Export"
+		}
+		row["target"] = raw
+		recs = append(recs, baCSVRecord(i+1, row))
+	}
+	out, _ := baEncodeCSV(mode, recs)
+	return out, ""
 }

@@ -18,7 +18,8 @@ First rollout: owner only, on `neref.upays.in`. Status: built and tested locally
    Ahrefs signs expire with their signature. Full disk cap: oldest entries go first. A user can press Refresh (10 per hour).
 2. **Bar store** (shared): `/var/lib/toolsmandi/ahrefs-cache` on the system disk, 80 GB + 20 GB, lifetime.
    **Only the Bar API opens this folder.** The proxy reads and writes through `http://127.0.0.1:8088/internal/store/get|put`
-   (Batch Analysis rows), so the Bar and Batch feed each other. Two processes must never open the folder directly:
+   (Batch Analysis rows). Batch feeds the Bar (DR, AR, traffic and so on); the reverse does **not** work: a domain that
+   only the Bar has seen holds a few toolbar numbers, not the full Batch row, so Batch asks Ahrefs once and then saves it. Two processes must never open the folder directly:
    each keeps whole shards in memory and would overwrite the other's entries.
 3. Batch full rows also live in the Bar store, so its 80 GB fills somewhat faster than before.
 
@@ -28,6 +29,10 @@ First rollout: owner only, on `neref.upays.in`. Status: built and tested locally
 - The proxy has its own copy of `ahrefs/server/filecache` in `barstore/` (record format and keys). **If the filecache format
   or key normalisation changes in the Bar, update that copy too.**
 - Bar down: Batch treats the store as empty and uses official Ahrefs; nothing else breaks.
+
+## Exports
+Batch Analysis: the page's **Export** button is replaced by ours (whole list, CSV, no export limit, no Ahrefs call).
+Other reports keep Ahrefs' Export; the floating **Unlimited export** button (current page only) is added next to it.
 
 ## Limits (per website, per user)
 Daily credits, weekly exports, **daily exports**, **credits per minute** (website form; -1 unlimited, 0 blocked).
@@ -41,7 +46,7 @@ cd /www/wwwroot/gt4rents.com/_repo && git pull origin main
 ./deploy/build-panel.sh && ./deploy/build-panel-ui.sh && ./deploy/install-systemd-panel.sh
 cp deploy/nginx-host-port.map.conf /www/server/panel/vhost/nginx/gt4rents-host-port.map.conf && nginx -t && nginx -s reload
 ```
-DNS and SSL: covered by the `*.upays.in` wildcard. Later updates of the tool: `./deploy/build-one.sh neref && ./deploy/start-tool.sh neref`.
+DNS and SSL: covered by the `*.upays.in` wildcard. Later updates of the tool: `./deploy/build-one.sh neref && systemctl restart gt4-neref` (systemd starts it again after a reboot).
 
 ### Panel, owner-only test
 1. Websites → **Ahrefs with cache** (`neref.upays.in`): set limits and credits per minute. Add an account (cookie + user agent).
@@ -49,7 +54,11 @@ DNS and SSL: covered by the `*.upays.in` wildcard. Later updates of the tool: `.
 3. Access page: allow this website for the ToolsMandi member site. Member button slug: `neref`.
 Without steps 2 and 3 nobody can open it.
 
-### Reseller, later
+### ToolWaly (`neref.toolwaly.com`, slug `twneref`)
+Website row and reseller assignment are seeded by panel-api; wildcard DNS and SSL already exist. After deploy: copy the nginx
+map, then in the panel add ToolWaly's cookie and user agent, map their product id and allow it on the Access page.
+
+### Another reseller
 Same process and port: DNS A record, aaPanel site proxying to `127.0.0.1:5391` (see `RESELLERS.md`), then in the panel a new
 website with tool **Ahrefs with cache**, the reseller assigned, its own cookie, product id and limits. The report cache is shared.
 
@@ -57,7 +66,8 @@ website with tool **Ahrefs with cache**, the reseller assigned, its own cookie, 
 - [ ] Login from the member area, device lock, session length, a copied cookie in a second browser is refused
 - [ ] Account assignment (least load) and switching when an account is logged out; credit refunded
 - [ ] Same report twice: second comes from cache (panel Logs)
-- [ ] Batch: a domain opened in the Bar is answered without Ahrefs, and the reverse
+- [ ] Batch: the same list a second time is answered from cache; a domain run in Batch shows numbers in the Bar
+- [ ] Batch Export opens our own CSV dialog (never Google Sheets / Ahrefs export)
 - [ ] Limits: per minute, daily export
 - [ ] `df -h /data`, `neref/app.log`, `ahrefs-bar-api.log`
 

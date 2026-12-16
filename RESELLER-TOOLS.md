@@ -332,4 +332,5 @@ Related how-to (older, ToolWaly-focused): `RESELLERS.md`
 
 | Website | Reseller | Added by | Status |
 |---|---|---|---|
-| `neref.upays.in` | owner (ToolsMandi) | panel-api seed (`ensureAhrefsCacheTool`) + nginx map | testing; no reseller has it |
+| `neref.upays.in` | owner (ToolsMandi) | panel-api seed (`ensureAhrefsCacheTool`) + nginx map | testing |
+| `neref.toolwaly.com` | ToolWaly (slug `twneref`) | panel-api seed (`ensureToolWalyAhrefsCache`) + nginx map | cookie + product mapping pending; old `refs.toolwaly.com` stays |

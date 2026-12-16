@@ -44,6 +44,10 @@ var tmFreeReports = map[string]func(mode string, body []byte, q url.Values) ([]b
 
 // tmFreeExport returns (csv, "") on success or (nil, reason).
 func tmFreeExport(r *http.Request) ([]byte, string) {
+	// Batch Analysis: our export replaces Ahrefs' own button (the page sends its baTable request body).
+	if q := r.URL.Query(); q.Get("src") == "/v4/baTable" && r.Method == http.MethodPost {
+		return tmBatchExport(q.Get("mode"), acReadBody(r))
+	}
 	if acInst == nil {
 		return nil, "cache is off"
 	}
