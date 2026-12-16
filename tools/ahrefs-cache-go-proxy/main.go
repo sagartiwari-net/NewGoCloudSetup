@@ -2964,7 +2964,7 @@ func rewriteHTMLWithConfig(body, proxyRoot string, cfg Config) string {
 
 	// Inject client-side patcher
 	if idx := strings.Index(strings.ToLower(body), "<head>"); idx != -1 {
-		body = body[:idx+6] + patcherScript() + tmFreshScript() + body[idx+6:]
+		body = body[:idx+6] + patcherScript() + tmBrowserCacheScript() + tmFreshScript() + body[idx+6:]
 	}
 
 	return body

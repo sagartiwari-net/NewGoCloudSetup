@@ -30,13 +30,19 @@ First rollout: owner only, on `neref.upays.in`. Status: built and tested locally
   or key normalisation changes in the Bar, update that copy too.**
 - Bar down: Batch treats the store as empty and uses official Ahrefs; nothing else breaks.
 
+## Browser cache (user's own PC)
+`ahrefs_browser_cache.go`: report answers are also kept in the browser (IndexedDB `tm-reports`, about 30 MB, 72 hours, per
+user). A repeat or Back does not reach the server, so it is instant, uses **no credit**, and does **not** appear in the
+panel logs or cache share. Refresh skips it; signed data expires with its signature. Static JS/CSS caching is unchanged.
+Off: `AHREFS_BROWSER_CACHE=0` in `_secrets/neref.env`, then restart `gt4-neref`.
+
 ## Exports
 Batch Analysis: the page's **Export** button is replaced by ours (whole list, CSV, no export limit, no Ahrefs call).
 Other reports keep Ahrefs' Export; the floating **Unlimited export** button (current page only) is added next to it.
 
 ## Limits (per website, per user)
 Daily credits, weekly exports, **daily exports**, **credits per minute** (website form; -1 unlimited, 0 blocked).
-Credits count even when the answer comes from cache. "Unlimited export" (current page only) uses no export limit.
+Credits count even when the answer comes from the server cache (not from the browser cache below). "Unlimited export" (current page only) uses no export limit.
 Accounts are assigned by least load (fewest running sessions). Security, switching and credit refund are as in the old proxy.
 
 ## Deploy
