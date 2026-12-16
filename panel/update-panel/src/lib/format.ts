@@ -45,11 +45,13 @@ export function limitHint(value: number) {
   return "A positive number is the cap for the reset period. -1 is unlimited. 0 blocks this action."
 }
 
-export function formatMeter(meter: { label: string; used: number; limit: number }) {
+export function formatMeter(meter: { key?: string; label: string; used: number; limit: number }) {
+  // a rate, not a counter
+  if (meter.key === "per_min_limit") return `Per min ${formatLimit(meter.limit)}`
   return `${meter.label} ${meter.used} / ${formatLimit(meter.limit)}`
 }
 
-export function formatMeterList(meters: Array<{ label: string; used: number; limit: number }>) {
+export function formatMeterList(meters: Array<{ key?: string; label: string; used: number; limit: number }>) {
   return meters.map((meter) => formatMeter(meter)).join(" · ")
 }
 

@@ -294,6 +294,11 @@ func (s *server) userJSON(id int) map[string]any {
 		}
 		rows.Close()
 	}
+	if tool == ahrefsCacheToolName {
+		var defaults string
+		_ = s.db.QueryRow(`SELECT COALESCE(default_limits_json, '{}') FROM websites WHERE id=?`, websiteID).Scan(&defaults)
+		meters = ahrefsCacheMeters(meters, defaults)
+	}
 	var expireVal any
 	if expire.Valid && expire.String != "" {
 		expireVal = expire.String
@@ -734,6 +739,13 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		body.Website, username)
 	_, _ = tx.Exec(`DELETE FROM panel_users WHERE website_id=? AND username=? AND id<>?`,
 		body.Website, username, userID)
+	labels["per_min_limit"] = struct {
+		Label string
+		Days  int
+	}{"Per minute", 1}
+	if _, ok := defaults["per_min_limit"]; !ok {
+		defaults["per_min_limit"] = -1
+	}
 	for _, meter := range body.Meters {
 		meta := labels[meter.Key]
 		if meta.Label == "" {

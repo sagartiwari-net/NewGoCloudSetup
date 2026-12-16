@@ -307,11 +307,17 @@ function UserForm({
     return initial
   })
 
+  // "Ahrefs with cache" also has a per-minute cap, which is a website default and not one of the tool's meters.
+  function limitDefs(of: (typeof tools)[number] | undefined) {
+    const defs = Array.isArray(of?.limits) ? of.limits : []
+    return of?.name === "Ahrefs with cache" ? [...defs, { key: "per_min_limit", label: "Per minute", reset_days: 0 }] : defs
+  }
+
   function limitsFor(nextWebsiteId: string) {
     const nextWebsite = websites.find((row) => String(row.id) === nextWebsiteId)
     const nextTool = tools.find((row) => row.id === nextWebsite?.tool_id)
     const next: Record<string, number> = {}
-    for (const definition of nextTool?.limits ?? []) {
+    for (const definition of limitDefs(nextTool)) {
       const existing = user && user.website_id === nextWebsite?.id
         ? user.meters.find((item) => item.key === definition.key)?.limit
         : undefined
@@ -324,7 +330,7 @@ function UserForm({
     const chosen = tools.find((row) => row.id === websites.find((site) => String(site.id) === values.website_id)?.tool_id)
     if (!chosen || chosen.limits.length === 0) return
     const chosenWebsite = websites.find((site) => String(site.id) === values.website_id)
-    const meters = chosen.limits.map((definition) => ({
+    const meters = limitDefs(chosen).map((definition) => ({
       key: definition.key,
       limit: limits[definition.key] ?? chosenWebsite?.default_limits[definition.key] ?? -1,
       used: user?.meters.find((item) => item.key === definition.key)?.used ?? 0,
@@ -374,7 +380,7 @@ function UserForm({
           />
           <FieldError errors={[errors.website_id]} />
         </Field>
-        {(Array.isArray(tool?.limits) ? tool.limits : []).map((definition) => (
+        {limitDefs(tool).map((definition) => (
           <Field key={definition.key}>
             <FieldLabel htmlFor={`limit-${definition.key}`}>
               {definition.label} limit
@@ -389,7 +395,7 @@ function UserForm({
               }
             />
             <FieldDescription>
-              {formatReset(definition.reset_days)}. Used {user?.meters.find((item) => item.key === definition.key)?.used ?? 0}. Website default {formatLimit(website?.default_limits[definition.key] ?? -1)}. {limitHint(limits[definition.key] ?? website?.default_limits[definition.key] ?? -1)}
+              {definition.key === "per_min_limit" ? "Searches in any 60 seconds" : `${formatReset(definition.reset_days)}. Used ${user?.meters.find((item) => item.key === definition.key)?.used ?? 0}`}. Website default {formatLimit(website?.default_limits[definition.key] ?? -1)}. {limitHint(limits[definition.key] ?? website?.default_limits[definition.key] ?? -1)}
             </FieldDescription>
           </Field>
         ))}
