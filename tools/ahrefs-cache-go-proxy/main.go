@@ -3611,6 +3611,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			acLk.class = cls
 			acLk.key = acMakeKey(r, acReadBody(r))
 			acLk.fresh = acInst.wantsFresh(r, limitUser)
+			tmCacheDebug(r, acReadBody(r), acLk, limitUser, activeAcc.ID)
 		}
 	}
 
