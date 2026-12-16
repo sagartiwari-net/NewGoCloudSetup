@@ -47,6 +47,7 @@ function trim(d){return ask(store(d,"meta").getAll()).then(function(all){var now
 function put(k,text){var exp=expiry(text);if(text.indexOf('["Ok"')!==0||exp<=Date.now())return Promise.resolve();var gz=!!window.CompressionStream,raw=new TextEncoder().encode(text);
 return (gz?pipe(raw,CompressionStream):Promise.resolve(raw.buffer)).then(function(buf){if(buf.byteLength>ONE)return;return db().then(function(d){store(d,"body","readwrite").put({k:k,buf:buf,gz:gz});return ask(store(d,"meta","readwrite").put({k:k,size:buf.byteLength,exp:exp,used:Date.now()})).then(function(){return trim(d);});});});}
 function soon(p){return Promise.race([p,new Promise(function(ok){setTimeout(function(){ok(null);},1500);})]).catch(function(){return null;});}
+who();// ask once while the page is still loading, so the first report does not wait for it
 window.fetch=function(input,init){var self=this,args=arguments,url,method,body;
 function net(){return real.apply(self,args);}
 try{url=new URL(typeof input==="string"?input:(input.url||String(input)),location.href);method=((init&&init.method)||(input&&input.method)||"GET").toUpperCase();
