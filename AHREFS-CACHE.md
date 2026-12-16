@@ -116,3 +116,10 @@ The old Ahrefs and the Bar extension keep working throughout.
 - **Clear logs** (Logs tab, master only): empties the log for the chosen website, or one user from "View logs".
 - Code: `panel/panel-api/ahrefs_cache_retention.go`.
 
+
+## Same view settings for everyone
+
+Each Ahrefs account saves its own view settings (compare with, volume mode, chart range) and the page
+puts them into report requests. Different accounts therefore made different cache keys. The proxy now
+answers `/v4/tkGetSeSettings` with one fixed set (`ahrefs_view_settings.go`; overview compares with the
+previous week). Changing a setting on the page works until reload. Check with `deploy/cache-debug.sh`.

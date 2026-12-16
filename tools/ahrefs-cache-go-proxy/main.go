@@ -4006,6 +4006,12 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Read error", http.StatusBadGateway)
 		return
 	}
+	if acInst != nil && r.URL.Path == tmSeSettingsPath && resp.StatusCode == http.StatusOK {
+		if out, ok := tmSameViewSettings(rawBody); ok {
+			rawBody = out
+			resp.Header.Del("Content-Length")
+		}
+	}
 	if baPl != nil && acTag != "HIT" && acStoreOK(resp.StatusCode, rawBody) {
 		if len(baPl.cached) > 0 {
 			if merged, ok := baPl.mergeResponse(rawBody); ok {
