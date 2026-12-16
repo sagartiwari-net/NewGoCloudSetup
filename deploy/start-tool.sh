@@ -50,6 +50,14 @@ if [[ -f "${BASE}/_secrets/mysql.env" ]]; then
   set +a
 fi
 
+# optional per-tool settings (e.g. _secrets/neref.env)
+if [[ -f "${BASE}/_secrets/${SUB}.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${BASE}/_secrets/${SUB}.env"
+  set +a
+fi
+
 free_port() {
   local port="$1"
   # Prefer fuser; fall back to ss/lsof pid kill (chatbotapp :5001 stuck without this).

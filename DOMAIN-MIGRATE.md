@@ -451,3 +451,8 @@ After a tool is rebuilt, open a **new** panel access link. Mark Done when:
 
 If the document is 404, the live nginx map was not copied. If CORS / wrong host, that overlay still has `public_host` on gt4rents — rebuild that sub.
 
+
+## New host after the move: `neref.upays.in`
+
+Ahrefs with cache, port `5391`, added to `deploy/nginx-host-port.map.conf` (upays only, no gt4rents host). Copy the map and
+reload nginx. See [`AHREFS-CACHE.md`](./AHREFS-CACHE.md).

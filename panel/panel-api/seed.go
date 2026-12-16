@@ -32,6 +32,15 @@ var creditsExports = []limitDef{
 	{Key: "exports", Label: "Exports", ResetDays: 7},
 }
 
+// "Ahrefs with cache" is its own tool next to the old "Ahrefs": the old websites keep their two limits.
+var ahrefsCacheLimits = []limitDef{
+	{Key: "credits", Label: "Credits", ResetDays: 1},
+	{Key: "exports", Label: "Exports", ResetDays: 7},
+	{Key: "exports_daily", Label: "Daily exports", ResetDays: 1},
+}
+
+const ahrefsCacheToolName = "Ahrefs with cache"
+
 var localTools = []seedTool{
 	{"canva", "Canva", "4501", "design", nil},
 	{"jasper", "Jasper", "4511", "ai", credits},
@@ -1036,5 +1045,30 @@ func attachRoute(db *sql.DB, websiteID int, destIDs []int) {
 	}
 	for _, destID := range destIDs {
 		_, _ = db.Exec(`INSERT IGNORE INTO telegram_route_chats (route_id, destination_id) VALUES (?,?)`, routeID, destID)
+	}
+}
+
+// ensureAhrefsCacheTool adds the "Ahrefs with cache" tool once, with the owner's first website neref.upays.in.
+// Reseller websites are added in the panel. The old "Ahrefs" tool and its websites are not touched.
+// No product is mapped here: nobody can open the site until the owner maps one and allows it on the Access page.
+func ensureAhrefsCacheTool(db *sql.DB) {
+	var toolID int64
+	if db.QueryRow(`SELECT id FROM tools WHERE name=?`, ahrefsCacheToolName).Scan(&toolID) != nil {
+		enc, _ := json.Marshal(ahrefsCacheLimits)
+		res, err := db.Exec(`INSERT INTO tools (name, category, limits_json) VALUES (?,?,?)`, ahrefsCacheToolName, "seo", string(enc))
+		if err != nil {
+			log.Printf("ahrefs cache tool: %v", err)
+			return
+		}
+		toolID, _ = res.LastInsertId()
+	}
+	var n int
+	if db.QueryRow(`SELECT COUNT(*) FROM websites WHERE tool_id=? OR lower(trim(domain))=?`, toolID, "neref.upays.in").Scan(&n) != nil || n > 0 {
+		return
+	}
+	defaults, _ := json.Marshal(map[string]int{"credits": 100, "exports": 20, "exports_daily": 10000})
+	if _, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+		VALUES (?,?,?,?,30,?,1,?)`, toolID, ahrefsCacheToolName, "neref.upays.in", newSiteKey(), string(defaults), "neref"); err != nil {
+		log.Printf("ahrefs cache website: %v", err)
 	}
 }

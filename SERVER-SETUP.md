@@ -244,3 +244,8 @@ source /www/wwwroot/gt4rents.com/_secrets/mysql.env
 ./deploy/start-tool.sh refs
 # then configure aaPanel nginx from deploy/*.conf
 ```
+
+## 11) Ahrefs with cache (second SSD)
+
+Needs the second disk mounted at `/data` and the Bar API already installed. Run `./deploy/setup-ahrefs-cache.sh`, then build the
+panel and copy the nginx map. Settings: `_secrets/neref.env`. Full steps: [`AHREFS-CACHE.md`](./AHREFS-CACHE.md).

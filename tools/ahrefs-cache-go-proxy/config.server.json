@@ -1,0 +1,9 @@
+{
+  "port": "5391",
+  "target_url": "https://app.ahrefs.com",
+  "cdn_url": "https://static-app.ahrefs.com",
+  "public_host": "neref.upays.in",
+  "public_scheme": "https",
+  "cookie_file": "cookie.txt",
+  "session_duration_minutes": 30
+}

@@ -80,6 +80,7 @@ func main() {
 	go s.maintenanceLoop()
 	log.Printf("session idle TTL=%s (AHREFS_BAR_SESSION_IDLE_MIN)", cfg.SessionTTL)
 	log.Printf("ahrefs-bar-api listening on http://%s", cfg.Addr)
+	s.registerInternalStore(mux)
 	log.Fatal(http.ListenAndServe(cfg.Addr, s.withCORS(mux)))
 }
 

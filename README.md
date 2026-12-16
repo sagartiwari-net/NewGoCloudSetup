@@ -104,3 +104,8 @@ Phase 1 = only `*.gt4rents.com`.
 | envt | 5261 | Envato |
 | refs | 5291 | Ahrefs |
 | panel | 18090 | panel-api (draft) |
+
+## Ahrefs with cache
+
+Second Ahrefs tool with a server-side cache (`neref.upays.in`, port 5391). How it stores data, what changed in the Bar,
+deploy and rollback: [`AHREFS-CACHE.md`](./AHREFS-CACHE.md).

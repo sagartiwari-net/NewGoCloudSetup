@@ -258,3 +258,10 @@ Panel kind `recloud`. Deploy: `./deploy/push-rankytools-ryk-tools.sh` after `git
 - `TOOL_PUBLIC_SCHEME=https` live  
 - [x] Fixed list is the verified set (priority tools plus later HTTPS OK tools)  
 - [ ] “Tried — still an issue” list closed or accepted
+
+## Ahrefs with cache (`neref`, 5391)
+
+- [ ] `deploy/setup-ahrefs-cache.sh` run
+- [ ] Panel built, nginx map copied
+- [ ] Cookie, product mapping, Access permission
+- [ ] Server checks in [`AHREFS-CACHE.md`](./AHREFS-CACHE.md)

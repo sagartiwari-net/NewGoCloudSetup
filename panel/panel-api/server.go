@@ -155,6 +155,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/extension-events", s.listExtensionEvents)
 	mux.HandleFunc("DELETE /api/extension-events", s.clearExtensionEvents)
 	mux.HandleFunc("GET /api/analytics/summary", s.analyticsSummary)
+	mux.HandleFunc("GET /api/ahrefs-cache/stats", s.ahrefsCacheStats)
+	mux.HandleFunc("GET /api/ahrefs-cache/logs", s.ahrefsCacheLogs)
 	mux.HandleFunc("GET /api/user-report", s.userReport)
 	mux.HandleFunc("GET /api/user-report/events", s.userReportEvents)
 	mux.HandleFunc("GET /api/ip-report", s.ipReport)

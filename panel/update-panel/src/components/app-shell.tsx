@@ -111,6 +111,7 @@ const nav: Array<{
       { href: "/sessions", label: "Active Logins", icon: ActivityIcon },
       { href: "/usage", label: "Quota Logs", icon: ScrollTextIcon },
       { href: "/analytics", label: "Analytics", icon: ChartColumnIcon },
+      { href: "/ahrefs-cache", label: "Ahrefs cache", icon: DatabaseIcon },
       { href: "/telegram", label: "Telegram", icon: SendIcon, masterOnly: true },
       { href: "/automate", label: "Automate Task", icon: RefreshCwIcon, masterOnly: true },
       { href: "/products", label: "Product Mapping", icon: PackageIcon },

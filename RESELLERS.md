@@ -116,3 +116,9 @@ Inke alag domain abhi nahi hain. Panel seed unhe gt4rents wali website rows se j
 | AmzPremiumToolz | Helium 10, ChatGPT, Claude AI | `helium10.gt4rents.com`, `cgpt.gt4rents.com`, `clud.gt4rents.com` |
 
 Seed tool name se pehli website uthata hai. Alag domain tab tak nahi hai jab tak upar wala flow na chalaya jaye.
+
+## Ahrefs with cache (port `5391`)
+
+Same steps as above, with `proxy_pass http://127.0.0.1:5391;` and panel tool **Ahrefs with cache**. Each website has its own
+cookie, limits, users and logs; the report cache is shared by all websites of this tool. Owner only for now
+(`neref.upays.in`). Details: [`AHREFS-CACHE.md`](./AHREFS-CACHE.md).

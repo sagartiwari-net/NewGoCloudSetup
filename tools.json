@@ -558,6 +558,13 @@
       "fqdn": "refs.upays.in"
     },
     {
+      "tool": "ahrefs-cache",
+      "folder": "ahrefs-cache-go-proxy",
+      "subdomain": "neref",
+      "port": 5391,
+      "fqdn": "neref.upays.in"
+    },
+    {
       "tool": "gptzero",
       "folder": "gptzero-go-proxy",
       "subdomain": "gptzero",

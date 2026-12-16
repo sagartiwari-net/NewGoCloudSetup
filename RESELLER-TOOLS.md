@@ -327,3 +327,9 @@ Baaki `ryk*` tools product `5` pe mapped rahte hain (`deploy/map-rankytools-prod
 9. **Semrush Pro (`5341`)** ho to deploy runbook (section **Semrush Pro server deploy**) — panel-api + `push-semrush-pro.sh`
 
 Related how-to (older, ToolWaly-focused): `RESELLERS.md`
+
+## Ahrefs with cache (`:5391`)
+
+| Website | Reseller | Added by | Status |
+|---|---|---|---|
+| `neref.upays.in` | owner (ToolsMandi) | panel-api seed (`ensureAhrefsCacheTool`) + nginx map | testing; no reseller has it |

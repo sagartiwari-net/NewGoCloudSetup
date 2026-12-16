@@ -288,3 +288,9 @@ Local default dir: `ahrefs/server/data/ahrefs-file-cache`.
 ---
 
 *Written for ToolsMandi Ahrefs Bar — revisit after current stability fixes.*
+
+## Second user of the store: the one-click Ahrefs proxy
+
+The Bar API stays the only process that opens the cache folder. The proxy uses the loopback endpoints in
+`ahrefs/server/internal_store.go` (`AHREFS_BAR_STORE_SECRET`). It keeps a copy of this filecache package in
+`tools/ahrefs-cache-go-proxy/barstore`; change both together. See [`AHREFS-CACHE.md`](../../AHREFS-CACHE.md).

@@ -17,6 +17,13 @@ if [[ -f "${ENV_FILE}" ]]; then
   source "${ENV_FILE}"
   set +a
 fi
+# optional per-tool settings (e.g. _secrets/neref.env)
+if [[ -f "${BASE}/_secrets/${SUB}.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${BASE}/_secrets/${SUB}.env"
+  set +a
+fi
 export GT4RENTS_MYSQL_HOST="${GT4RENTS_MYSQL_HOST:-127.0.0.1}"
 export GT4RENTS_MYSQL_PORT="${GT4RENTS_MYSQL_PORT:-3306}"
 export GT4RENTS_MYSQL_USER="${GT4RENTS_MYSQL_USER:-gt4rents}"

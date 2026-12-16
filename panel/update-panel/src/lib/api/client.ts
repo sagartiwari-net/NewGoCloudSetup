@@ -1654,3 +1654,54 @@ export function syncRankyToolsOfficialPool(websiteId: number, sync = true) {
 }
 
 
+
+export type AhrefsCacheCounts = { cache: number; official: number; mixed: number; total: number }
+export type AhrefsCacheStats = {
+  days: number
+  since: string
+  daily: Array<AhrefsCacheCounts & { day: string }>
+  totals: AhrefsCacheCounts
+  cache_percent: number
+  by_class: Array<AhrefsCacheCounts & { name: string }>
+  by_endpoint: Array<AhrefsCacheCounts & { name: string }>
+  by_user: Array<AhrefsCacheCounts & { name: string }>
+  event_websites: number[]
+  cache_now: Record<string, unknown> | null
+}
+
+export async function getAhrefsCacheStats(query: { websiteId: number; days: number }): Promise<AhrefsCacheStats> {
+  return api(`/api/ahrefs-cache/stats${qs(query)}`)
+}
+
+export type AhrefsCacheLogRow = {
+  ts: string
+  username: string
+  class: string
+  source: string
+  tag: string
+  status: number
+  endpoint: string
+  target: string
+}
+
+export async function getAhrefsCacheLogs(query: {
+  websiteId: number
+  days: number
+  username: string
+  source: string
+  q: string
+  limit: number
+  offset: number
+}): Promise<{ total: number; rows: AhrefsCacheLogRow[] }> {
+  return api(`/api/ahrefs-cache/logs${qs(query)}`)
+}
+
+export type AhrefsCacheLogUser = { username: string; total: number; cache: number; official: number; mixed: number; last: string }
+
+export async function getAhrefsCacheLogUsers(query: {
+  websiteId: number
+  days: number
+  username: string
+}): Promise<{ users: AhrefsCacheLogUser[] }> {
+  return api(`/api/ahrefs-cache/logs${qs({ ...query, group: "user" })}`)
+}

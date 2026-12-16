@@ -353,6 +353,7 @@ function SiteSettingsForm({
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
   const isSemrushSite = website.name.toLowerCase().includes("semrush") && !website.name.toLowerCase().includes("recloud")
+  const isAhrefsSite = website.name.toLowerCase().includes("ahrefs")
   const [autoLoginSlots, setAutoLoginSlots] = useState("1")
 
   useEffect(() => {
@@ -424,7 +425,7 @@ function SiteSettingsForm({
           </Field>
         )}
         <Field>
-          <FieldLabel htmlFor="reseller-per-min">Searches per minute</FieldLabel>
+          <FieldLabel htmlFor="reseller-per-min">{isAhrefsSite ? "Credits per minute" : "Searches per minute"}</FieldLabel>
           <Input
             id="reseller-per-min"
             type="number"
@@ -435,7 +436,9 @@ function SiteSettingsForm({
             }
           />
           <FieldDescription>
-            Rate limit shown as &quot;Per min&quot; on the tool. -1 unlimited, 0 blocks, positive number is the cap.
+            {isAhrefsSite
+              ? "Most credits one user can spend in any 60 seconds (counted even when the answer comes from the cache). -1 unlimited, 0 blocks."
+              : "Rate limit shown as \"Per min\" on the tool. -1 unlimited, 0 blocks, positive number is the cap."}
           </FieldDescription>
         </Field>
         {limits.length === 0 ? (
