@@ -903,11 +903,18 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 			}
 			time.Sleep(delay)
 		}
-		resp, err := httpClient.Do(req)
+		resp, err := clientForRequest(req).Do(req)
 		if err != nil {
 			return nil, err
 		}
 		absorbUpstreamSetCookies(resp.Header)
+		// A pooled connection from another egress makes Vercel challenge the
+		// hashed JS even when this request is supposed to use the account proxy.
+		if isVercelChallenge(resp) && attempt == 0 {
+			lastResp = resp
+			log.Printf("[JASPER] vercel challenge path=%s status=%d proxy=%s — retrying on a fresh connection", req.URL.Path, resp.StatusCode, proxyHostFromContext(req.Context()))
+			continue
+		}
 		if resp.StatusCode != http.StatusTooManyRequests {
 			return resp, nil
 		}
@@ -1677,6 +1684,67 @@ func buildChromeHTTPClient() *http.Client {
 }
 
 var httpClient = buildChromeHTTPClient()
+
+// One transport per egress. Go pools connections by host, not by the proxy
+// chosen in DialTLS, so a direct connection can be reused for a proxied asset.
+var egressClients sync.Map
+
+func egressClientKey(ctx context.Context) string {
+	if ctx != nil {
+		if px, ok := ctx.Value(proxyContextKey).(string); ok {
+			if s := strings.TrimSpace(px); s != "" {
+				return "account:" + s
+			}
+		}
+	}
+	if px := getProxy(); px != nil {
+		return "website:" + px.String()
+	}
+	return "direct"
+}
+
+func clientForRequest(req *http.Request) *http.Client {
+	if req == nil {
+		return httpClient
+	}
+	key := egressClientKey(req.Context())
+	if v, ok := egressClients.Load(key); ok {
+		return v.(*http.Client)
+	}
+	c := buildChromeHTTPClient()
+	actual, _ := egressClients.LoadOrStore(key, c)
+	return actual.(*http.Client)
+}
+
+func proxyHostForLog(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "none"
+	}
+	parsed := parseProxyString(raw)
+	if parsed == nil || parsed.Host == "" {
+		return "unparsed"
+	}
+	return parsed.Host
+}
+
+func proxyHostFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return "none"
+	}
+	px, _ := ctx.Value(proxyContextKey).(string)
+	if strings.TrimSpace(px) == "" {
+		if website := getProxy(); website != nil {
+			return website.Host
+		}
+		return "none"
+	}
+	return proxyHostForLog(px)
+}
+
+func isVercelChallenge(resp *http.Response) bool {
+	return resp != nil && strings.EqualFold(resp.Header.Get("X-Vercel-Mitigated"), "challenge")
+}
 
 // ── URL REWRITING HELPERS ─────────────────────────────────────────────────────
 
@@ -2545,14 +2613,19 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		// Skip the Firebase dump, but keep the account proxy. Vercel 403s the
 		// server IP, so JS/CSS fetched without that proxy leave the app blank.
 		activeAcc = ToolAccount{UserAgent: cfg.UserAgent}
+		peeked := false
 		if acc, ok := peekPanelAccount(sessionToken); ok {
+			peeked = true
 			activeAcc.ID = acc.ID
 			activeAcc.Name = acc.Name
 			activeAcc.Proxy = acc.Proxy
 			if acc.UserAgent != "" {
 				activeAcc.UserAgent = acc.UserAgent
 			}
-		} else if sessionToken != "" {
+		}
+		// A cached account with an empty proxy must not skip the DB. HTML
+		// reloads the account every time; a stale peek left JS on the server IP.
+		if sessionToken != "" && (!peeked || strings.TrimSpace(activeAcc.Proxy) == "") {
 			if acc, err := loadPanelSessionAccount(cfg, sessionToken); err == nil {
 				activeAcc.ID = acc.ID
 				activeAcc.Name = acc.Name
@@ -2561,7 +2634,12 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 					activeAcc.UserAgent = acc.UserAgent
 				}
 				rememberPanelAccount(sessionToken, acc)
+			} else {
+				log.Printf("[JASPER] static account load failed path=%s err=%v", path, err)
 			}
+		}
+		if strings.TrimSpace(activeAcc.Proxy) == "" {
+			log.Printf("[JASPER] static %s has no account proxy account=%s", path, activeAcc.Name)
 		}
 	} else if usesPanelAccountMode(cfg) {
 		if sessionToken == "" {
@@ -2911,6 +2989,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	upstreamResp, err := doUpstreamWith429Retry(upstreamReq, accountCookieStr)
+	if err == nil && (isVercelChallenge(upstreamResp) || (staticFast && upstreamResp.StatusCode >= 400)) {
+		log.Printf("[JASPER] upstream path=%s status=%d proxy=%s mitigated=%s account=%s static=%v",
+			path, upstreamResp.StatusCode, proxyHostForLog(activeAcc.Proxy), upstreamResp.Header.Get("X-Vercel-Mitigated"), activeAcc.Name, staticFast)
+	}
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
 		if strings.Contains(err.Error(), "proxy dial") {
@@ -3005,8 +3087,14 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		strings.HasSuffix(path, ".woff2") || strings.HasSuffix(path, ".woff") ||
 		strings.HasSuffix(path, ".png") || strings.HasSuffix(path, ".svg") ||
 		strings.HasSuffix(path, ".ico")
-	if isStaticAsset && !strings.HasPrefix(path, "/extra-cdn-") {
+	if isStaticAsset && !strings.HasPrefix(path, "/extra-cdn-") && upstreamResp.StatusCode == http.StatusOK {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Del("Pragma")
+		w.Header().Del("Expires")
+	} else if isStaticAsset && !strings.HasPrefix(path, "/extra-cdn-") {
+		// A Vercel challenge is HTML with status 403. Caching that as immutable
+		// keeps the app blank for a year after the upstream starts returning JS.
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Del("Pragma")
 		w.Header().Del("Expires")
 	} else {
