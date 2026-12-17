@@ -1655,11 +1655,10 @@ type roundTripper struct {
 }
 
 func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if px, ok := req.Context().Value(proxyContextKey).(string); ok && strings.TrimSpace(px) != "" {
-		if rt.h1 != nil {
-			rt.h1.CloseIdleConnections()
-		}
-	}
+	// Each account proxy already has its own client and connection pool.
+	// Closing idle connections on every proxied request forces a new CONNECT
+	// and TLS handshake for the next asset or API call, and the app sits on
+	// the loading screen for over a minute.
 	return rt.h1.RoundTrip(req)
 }
 
