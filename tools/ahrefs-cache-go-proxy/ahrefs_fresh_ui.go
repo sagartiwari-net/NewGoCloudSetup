@@ -31,7 +31,7 @@ function batchExp(mode){var bd=window.__tmBatch;if(!bd){box("Run the batch again
 fetch("/tm-free-csv?mode="+mode+"&src="+encodeURIComponent("/v4/baTable"),{method:"POST",body:bd,credentials:"include"}).then(function(x){if(!x.ok){return x.text().then(function(m){box(m||"Export failed.");});}return save(x,"batch-analysis.csv");}).catch(function(){box("Export failed, please try again.");});}
 window.addEventListener("click",function(e){if(!/^\/batch-analysis/.test(location.pathname))return;var el=e.target&&e.target.closest?e.target.closest("button,[role=button],a"):null;
 if(!el||el.closest("[data-tm-box]")||!/^[^A-Za-z0-9]*Export\s*$/.test(el.textContent||""))return;e.preventDefault();e.stopImmediatePropagation();
-box("Export the whole list (all columns). No export limit is used.",true,batchExp,"Export");},true);
+box("Export the whole list (all columns). This uses 1 credit.",true,batchExp,"Export");},true);
 function hideHelp(on){var q=document.querySelectorAll('[class*="questionMark"]');for(var i=0;i<q.length;i++){var d=q[i].closest("div");if(d)d.style.display=on?"none":"";}}
 function mkFree(){var ex=document.getElementById("tm-free-btn");if(ex){var on=fx();ex.style.display=on?"":"none";hideHelp(on);return;}if(!fx()||!document.body)return;
 var b=document.createElement("button");b.id="tm-free-btn";b.type="button";b.title="Unlimited export of the rows on this page (free, no export limit used)";b.innerHTML="&#8681; Unlimited export";
