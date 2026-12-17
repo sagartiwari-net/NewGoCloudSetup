@@ -137,9 +137,17 @@ func (s *server) refreshLimits() {
 		if meter.start == start || meter.start > start {
 			continue
 		}
-		var used int
+		var used, before int
+		eventKey := meter.key
+		if eventKey == "exports_daily" {
+			eventKey = "exports" // a daily export has no event of its own: it is the same download as the weekly one
+		}
 		_ = s.db.QueryRow(`SELECT COALESCE(SUM(amount), 0) FROM usage_events WHERE website_id=? AND username=? AND limit_key=? AND timestamp>=?`,
-			meter.website, meter.username, meter.key, start).Scan(&used)
+			meter.website, meter.username, eventKey, start).Scan(&used)
+		_ = s.db.QueryRow(`SELECT used FROM user_meters WHERE id=?`, meter.id).Scan(&before)
+		if meter.start == "" && used != before {
+			log.Printf("[maintenance] meter rebuilt from usage events (no period stored) user=%s key=%s %d -> %d", meter.username, meter.key, before, used)
+		}
 		if _, err := s.db.Exec(`UPDATE user_meters SET used=?, period_start=? WHERE id=?`, used, start, meter.id); err != nil {
 			log.Printf("[maintenance] meter reset id=%d: %v", meter.id, err)
 			continue

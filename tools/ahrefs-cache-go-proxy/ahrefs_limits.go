@@ -608,40 +608,41 @@ func ahrefsMeterViewOnHost(username, requestHost, key string, fallbackLimit, res
 }
 
 func ahrefsSaveUsage(username string, hit ahrefsLimitHit) {
-	ahrefsSaveUsageOnHost(username, loadConfig().PublicHost, hit)
+	_ = ahrefsSaveUsageOnHost(username, loadConfig().PublicHost, hit)
 }
 
-func ahrefsSaveUsageOnHost(username, requestHost string, hit ahrefsLimitHit) {
+// ahrefsSaveUsageOnHost bills the hit and reports whether it was really counted (false = skipped).
+func ahrefsSaveUsageOnHost(username, requestHost string, hit ahrefsLimitHit) bool {
 	if username == "" || hit.amount < 1 {
-		return
+		return false
 	}
 	// Do not dedupe exports by size/time — intentional same-size exports must each bill.
 	// Keyword Explorer double-count is fixed by skipping chart-export rewrap billing.
 	if ahrefsDuplicateBill(username+"\n"+hit.family+"\n"+hit.target, hit.family) {
 		log.Printf("[LIMITS] skip duplicate %s +%d user=%s action=%s", hit.key, hit.amount, username, hit.action)
-		return
+		return false
 	}
 	db, err := openAhrefsPanel()
 	if err != nil {
 		log.Printf("[LIMITS] panel open failed: %v", err)
-		return
+		return false
 	}
 	websiteID := ahrefsWebsiteIDForUser(db, username, requestHost)
 	if websiteID == 0 {
-		return
+		return false
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err = db.Exec(`INSERT INTO usage_events (website_id, username, limit_key, limit_label, reset_days, action, target_path, amount, timestamp) VALUES (?,?,?,?,?,?,?,?,?)`,
 		websiteID, username, hit.key, hit.label, hit.reset, hit.action, hit.target, hit.amount, now)
 	if err != nil {
 		log.Printf("[LIMITS] usage insert failed user=%s action=%s: %v", username, hit.action, err)
-		return
+		return false
 	}
 	userID := ahrefsPreferredPanelUserID(db, websiteID, username)
 	if userID == 0 {
 		res, insertErr := db.Exec(`INSERT INTO panel_users (website_id, username, status, custom_limit_expire_at) VALUES (?,?,?,NULL)`, websiteID, username, "active")
 		if insertErr != nil {
-			return
+			return false
 		}
 		id, _ := res.LastInsertId()
 		userID = int(id)
@@ -658,13 +659,13 @@ func ahrefsSaveUsageOnHost(username, requestHost string, hit ahrefsLimitHit) {
 		_ = db.QueryRow(`SELECT COUNT(*) FROM user_meters WHERE user_id=? AND "key"=?`, userID, hit.key).Scan(&exists)
 		if exists > 0 {
 			log.Printf("[LIMITS] skip over-cap %s +%d user=%s", hit.key, hit.amount, username)
-			return
+			return false
 		}
 		view, _, _ := ahrefsMeterViewOnHost(username, requestHost, hit.key, 0, hit.reset)
 		next := view.used + hit.amount
 		if view.limit > 0 && next > view.limit {
 			log.Printf("[LIMITS] skip over-cap insert %s +%d user=%s limit=%d", hit.key, hit.amount, username, view.limit)
-			return
+			return false
 		}
 		_, _ = db.Exec(`INSERT INTO user_meters (user_id, "key", label, reset_days, used, "limit", is_custom) VALUES (?,?,?,?,?,?,0)`,
 			userID, hit.key, hit.label, hit.reset, next, view.limit)
@@ -673,6 +674,7 @@ func ahrefsSaveUsageOnHost(username, requestHost string, hit ahrefsLimitHit) {
 	if hit.key == "credits" && !hit.isExport {
 		ahrefsNoteCreditCharge(username, websiteID, hit.amount, hit.family, hit.action, hit.target, "")
 	}
+	return true
 }
 
 type ahrefsBillStamp struct {

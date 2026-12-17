@@ -2623,6 +2623,9 @@ func patcherScript() string {
             var old = document.getElementById('tm-limit-dock');
             if (old) old.remove();
         }
+        function row(id, label, note) {
+            return '<div class="meter"><div class="meter-top"><span class="lab">' + label + '<small>' + note + '<' + '/small><' + '/span><span class="count" id="' + id + '">0 / 0<' + '/span><' + '/div><div class="bar"><div class="barfill" id="' + id + '-bar"><' + '/div><' + '/div><' + '/div>';
+        }
         function host() {
             var el = document.getElementById('tm-limit-dock');
             if (el) return el;
@@ -2637,11 +2640,13 @@ func patcherScript() string {
                 + '.tab.warn{background:#f59e0b}.tab.low{background:#ef4444}.tab.hide{opacity:0;pointer-events:none}'
                 + '.back{position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.18);opacity:0;pointer-events:none;transition:opacity .2s}'
                 + '.back.show{opacity:1;pointer-events:auto}'
-                + '.card{position:fixed;left:16px;bottom:24px;z-index:2147483647;width:232px;background:#f3fbf6;color:#14532d;border-radius:28px;box-shadow:0 22px 50px rgba(15,23,42,.18);padding:16px 16px 14px;box-sizing:border-box;max-height:calc(100vh - 40px);overflow:auto;font:500 14px/1.3 system-ui,sans-serif;transform:translateY(10px) scale(.96);opacity:0;pointer-events:none;transition:transform .22s ease,opacity .22s ease}'
+                + '.card{position:fixed;left:16px;bottom:24px;z-index:2147483647;width:272px;background:#f3fbf6;color:#14532d;border-radius:28px;box-shadow:0 22px 50px rgba(15,23,42,.18);padding:16px 16px 14px;box-sizing:border-box;max-height:calc(100vh - 40px);overflow:auto;font:500 14px/1.3 system-ui,sans-serif;transform:translateY(10px) scale(.96);opacity:0;pointer-events:none;transition:transform .22s ease,opacity .22s ease}'
                 + '.card.show{transform:none;opacity:1;pointer-events:auto}'
-                + '.head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}'
+                + '.head{display:flex;align-items:center;gap:8px;margin-bottom:6px}'
                 + '.title{font-weight:750;font-size:15px}'
-                + '.x{border:0;background:#e7f6ec;color:#166534;width:28px;height:28px;border-radius:999px;cursor:pointer;font:700 16px/1 system-ui,sans-serif}'
+                + '.who{min-width:0;max-width:138px;padding:3px 10px;border-radius:999px;background:#dcf3e4;color:#166534;font:650 12px/1.3 system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+                + '.who:empty{display:none}'
+                + '.x{margin-left:auto;flex:none;border:0;background:#e7f6ec;color:#166534;width:28px;height:28px;border-radius:999px;cursor:pointer;font:700 16px/1 system-ui,sans-serif}'
                 + '.ringwrap{position:relative;width:168px;height:168px;margin:4px auto 8px}'
                 + '.ring{width:168px;height:168px;transform:rotate(-90deg)}'
                 + '.track{fill:none;stroke:#d9f3e3;stroke-width:10}'
@@ -2652,8 +2657,10 @@ func patcherScript() string {
                 + '.sub{margin-top:2px;color:#4d7c5e;font-size:13px}'
                 + '.meter{background:#fff;border-radius:16px;padding:10px 12px}'
                 + '.meter + .meter{margin-top:8px}'
-                + '.meter-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#166534;font-size:13px}'
-                + '.count{font-weight:750}'
+                + '.meter-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;color:#166534;font-size:13px}'
+                + '.lab{display:flex;flex-direction:column;gap:1px;white-space:nowrap}'
+                + '.lab small{font-size:11px;font-weight:500;color:#6b917b}'
+                + '.count{font-weight:750;white-space:nowrap;font-variant-numeric:tabular-nums}'
                 + '.bar{height:6px;border-radius:999px;background:#e7f6ec;overflow:hidden}'
                 + '.barfill{height:100%;width:0;border-radius:999px;background:#22c55e;transition:width .35s ease}'
                 + '.barfill.warn{background:#f59e0b}.barfill.low{background:#ef4444}'
@@ -2661,13 +2668,13 @@ func patcherScript() string {
                 + '<button class="tab" id="tm-tab" type="button" aria-label="Limits"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" opacity=".35"><' + '/circle><path d="M12 4a8 8 0 0 1 8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><' + '/path><' + '/svg><' + '/button>'
                 + '<div class="back" id="tm-back"><' + '/div>'
                 + '<aside class="card" id="tm-drawer">'
-                + '<div class="head"><div class="title">Credits<' + '/div><button class="x" id="tm-close" type="button" aria-label="Close">×<' + '/button><' + '/div>'
+                + '<div class="head"><div class="title">Credits<' + '/div><div class="who" id="tm-who"><' + '/div><button class="x" id="tm-close" type="button" aria-label="Close">×<' + '/button><' + '/div>'
                 + '<div class="ringwrap"><svg class="ring" viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="46"><' + '/circle><circle class="fill" id="tm-ring" cx="60" cy="60" r="46"><' + '/circle><' + '/svg>'
                 + '<div class="center"><div class="num" id="tm-left">0<' + '/div><div class="sub" id="tm-sub">left<' + '/div><' + '/div><' + '/div>'
-                + '<div class="meter"><div class="meter-top"><span>Credits<' + '/span><span class="count" id="tm-count">0 / 0<' + '/span><' + '/div><div class="bar"><div class="barfill" id="tm-bar"><' + '/div><' + '/div><' + '/div>'
-                + '<div class="meter"><div class="meter-top"><span>Per minute<' + '/span><span class="count" id="tm-min">0 / 0<' + '/span><' + '/div><div class="bar"><div class="barfill" id="tm-min-bar"><' + '/div><' + '/div><' + '/div>'
-                + '<div class="meter"><div class="meter-top"><span>Exports today<' + '/span><span class="count" id="tm-day">0 / 0<' + '/span><' + '/div><div class="bar"><div class="barfill" id="tm-day-bar"><' + '/div><' + '/div><' + '/div>'
-                + '<div class="meter"><div class="meter-top"><span>Exports this week<' + '/span><span class="count" id="tm-export">0 / 0<' + '/span><' + '/div><div class="bar"><div class="barfill" id="tm-export-bar"><' + '/div><' + '/div><' + '/div>'
+                + row('tm-count', 'Credits', 'resets daily')
+                + row('tm-min', 'Per minute', 'last 60 seconds')
+                + row('tm-day', 'Exports today', 'rows, resets daily')
+                + row('tm-export', 'Exports this week', 'rows, last 7 days')
                 + '<' + '/aside>';
             (document.body || document.documentElement).appendChild(el);
             root.getElementById('tm-tab').addEventListener('click', function(ev){ ev.stopPropagation(); setOpen(true); });
@@ -2692,46 +2699,37 @@ func patcherScript() string {
             var shadow = el.shadowRoot;
             var tab = shadow.getElementById('tm-tab');
             var ring = shadow.getElementById('tm-ring');
-            var bar = shadow.getElementById('tm-bar');
             var used = Number(d.credit_used) || 0;
             var limit = Number(d.credit_limit);
             var unlimited = !(limit >= 0);
             var left = unlimited ? used : Math.max(0, limit - used);
             var ratio = unlimited ? 1 : (limit === 0 ? 0 : left / limit);
-            var expUsed = Number(d.export_used) || 0;
-            var expLimit = Number(d.export_limit);
-            var expUnlimited = !(expLimit >= 0);
-            var expLeft = expUnlimited ? expUsed : Math.max(0, expLimit - expUsed);
-            var expRatio = expUnlimited ? 1 : (expLimit === 0 ? 0 : expLeft / expLimit);
-            var expOver = !expUnlimited && expLimit > 0 && expUsed >= expLimit;
-            shadow.getElementById('tm-left').textContent = unlimited ? '∞' : String(left);
+            var fmt = function(n){ return Number(n).toLocaleString('en-US'); };
+            shadow.getElementById('tm-who').textContent = d.username || '';
+            shadow.getElementById('tm-left').textContent = unlimited ? '∞' : fmt(left);
             shadow.getElementById('tm-sub').textContent = unlimited ? 'unlimited' : 'left';
-            shadow.getElementById('tm-count').textContent = unlimited ? (used + ' used') : (used + ' / ' + limit);
-            shadow.getElementById('tm-export').textContent = expUnlimited ? (expUsed + ' used') : (expUsed + ' / ' + expLimit);
-            // used / limit with a bar showing what is left; a negative limit is unlimited
+            // every meter reads "used / limit" and its bar fills as it is used up; a negative limit is unlimited
             function meter(id, usedRaw, limitRaw) {
                 var u = Number(usedRaw) || 0, l = Number(limitRaw), free = !(l >= 0);
-                shadow.getElementById(id).textContent = free ? 'unlimited' : (u + ' / ' + l);
-                var b = shadow.getElementById(id + '-bar'), out = !free && u >= l;
-                b.style.width = (free || out ? 100 : Math.round((l - u) / l * 100)) + '%';
-                b.classList.toggle('low', out);
+                shadow.getElementById(id).textContent = free ? (fmt(u) + ' used') : (fmt(u) + ' / ' + fmt(l));
+                var pct = free ? 0 : (l === 0 ? 100 : Math.min(100, Math.round(u / l * 100)));
+                var b = shadow.getElementById(id + '-bar');
+                b.style.width = pct + '%';
+                b.classList.toggle('warn', pct >= 70 && pct < 90);
+                b.classList.toggle('low', pct >= 90);
             }
+            meter('tm-count', used, limit);
             meter('tm-min', d.per_min_used, d.per_min_limit);
             meter('tm-day', d.daily_export_used, d.daily_export_limit);
+            meter('tm-export', d.export_used, d.export_limit);
             ring.style.strokeDasharray = '289';
             ring.style.strokeDashoffset = String(289 * (1 - ratio));
-            bar.style.width = Math.round(ratio * 100) + '%';
-            var expBar = shadow.getElementById('tm-export-bar');
-            expBar.style.width = (expOver ? 100 : Math.round(expRatio * 100)) + '%';
-            expBar.classList.toggle('low', expOver);
             var low = !unlimited && left < 3;
             var warn = !unlimited && left >= 3 && left < 10;
             tab.classList.toggle('low', low);
             tab.classList.toggle('warn', warn);
             ring.classList.toggle('low', low);
             ring.classList.toggle('warn', warn);
-            bar.classList.toggle('low', low);
-            bar.classList.toggle('warn', warn);
         }
         function updateBadge() {
             fetch('/api/user-limits', { credentials: 'same-origin', cache: 'no-store' })
@@ -3655,7 +3653,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	freeMsg := ""
 	freeOn := acInst != nil && !isAsset && (r.Method == http.MethodGet || r.Method == http.MethodPost) && r.URL.Path == tmFreeExportPath
 	if freeOn {
-		freeCSV, freeMsg = tmFreeExport(r)
+		batchHit, batchBill := tmBatchExportHit(r, acReadBody(r))
+		if batchBill {
+			freeMsg = tmBatchExportRefusal(limitUser, limitHost, batchHit)
+		}
+		if freeMsg == "" {
+			freeCSV, freeMsg = tmFreeExport(r)
+			if batchBill && freeCSV != nil {
+				_ = ahrefsSaveUsageOnHost(limitUser, limitHost, batchHit) // 1 credit for a Batch Analysis export
+			}
+		}
 		log.Printf("[FREE-EXPORT] user=%s bytes=%d msg=%q", limitUser, len(freeCSV), freeMsg)
 	}
 
@@ -4066,8 +4073,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if pendingLimitOK {
-			ahrefsSaveUsageOnHost(limitUser, limitHost, pendingLimit)
-			if pendingLimit.isExport {
+			counted := ahrefsSaveUsageOnHost(limitUser, limitHost, pendingLimit)
+			if counted && pendingLimit.isExport { // a skipped duplicate must not add to the daily number either
 				ahrefsBumpMeter(limitUser, limitHost, ahrefsKeyDailyExport, "Daily exports", 1, pendingLimit.amount)
 			}
 		}

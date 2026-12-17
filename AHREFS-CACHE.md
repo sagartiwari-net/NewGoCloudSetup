@@ -124,3 +124,11 @@ Each Ahrefs account saves its own view settings (compare with, volume mode, char
 puts them into report requests. Different accounts therefore made different cache keys. The proxy now
 answers `/v4/tkGetSeSettings` with one fixed set (`ahrefs_view_settings.go`; overview compares with the
 previous week). Changing a setting on the page works until reload. Check with `deploy/cache-debug.sh`.
+
+## Limits: batch export, daily exports, card
+
+- Batch Analysis export (our own download) costs **1 credit**; other free exports stay free.
+- The daily export number is rebuilt by the panel's reset job from the weekly export events (it has no event of its
+  own). Before, a row created by the first export had no stored period and was wiped to 0 within 2 minutes.
+  The reset job now also logs `meter rebuilt from usage events` if it ever changes a meter without a stored period.
+- Limit card: username next to the title, every meter reads `used / limit` with a bar that fills as it is used.

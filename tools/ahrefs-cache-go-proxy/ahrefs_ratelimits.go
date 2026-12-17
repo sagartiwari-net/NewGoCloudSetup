@@ -41,20 +41,28 @@ func ahrefsMinuteBlocked(w http.ResponseWriter, r *http.Request, username, host 
 	if hit.key != "credits" || hit.isExport {
 		return false
 	}
+	msg, used, limit := ahrefsMinuteBlockMsg(username, host, hit.amount)
+	if msg == "" {
+		return false
+	}
+	ahrefsBlockExtra(w, r, "minute_credit_limit_reached", "Too Many Requests", msg, used, limit)
+	return true
+}
+
+// ahrefsMinuteBlockMsg is "" while the user is under the per-minute credit cap.
+func ahrefsMinuteBlockMsg(username, host string, amount int) (msg string, used, limit int) {
 	view, _, found := ahrefsMeterViewOnHost(username, host, ahrefsKeyPerMin, -1, 0)
 	if !found || view.limit < 0 {
-		return false
+		return "", 0, 0
 	}
-	used := ahrefsCreditsLastMinute(username, host)
-	if view.limit > 0 && used+hit.amount <= view.limit {
-		return false
+	used = ahrefsCreditsLastMinute(username, host)
+	if view.limit > 0 && used+amount <= view.limit {
+		return "", used, view.limit
 	}
-	msg := fmt.Sprintf("Too many requests in a minute (%d / %d credits per minute). Please wait a minute and try again.", used, view.limit)
 	if view.limit == 0 {
-		msg = "Requests are paused for this account right now. Please try again later."
+		return "Requests are paused for this account right now. Please try again later.", used, 0
 	}
-	ahrefsBlockExtra(w, r, "minute_credit_limit_reached", "Too Many Requests", msg, used, view.limit)
-	return true
+	return fmt.Sprintf("Too many requests in a minute (%d / %d credits per minute). Please wait a minute and try again.", used, view.limit), used, view.limit
 }
 
 // ahrefsDailyExportBlocked: true (and the 403 is written) when the export would pass today's row cap.
@@ -112,6 +120,19 @@ func ahrefsBumpMeter(username, host, key, label string, resetDays, amount int) {
 		return
 	}
 	view, _, _ := ahrefsMeterViewOnHost(username, host, key, -1, resetDays)
-	_, _ = db.Exec(`INSERT INTO user_meters (user_id, "key", label, reset_days, used, "limit", is_custom) VALUES (?,?,?,?,?,?,0)`,
-		userID, key, label, resetDays, amount, view.limit)
+	// period_start is today's start (IST), as the panel's reset job writes it; an empty one made that job
+	// rebuild this number from usage events, which a daily export does not have, and wiped it to 0.
+	_, _ = db.Exec(`INSERT INTO user_meters (user_id, "key", label, reset_days, used, "limit", is_custom, period_start) VALUES (?,?,?,?,?,?,0,?)`,
+		userID, key, label, resetDays, amount, view.limit, ahrefsPeriodStart(resetDays, time.Now()))
+}
+
+// ahrefsPeriodStart matches the panel's periodStartIST: midnight IST (resetDays-1 days back), as UTC RFC3339.
+func ahrefsPeriodStart(resetDays int, now time.Time) string {
+	if resetDays < 1 {
+		resetDays = 1
+	}
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	l := now.In(ist)
+	day := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, ist)
+	return day.AddDate(0, 0, -(resetDays - 1)).UTC().Format(time.RFC3339)
 }
