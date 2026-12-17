@@ -127,7 +127,8 @@ previous week). Changing a setting on the page works until reload. Check with `d
 
 ## Limits: batch export, daily exports, card
 
-- Batch Analysis export (our own download) costs **1 credit**; other free exports stay free.
+- Batch Analysis: viewing a batch costs credits (1 per 200 targets); our own export download adds the rows in the file
+  to the weekly and daily export limits and is refused if it would pass them. Other free exports stay free.
 - The daily export number is rebuilt by the panel's reset job from the weekly export events (it has no event of its
   own). Before, a row created by the first export had no stored period and was wiped to 0 within 2 minutes.
   The reset job now also logs `meter rebuilt from usage events` if it ever changes a meter without a stored period.

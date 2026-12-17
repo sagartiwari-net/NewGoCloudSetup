@@ -67,19 +67,32 @@ func ahrefsMinuteBlockMsg(username, host string, amount int) (msg string, used, 
 
 // ahrefsDailyExportBlocked: true (and the 403 is written) when the export would pass today's row cap.
 func ahrefsDailyExportBlocked(w http.ResponseWriter, r *http.Request, username, host string, ask int) bool {
+	msg, used, limit := ahrefsDailyExportBlock(username, host, ask)
+	if msg == "" {
+		return false
+	}
+	ahrefsBlockExtra(w, r, "daily_export_limit_reached", "Daily Export Limit Reached", msg, used, limit)
+	return true
+}
+
+// ahrefsDailyExportMsg is "" while an export of ask rows still fits today's row cap.
+func ahrefsDailyExportMsg(username, host string, ask int) string {
+	msg, _, _ := ahrefsDailyExportBlock(username, host, ask)
+	return msg
+}
+
+func ahrefsDailyExportBlock(username, host string, ask int) (msg string, used, limit int) {
 	view, _, found := ahrefsMeterViewOnHost(username, host, ahrefsKeyDailyExport, -1, 1)
 	if !found || view.limit < 0 {
-		return false
+		return "", 0, 0
 	}
 	if view.limit > 0 && view.used < view.limit && (ask <= 0 || view.used+ask <= view.limit) {
-		return false
+		return "", view.used, view.limit
 	}
-	msg := fmt.Sprintf("Daily export row limit reached (%d / %d rows). It resets at midnight; your weekly limit is separate.", view.used, view.limit)
 	if view.limit == 0 {
-		msg = "Exports are turned off for this account."
+		return "Exports are turned off for this account.", view.used, 0
 	}
-	ahrefsBlockExtra(w, r, "daily_export_limit_reached", "Daily Export Limit Reached", msg, view.used, view.limit)
-	return true
+	return fmt.Sprintf("Daily export row limit reached (%d / %d rows). It resets at midnight; your weekly limit is separate.", view.used, view.limit), view.used, view.limit
 }
 
 func ahrefsBlockExtra(w http.ResponseWriter, r *http.Request, code, title, msg string, used, limit int) {

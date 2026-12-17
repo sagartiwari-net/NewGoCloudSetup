@@ -23,7 +23,7 @@ Export is not a credit. Count data rows only.
 
 A file of 1000 exported records has 1001 lines because line 1 is the heading. Rows added to the weekly export limit are `line count - 1`. If that result is below 1, add 0. UTF-16 CSV uses the same rule on newline pairs, then subtract the heading. The dialog `tkGetExportSettings` adds nothing. The CSV response that returns 200 is the one that adds rows.
 
-Batch Analysis is still one click, but the amount is not always 1. `POST /v4/baTable` costs 1 credit per 200 targets: 1–200 = 1, 201–400 = 2. Its CSV export uses the row rule above, not an extra credit. In Ahrefs with cache the Batch Analysis export is our own download (`ahrefs_batch_export_credit.go`): it costs 1 credit, uses no export rows, and is refused with a message when the daily credits or the per-minute cap are used up.
+Batch Analysis is still one click, but the amount is not always 1. `POST /v4/baTable` costs 1 credit per 200 targets: 1–200 = 1, 201–400 = 2. Its CSV export uses the row rule above, not an extra credit. In Ahrefs with cache the Batch Analysis export is our own download (`ahrefs_batch_export_credit.go`): viewing a batch costs credits as above; the download adds its data rows (lines minus the heading) to the weekly and the daily export numbers, and is refused with a message when the file would pass either limit.
 
 Web Analytics, Bot Analytics, Alerts, Local SEO list, Ahrefs Top, and an empty AI Grader page add no credit.
 

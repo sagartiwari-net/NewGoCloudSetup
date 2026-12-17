@@ -3654,13 +3654,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	freeOn := acInst != nil && !isAsset && (r.Method == http.MethodGet || r.Method == http.MethodPost) && r.URL.Path == tmFreeExportPath
 	if freeOn {
 		batchHit, batchBill := tmBatchExportHit(r, acReadBody(r))
-		if batchBill {
-			freeMsg = tmBatchExportRefusal(limitUser, limitHost, batchHit)
-		}
-		if freeMsg == "" {
-			freeCSV, freeMsg = tmFreeExport(r)
-			if batchBill && freeCSV != nil {
-				_ = ahrefsSaveUsageOnHost(limitUser, limitHost, batchHit) // 1 credit for a Batch Analysis export
+		freeCSV, freeMsg = tmFreeExport(r)
+		if batchBill && freeCSV != nil { // the download's data rows count against the export limits
+			rows := ahrefsCSVRows(freeCSV)
+			if msg := tmBatchExportRefusal(limitUser, limitHost, batchHit, rows); msg != "" {
+				freeCSV, freeMsg = nil, msg
+			} else if rows > 0 {
+				batchHit.amount = rows
+				if ahrefsSaveUsageOnHost(limitUser, limitHost, batchHit) {
+					ahrefsBumpMeter(limitUser, limitHost, ahrefsKeyDailyExport, "Daily exports", 1, rows)
+				}
 			}
 		}
 		log.Printf("[FREE-EXPORT] user=%s bytes=%d msg=%q", limitUser, len(freeCSV), freeMsg)
