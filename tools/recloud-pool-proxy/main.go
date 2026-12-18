@@ -181,6 +181,48 @@ func clearStickyCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: "rcp_sticky", Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
 }
 
+// rcp_hop breaks ERR_TOO_MANY_REDIRECTS when several slots are busy/logged-out in a row.
+const rcpHopCookie = "rcp_hop"
+const rcpHopMax = 2
+
+func rcpHopCount(r *http.Request) int {
+	c, err := r.Cookie(rcpHopCookie)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(c.Value))
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+func bumpRcpHop(w http.ResponseWriter, cur int) {
+	http.SetCookie(w, &http.Cookie{Name: rcpHopCookie, Value: strconv.Itoa(cur + 1), Path: "/", HttpOnly: true, MaxAge: 60})
+}
+
+func clearRcpHop(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: rcpHopCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
+}
+
+// redirectToSlotOrStop sets the next slot cookie and 302s, unless hop limit is hit
+// (then shows a stop page so Chrome does not ERR_TOO_MANY_REDIRECTS).
+func redirectToSlotOrStop(w http.ResponseWriter, r *http.Request, next poolSlot, stopTitle, stopMsg string) {
+	hops := rcpHopCount(r)
+	if hops >= rcpHopMax {
+		clearStickyCookie(w)
+		setSlotCookies(w, next.ID, false)
+		clearRcpHop(w)
+		log.Printf("[RCP] hop limit reached — stop redirect loop at slot=%d (%s)", next.ID, next.Label)
+		writeSimplePage(w, http.StatusServiceUnavailable, stopTitle, stopMsg)
+		return
+	}
+	bumpRcpHop(w, hops)
+	clearStickyCookie(w)
+	setSlotCookies(w, next.ID, false)
+	http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+}
+
 func (sm *slotManager) failover(host string, failedID int, kind, reason string) (poolSlot, error) {
 	body, _ := json.Marshal(map[string]any{
 		"slot_id": failedID,
@@ -610,7 +652,7 @@ function cleanUI(){
       reportedBusy=true;
       fetch("/__rcp_report_logged_out",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:"semrush_busy:server_under_maintenance"})})
         .then(function(r){return r.json();})
-        .then(function(d){if(d&&d.switched){location.reload();}})
+        .then(function(d){if(d&&d.switched){location.replace(location.pathname+(location.search||"")+(location.hash||""));}})
         .catch(function(){});
       return;
     }
@@ -854,8 +896,18 @@ func main() {
 				if rsn == "" {
 					rsn = "spa_guest_login_screen"
 				}
+				hops := rcpHopCount(r)
+				if hops >= rcpHopMax {
+					// Still mark cooldown, but do not keep switching/reloading (redirect/autoloop).
+					_, _ = sm.failover(r.Host, prefID, "upstream_logged_out", rsn)
+					clearRcpHop(w)
+					log.Printf("[RCP] slot=%d SPA report hop-limited (%s) — cooldown only", prefID, rsn)
+					_ = json.NewEncoder(w).Encode(map[string]any{"switched": false, "limited": true})
+					return
+				}
 				log.Printf("[RCP] slot=%d reported SPA state (%s) -> cooldown", prefID, rsn)
 				if next, ferr := sm.failover(r.Host, prefID, "upstream_logged_out", rsn); ferr == nil {
+					bumpRcpHop(w, hops)
 					clearStickyCookie(w)
 					setSlotCookies(w, next.ID, false)
 					go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
@@ -1155,12 +1207,11 @@ func main() {
 							setSlotCookies(w, slot.ID, manualSticky)
 							go sm.bindSessionSlot(sessionTokenFromRequest(r), slot)
 						} else if next, ferr := sm.failover(r.Host, slot.ID, "provider_expired", "markhor_recover_failed"); ferr == nil {
-							clearStickyCookie(w)
-							setSlotCookies(w, next.ID, false)
 							go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
-							http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+							redirectToSlotOrStop(w, r, next, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 							return
 						} else {
+							clearRcpHop(w)
 							writeSimplePage(w, http.StatusServiceUnavailable, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 							return
 						}
@@ -1173,40 +1224,38 @@ func main() {
 					_, _ = w.Write(rawHTML)
 					return
 				} else if busy, busyReason := isSemrushServerBusyHTML(rawHTML); busy {
-					// Maintenance / capacity — always cooldown + leave this server (sticky or not).
+					// Maintenance / capacity — cooldown + hop-capped switch (never endless 302).
 					log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> cooldown (no automation)", slot.ID, slot.Label, busyReason)
 					if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", busyReason); ferr == nil {
-						clearStickyCookie(w)
-						setSlotCookies(w, next.ID, false)
 						go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
-						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+						redirectToSlotOrStop(w, r, next, "Server Busy", "All nearby servers are under maintenance — pick another from the Server menu, or try again shortly.")
 						return
 					}
+					clearRcpHop(w)
 					writeSimplePage(w, http.StatusServiceUnavailable, "Server Busy", "Please try with another server — switching…")
 					return
 				} else if badBody, bReason := isLoggedOutBody(rawHTML); badBody {
 					log.Printf("[RCP] slot=%d (%s) provider session expired (%s) -> auto-failover", slot.ID, slot.Label, bReason)
 					if next, ferr := sm.failover(r.Host, slot.ID, "provider_expired", bReason); ferr == nil {
-						clearStickyCookie(w)
-						setSlotCookies(w, next.ID, false)
 						go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
-						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+						redirectToSlotOrStop(w, r, next, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 						return
 					}
+					clearRcpHop(w)
 					writeSimplePage(w, http.StatusServiceUnavailable, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 					return
 				} else if guest, gReason := isSemrushLoggedOutHTML(rawHTML); guest {
 					log.Printf("[RCP] slot=%d (%s) upstream Semrush logged out (%s) -> cooldown (no automation)", slot.ID, slot.Label, gReason)
 					if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", gReason); ferr == nil {
-						clearStickyCookie(w)
-						setSlotCookies(w, next.ID, false)
 						go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
-						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+						redirectToSlotOrStop(w, r, next, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 						return
 					}
+					clearRcpHop(w)
 					writeSimplePage(w, http.StatusServiceUnavailable, "Cookie Problem", "Contact to Admin/Provider to fix it ASAP")
 					return
 				}
+				clearRcpHop(w)
 			}
 			rewritten := rewriteUpstreamText(string(rawHTML), upBase, upHost, publicOrigin, r.Host)
 			if strings.Contains(ct, "text/html") {
