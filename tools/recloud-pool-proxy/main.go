@@ -589,11 +589,33 @@ func injectSwitcherOverlay(body string) string {
 	}
 	snippet := `<style data-tm-rcp-clean>.snav-header__end,#mughal-badge,#onetrust-consent-sdk,#onetrust-banner-sdk,.ot-sdk-container,.ch2,.ch2-container,#ch2-dialog{display:none!important;visibility:hidden!important;pointer-events:none!important}</style><script data-tm-rcp-switcher>(function(){
 var reportedLogout=false;
+var reportedBusy=false;
 function cleanUI(){
   try{document.querySelectorAll(".snav-header__end,#mughal-badge").forEach(function(e){e.remove();});}catch(e){}
-  if(!reportedLogout&&document.body){
-    var txt=(document.body.innerText||"").toLowerCase().replace(/\u2019/g,"'");
-    var pth=(location.pathname||"").toLowerCase();
+  if(!document.body)return;
+  var txt=(document.body.innerText||"").toLowerCase().replace(/\u2019/g,"'");
+  var html=(document.body.innerHTML||"").toLowerCase();
+  var pth=(location.pathname||"").toLowerCase();
+  if(!reportedBusy){
+    var isBusy=
+      txt.indexOf("server under maintenance")!==-1||
+      txt.indexOf("currently under maintenance")!==-1||
+      txt.indexOf("switch server on dashboard")!==-1||
+      txt.indexOf("switch to another available server")!==-1||
+      txt.indexOf("please try with another server")!==-1||
+      txt.indexOf("try with another server")!==-1||
+      html.indexOf("server under maintenance")!==-1||
+      html.indexOf("currently under maintenance")!==-1;
+    if(isBusy){
+      reportedBusy=true;
+      fetch("/__rcp_report_logged_out",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:"semrush_busy:server_under_maintenance"})})
+        .then(function(r){return r.json();})
+        .then(function(d){if(d&&d.switched){location.reload();}})
+        .catch(function(){});
+      return;
+    }
+  }
+  if(!reportedLogout){
     var isGuest=
       pth.indexOf("/free-tools")===0||
       pth.indexOf("/login")===0||
@@ -828,8 +850,12 @@ func main() {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			w.Header().Set("Content-Type", "application/json")
 			if prefID > 0 {
-				log.Printf("[RCP] slot=%d reported SPA logged-out (%s) -> 10m cooldown", prefID, body.Reason)
-				if next, ferr := sm.failover(r.Host, prefID, "upstream_logged_out", body.Reason); ferr == nil {
+				rsn := strings.TrimSpace(body.Reason)
+				if rsn == "" {
+					rsn = "spa_guest_login_screen"
+				}
+				log.Printf("[RCP] slot=%d reported SPA state (%s) -> cooldown", prefID, rsn)
+				if next, ferr := sm.failover(r.Host, prefID, "upstream_logged_out", rsn); ferr == nil {
 					clearStickyCookie(w)
 					setSlotCookies(w, next.ID, false)
 					go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
@@ -884,10 +910,11 @@ func main() {
 				} else if isMarkhorOneMomentHTML(probeBody) {
 					bad = false
 				} else if busy, bReason := isSemrushServerBusyHTML(probeBody); busy {
-					// Capacity page — honor the user's pick; page load will try a different family if needed.
-					log.Printf("[RCP] switch to slot=%d (%s) probe Semrush busy (%s) — sticking", target.ID, target.Label, bReason)
-					bad = false
+					// Maintenance / capacity — do not land the user on this server.
+					log.Printf("[RCP] switch to slot=%d (%s) probe Semrush busy (%s) — reject", target.ID, target.Label, bReason)
+					bad = true
 					reason = bReason
+					failKind = "upstream_logged_out"
 				} else {
 					bad, reason = isUpstreamAuthFailure(probeReq, targetHost, probeResp.StatusCode, probeResp.Header.Get("Location"))
 					if !bad {
@@ -1146,25 +1173,17 @@ func main() {
 					_, _ = w.Write(rawHTML)
 					return
 				} else if busy, busyReason := isSemrushServerBusyHTML(rawHTML); busy {
-					if manualSticky {
-						// User picked this server — cool family for new RR traffic, but do not yank them.
-						log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> stick manual pick (cooldown for others)", slot.ID, slot.Label, busyReason)
-						go func(host string, id int, reason string) {
-							_, _ = sm.failover(host, id, "upstream_logged_out", reason)
-						}(r.Host, slot.ID, busyReason)
-						// Fall through: show busy page with switcher so they can pick another.
-					} else {
-						log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> cooldown (no automation)", slot.ID, slot.Label, busyReason)
-						if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", busyReason); ferr == nil {
-							clearStickyCookie(w)
-							setSlotCookies(w, next.ID, false)
-							go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
-							http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
-							return
-						}
-						writeSimplePage(w, http.StatusServiceUnavailable, "Server Busy", "Please try with another server — switching…")
+					// Maintenance / capacity — always cooldown + leave this server (sticky or not).
+					log.Printf("[RCP] slot=%d (%s) Semrush server busy (%s) -> cooldown (no automation)", slot.ID, slot.Label, busyReason)
+					if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", busyReason); ferr == nil {
+						clearStickyCookie(w)
+						setSlotCookies(w, next.ID, false)
+						go sm.bindSessionSlot(sessionTokenFromRequest(r), next)
+						http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
 						return
 					}
+					writeSimplePage(w, http.StatusServiceUnavailable, "Server Busy", "Please try with another server — switching…")
+					return
 				} else if badBody, bReason := isLoggedOutBody(rawHTML); badBody {
 					log.Printf("[RCP] slot=%d (%s) provider session expired (%s) -> auto-failover", slot.ID, slot.Label, bReason)
 					if next, ferr := sm.failover(r.Host, slot.ID, "provider_expired", bReason); ferr == nil {
