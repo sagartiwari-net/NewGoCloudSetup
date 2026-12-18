@@ -1335,9 +1335,9 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 			continue
 		}
 		if !avail[acct] {
-			s.markRecloudPoolSlotDown(slot.id, "Seoshope acct "+strconv.Itoa(acct)+" busy / unavailable")
+			s.markRecloudPoolSlotCooldown(slot.id, "Seoshope acct "+strconv.Itoa(acct)+" busy / unavailable (silent auto-check every 30s)")
 			parts = append(parts, "acct"+strconv.Itoa(acct)+"=busy")
-			log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d busy", job.ID, slot.id, slot.label, acct)
+			log.Printf("[automation] seoshope job %d slot #%d (%s) acct=%d busy -> cooldown", job.ID, slot.id, slot.label, acct)
 			continue
 		}
 		tool, cerr := seoshope.CaptureAcct(ctx, portal, acct)

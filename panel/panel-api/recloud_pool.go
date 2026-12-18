@@ -586,8 +586,10 @@ func humanizeRecloudError(kind, raw string) string {
 	r = strings.TrimSpace(r)
 	low := strings.ToLower(r)
 
-	if strings.Contains(low, "try_another_server") || strings.Contains(low, "try with another server") || strings.Contains(low, "semrush_busy") {
-		return "Semrush Server Busy (try another server — silent auto-check every 30s)"
+	if strings.Contains(low, "server_under_maintenance") || strings.Contains(low, "under maintenance") ||
+		strings.Contains(low, "try_another_server") || strings.Contains(low, "try with another server") ||
+		strings.Contains(low, "semrush_busy") {
+		return "Semrush Server Busy / Maintenance (silent auto-check every 30s)"
 	}
 	if kind == "upstream_logged_out" || strings.Contains(low, "semrush_") || strings.Contains(low, "register to get") || strings.Contains(low, "logged_out") {
 		return "Semrush Logged Out (silent auto-check every 30s)"
@@ -750,9 +752,9 @@ func probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw string) (healthy b
 			return false, "provider_expired", humanizeRecloudError("provider_expired", "body:"+pat), ""
 		}
 	}
-	// Recloud capacity page — not provider logout. Cooldown + 30s silent recheck.
-	if strings.Contains(bodyLow, "please try with another server") || strings.Contains(bodyLow, "try with another server") {
-		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_busy:try_another_server"), ""
+	// Recloud capacity / maintenance page — not provider logout. Cooldown + 30s silent recheck.
+	if busy, busyReason := isRecloudSemrushBusyHTML(bodyBytes); busy {
+		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", busyReason), ""
 	}
 	if strings.Contains(bodyLow, `setdefaults("user_type", "unlogged")`) || strings.Contains(bodyLow, `"usertype": "unlogged"`) {
 		return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", "semrush_unlogged"), ""
@@ -767,6 +769,9 @@ func probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw string) (healthy b
 		}
 	}
 	if resp.StatusCode >= 500 {
+		if busy, busyReason := isRecloudSemrushBusyHTML(bodyBytes); busy {
+			return false, "upstream_logged_out", humanizeRecloudError("upstream_logged_out", busyReason), ""
+		}
 		return false, "network", fmt.Sprintf("Upstream Server Error (HTTP %d — auto-rechecks every 5m)", resp.StatusCode), ""
 	}
 	if isMarkhorPoolUpstream(upURL) {
@@ -781,6 +786,27 @@ func probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw string) (healthy b
 		}
 	}
 	return true, "", "", refreshed
+}
+
+// isRecloudSemrushBusyHTML detects provider capacity / "SERVER UNDER MAINTENANCE" pages.
+// These are temporary Semrush-side states → cooldown, never autofetch/down.
+func isRecloudSemrushBusyHTML(body []byte) (bool, string) {
+	if len(body) == 0 {
+		return false, ""
+	}
+	low := strings.ToLower(string(body))
+	switch {
+	case strings.Contains(low, "server under maintenance"),
+		strings.Contains(low, "currently under maintenance"),
+		strings.Contains(low, "switch server on dashboard"),
+		strings.Contains(low, "switch to another available server"):
+		return true, "semrush_busy:server_under_maintenance"
+	case strings.Contains(low, "please try with another server"),
+		strings.Contains(low, "try with another server"):
+		return true, "semrush_busy:try_another_server"
+	default:
+		return false, ""
+	}
 }
 
 func isMarkhorPoolUpstream(upURL string) bool {
@@ -1200,6 +1226,18 @@ func (s *server) markRecloudPoolSlotDown(slotID int, reason string) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, _ = s.db.Exec(`UPDATE recloud_pool_slots
 		SET status='down', cooldown_until='', last_error=?, last_checked_at=?
+		WHERE id=?`, strings.TrimSpace(reason), now, slotID)
+}
+
+// markRecloudPoolSlotCooldown is for temporary Semrush-side busy/maintenance.
+// The 30s silent probe recovers the slot when the page returns to normal — never wakes autofetch.
+func (s *server) markRecloudPoolSlotCooldown(slotID int, reason string) {
+	if slotID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+		SET status='cooldown', cooldown_until='', last_error=?, last_checked_at=?
 		WHERE id=?`, strings.TrimSpace(reason), now, slotID)
 }
 

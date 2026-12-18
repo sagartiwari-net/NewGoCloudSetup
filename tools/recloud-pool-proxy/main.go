@@ -287,18 +287,25 @@ func isSemrushLoggedOutHTML(body []byte) (bool, string) {
 	return false, ""
 }
 
-// isSemrushServerBusyHTML is a recloud/upstream capacity page — NOT provider logout.
-// Cooldown + switch server; never trigger cookie automation.
+// isSemrushServerBusyHTML is a recloud/upstream capacity or maintenance page — NOT provider logout.
+// Cooldown + switch server; never trigger cookie automation (30s silent probe recovers).
 func isSemrushServerBusyHTML(body []byte) (bool, string) {
 	if len(body) == 0 {
 		return false, ""
 	}
 	low := strings.ToLower(string(body))
-	if strings.Contains(low, "please try with another server") ||
-		strings.Contains(low, "try with another server") {
+	switch {
+	case strings.Contains(low, "server under maintenance"),
+		strings.Contains(low, "currently under maintenance"),
+		strings.Contains(low, "switch server on dashboard"),
+		strings.Contains(low, "switch to another available server"):
+		return true, "semrush_busy:server_under_maintenance"
+	case strings.Contains(low, "please try with another server"),
+		strings.Contains(low, "try with another server"):
 		return true, "semrush_busy:try_another_server"
+	default:
+		return false, ""
 	}
-	return false, ""
 }
 
 // isMarkhorOneMomentHTML is Markhor's browser bot-proof interstitial.
@@ -989,6 +996,25 @@ func main() {
 						failReason = rsn
 						resp = nil
 					}
+				} else if isDocumentNav(r) && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable) {
+					// Maintenance / capacity pages sometimes arrive as 502/503 with HTML body.
+					// Peek before treating as provider_expired → down.
+					probeBody, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+					resp.Body.Close()
+					if busy, busyReason := isSemrushServerBusyHTML(probeBody); busy {
+						log.Printf("[RCP] slot=%d (%s) Semrush server busy via HTTP %d (%s) -> cooldown (no automation)", slot.ID, slot.Label, resp.StatusCode, busyReason)
+						if next, ferr := sm.failover(r.Host, slot.ID, "upstream_logged_out", busyReason); ferr == nil {
+							clearStickyCookie(w)
+							manualSticky = false
+							slot = next
+							continue
+						}
+						writeSimplePage(w, http.StatusServiceUnavailable, "Server Busy", "Please try with another server — switching…")
+						return
+					}
+					resp = nil
+					needFailover = true
+					failReason = rsn
 				} else {
 					resp.Body.Close()
 					resp = nil
