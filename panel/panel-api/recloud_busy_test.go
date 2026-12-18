@@ -30,3 +30,13 @@ func TestIsRecloudSemrushBusyHTMLLegacy(t *testing.T) {
 		t.Fatalf("ok=%v reason=%q", ok, reason)
 	}
 }
+
+func TestIsRecloudSemrushBusyHTMLIgnoresNoxCSS(t *testing.T) {
+	body := []byte(`<style>[data-testid="guru-limit-limit-modal"]::after{content:"please try with another server.";}
+[data-test="trial-limit-popup"]::after{content:"please try with another server.";}
+</style><title>Domain Overview</title><h1>Domain Overview</h1>`)
+	ok, reason := isRecloudSemrushBusyHTML(body)
+	if ok {
+		t.Fatalf("nox CSS must not look busy, got reason=%q", reason)
+	}
+}

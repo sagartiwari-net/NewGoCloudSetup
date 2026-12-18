@@ -788,13 +788,34 @@ func probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw string) (healthy b
 	return true, "", "", refreshed
 }
 
+func stripRecloudHTMLNoise(low string) string {
+	for _, tag := range []string{"script", "style", "noscript"} {
+		for {
+			start := strings.Index(low, "<"+tag)
+			if start < 0 {
+				break
+			}
+			endTag := "</" + tag + ">"
+			end := strings.Index(low[start:], endTag)
+			if end < 0 {
+				low = low[:start]
+				break
+			}
+			low = low[:start] + " " + low[start+end+len(endTag):]
+		}
+	}
+	return low
+}
+
 // isRecloudSemrushBusyHTML detects provider capacity / "SERVER UNDER MAINTENANCE" pages.
 // These are temporary Semrush-side states → cooldown, never autofetch/down.
+// Style/script are stripped so Nox CSS content:"please try with another server" on healthy
+// Domain Overview pages does not false-trigger cooldown.
 func isRecloudSemrushBusyHTML(body []byte) (bool, string) {
 	if len(body) == 0 {
 		return false, ""
 	}
-	low := strings.ToLower(string(body))
+	low := stripRecloudHTMLNoise(strings.ToLower(string(body)))
 	switch {
 	case strings.Contains(low, "server under maintenance"),
 		strings.Contains(low, "currently under maintenance"),

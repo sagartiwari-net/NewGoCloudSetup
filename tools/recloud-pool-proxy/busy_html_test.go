@@ -28,6 +28,12 @@ func TestIsSemrushServerBusyHTML(t *testing.T) {
 			code: "semrush_busy:try_another_server",
 		},
 		{
+			name: "nox css content must not false-trigger",
+			body: `<style>[data-test="trial-limit-popup"]::after{content:"please try with another server.";}</style>
+<title>Domain Overview</title><h1>Domain Overview</h1>`,
+			want: false,
+		},
+		{
 			name: "normal projects page",
 			body: `<title>Projects - Semrush</title><h1>Projects</h1>`,
 			want: false,

@@ -329,13 +329,34 @@ func isSemrushLoggedOutHTML(body []byte) (bool, string) {
 	return false, ""
 }
 
+// stripHTMLNoise drops style/script so CSS content:"please try with another server"
+// (injected on healthy Nox Semrush pages) cannot look like a capacity page.
+func stripHTMLNoise(low string) string {
+	for _, tag := range []string{"script", "style", "noscript"} {
+		for {
+			start := strings.Index(low, "<"+tag)
+			if start < 0 {
+				break
+			}
+			endTag := "</" + tag + ">"
+			end := strings.Index(low[start:], endTag)
+			if end < 0 {
+				low = low[:start]
+				break
+			}
+			low = low[:start] + " " + low[start+end+len(endTag):]
+		}
+	}
+	return low
+}
+
 // isSemrushServerBusyHTML is a recloud/upstream capacity or maintenance page — NOT provider logout.
 // Cooldown + switch server; never trigger cookie automation (30s silent probe recovers).
 func isSemrushServerBusyHTML(body []byte) (bool, string) {
 	if len(body) == 0 {
 		return false, ""
 	}
-	low := strings.ToLower(string(body))
+	low := stripHTMLNoise(strings.ToLower(string(body)))
 	switch {
 	case strings.Contains(low, "server under maintenance"),
 		strings.Contains(low, "currently under maintenance"),
@@ -636,18 +657,16 @@ function cleanUI(){
   try{document.querySelectorAll(".snav-header__end,#mughal-badge").forEach(function(e){e.remove();});}catch(e){}
   if(!document.body)return;
   var txt=(document.body.innerText||"").toLowerCase().replace(/\u2019/g,"'");
-  var html=(document.body.innerHTML||"").toLowerCase();
   var pth=(location.pathname||"").toLowerCase();
   if(!reportedBusy){
-    var isBusy=
-      txt.indexOf("server under maintenance")!==-1||
-      txt.indexOf("currently under maintenance")!==-1||
-      txt.indexOf("switch server on dashboard")!==-1||
-      txt.indexOf("switch to another available server")!==-1||
-      txt.indexOf("please try with another server")!==-1||
-      txt.indexOf("try with another server")!==-1||
-      html.indexOf("server under maintenance")!==-1||
-      html.indexOf("currently under maintenance")!==-1;
+    // Visible text only (never innerHTML — our own script strings would self-match).
+    // Split needles so this script source cannot poison detection.
+    // Skip Nox CSS content:"please try with another…" (not in innerText as page copy).
+    var n1="server under"+" maintenance";
+    var n2="currently under"+" maintenance";
+    var n3="switch server on"+" dashboard";
+    var n4="switch to another available"+" server";
+    var isBusy=txt.indexOf(n1)!==-1||txt.indexOf(n2)!==-1||txt.indexOf(n3)!==-1||txt.indexOf(n4)!==-1;
     if(isBusy){
       reportedBusy=true;
       fetch("/__rcp_report_logged_out",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:"semrush_busy:server_under_maintenance"})})
