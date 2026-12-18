@@ -24,18 +24,20 @@ import (
 )
 
 const (
-	baseURL       = "https://app.seoshope.com"
-	loginURL      = "https://app.seoshope.com/login"
-	memberURL     = "https://app.seoshope.com/member"
-	semPageURL    = "https://app.seoshope.com/page/sem"
-	lockedLaunch  = "https://locked.seoshope.com/semrush/?acct="
-	statusURL     = "https://semnew.accesstool.in/sem_proxy.php"
-	toolHost      = "semnew.accesstool.in"
-	portalHost    = "seoshope.com"
-	userAgent     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-	httpWait      = 35 * time.Second
-	safeWebLimit  = 4900
-	maxSemAccounts = 6
+	baseURL         = "https://app.seoshope.com"
+	loginURL        = "https://app.seoshope.com/login"
+	memberURL       = "https://app.seoshope.com/member"
+	semPageURL      = "https://app.seoshope.com/page/sem"
+	lockedLaunch    = "https://locked.seoshope.com/semrush/?acct="
+	lockedAuditLaunch = "https://locked.seoshope.com/semaudit?acct="
+	statusURL       = "https://semnew.accesstool.in/sem_proxy.php"
+	toolHost        = "semnew.accesstool.in"
+	portalHost      = "seoshope.com"
+	userAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	httpWait        = 35 * time.Second
+	safeWebLimit    = 4900
+	maxSemAccounts  = 6
+	maxAuditAccounts = 5 // portal buttons: SEMrush Audit Server 1–5
 )
 
 var (
@@ -203,7 +205,18 @@ func AvailableAccts(ctx context.Context) ([]int, error) {
 
 // CaptureAcct launches locked.seoshope.com/semrush/?acct=N and returns sr_gate for the tool host.
 func CaptureAcct(ctx context.Context, portal []automation.Cookie, acct int) ([]automation.Cookie, error) {
-	if acct < 1 || acct > maxSemAccounts {
+	return captureLockedAcct(ctx, portal, acct, maxSemAccounts, lockedLaunch, "semrush")
+}
+
+// CaptureAuditAcct launches locked.seoshope.com/semaudit?acct=N (Site Audit servers 1–5)
+// and returns a per-account sr_gate. One cookie is NOT shared across audit accts —
+// same pattern as Semrush toolkit (sr_gate embeds the acct id).
+func CaptureAuditAcct(ctx context.Context, portal []automation.Cookie, acct int) ([]automation.Cookie, error) {
+	return captureLockedAcct(ctx, portal, acct, maxAuditAccounts, lockedAuditLaunch, "siteaudit")
+}
+
+func captureLockedAcct(ctx context.Context, portal []automation.Cookie, acct, maxAcct int, launchPrefix, kind string) ([]automation.Cookie, error) {
+	if acct < 1 || acct > maxAcct {
 		return nil, automation.ErrUpstream
 	}
 	if len(filterPortal(portal)) == 0 {
@@ -223,7 +236,7 @@ func CaptureAcct(ctx context.Context, portal []automation.Cookie, acct int) ([]a
 		return nil, automation.At(automation.ErrLoginPage, memberLanded)
 	}
 
-	launch := lockedLaunch + strconv.Itoa(acct)
+	launch := launchPrefix + strconv.Itoa(acct)
 	body, landed, err := get(ctx, client, launch, semPageURL)
 	if err != nil {
 		return nil, err
@@ -243,7 +256,7 @@ func CaptureAcct(ctx context.Context, portal []automation.Cookie, acct int) ([]a
 		return nil, automation.At(automation.ErrLoginPage, toolLanded)
 	}
 	cookies := exportTool(jar, record)
-	log.Printf("[automation] seoshope capture acct=%d page=%s cookies=%s", acct, automation.Where(toolLanded), automation.Names(cookies))
+	log.Printf("[automation] seoshope capture kind=%s acct=%d page=%s cookies=%s", kind, acct, automation.Where(toolLanded), automation.Names(cookies))
 	if len(cookies) == 0 {
 		return nil, automation.At(automation.ErrNoCookie, toolLanded)
 	}
@@ -616,7 +629,34 @@ func AcctFromPoolGroup(group string) int {
 	return n
 }
 
+// AuditPoolGroupForAcct tags Site Audit pool slots (separate from Semrush toolkit accts).
+func AuditPoolGroupForAcct(acct int) string {
+	return "seoshope_audit_" + strconv.Itoa(acct)
+}
+
+// AuditAcctFromPoolGroup parses seoshope_audit_N.
+func AuditAcctFromPoolGroup(group string) int {
+	group = strings.TrimSpace(strings.ToLower(group))
+	if !strings.HasPrefix(group, "seoshope_audit_") {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimPrefix(group, "seoshope_audit_"))
+	if n < 1 || n > maxAuditAccounts {
+		return 0
+	}
+	return n
+}
+
 // DefaultUpstream is the shared Semrush reverse-proxy host for all Seoshope accts.
 func DefaultUpstream() string {
 	return "https://" + toolHost
 }
+
+// DefaultAuditUpstream is the Site Audit reverse-proxy host (same accesstool gateway;
+// account separation is via per-acct sr_gate from /semaudit?acct=N).
+func DefaultAuditUpstream() string {
+	return "https://" + toolHost
+}
+
+// MaxAuditAccounts is the number of SEMrush Audit Server buttons on the portal.
+func MaxAuditAccounts() int { return maxAuditAccounts }

@@ -26,6 +26,26 @@ func TestPoolGroupAcct(t *testing.T) {
 	if AcctFromPoolGroup("other") != 0 {
 		t.Fatal("expected 0")
 	}
+	if AuditPoolGroupForAcct(2) != "seoshope_audit_2" {
+		t.Fatal(AuditPoolGroupForAcct(2))
+	}
+	if AuditAcctFromPoolGroup("seoshope_audit_5") != 5 {
+		t.Fatal(AuditAcctFromPoolGroup("seoshope_audit_5"))
+	}
+	if AuditAcctFromPoolGroup("seoshope_acct_1") != 0 {
+		t.Fatal("toolkit group must not parse as audit")
+	}
+}
+
+func TestCaptureAuditAcctNeedsPortal(t *testing.T) {
+	_, err := CaptureAuditAcct(context.Background(), nil, 1)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	_, err = CaptureAuditAcct(context.Background(), []automation.Cookie{{Name: "PHPSESSID", Value: "x"}}, 0)
+	if err == nil {
+		t.Fatal("expected bad acct error")
+	}
 }
 
 func TestAvailableAcctsFilterLogic(t *testing.T) {

@@ -712,7 +712,18 @@ func probeRecloudSlotRefresh(upstreamURL, cookieRaw, proxyRaw string) (healthy b
 			return http.ErrUseLastResponse
 		},
 	}
-	req, err := http.NewRequest(http.MethodGet, upURL+"/", nil)
+	probePath := "/"
+	hostLow := strings.ToLower(targetParsed.Host)
+	upLow := strings.ToLower(upURL)
+	if strings.HasPrefix(hostLow, "siteaudit") && strings.HasSuffix(hostLow, ".semrush.com.in") {
+		probePath = "/siteaudit/"
+	} else if strings.HasSuffix(strings.TrimRight(upLow, "/"), "/siteaudit") {
+		// Upstream already ends with /siteaudit — don't append another path segment.
+		probePath = "/"
+	} else if strings.Contains(hostLow, "accesstool.in") && strings.Contains(upLow, "siteaudit") {
+		probePath = "/siteaudit/"
+	}
+	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(upURL, "/")+probePath, nil)
 	if err != nil {
 		return false, "network", "Request error: " + err.Error(), ""
 	}

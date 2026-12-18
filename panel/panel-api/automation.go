@@ -287,9 +287,11 @@ func ensureAutomationTables(db *sql.DB) {
 	ensureAmzRecloudPoolJob(db)
 	ensureNoxtoolsJobs(db)
 	ensureNoxRecloudPoolJob(db)
+	ensureNoxSiteAuditRecloudPoolJob(db)
 	ensureAzadRecloudPoolLinks(db)
 	removeMarkhorFromRecloudPool(db)
 	ensureSeoshopeRecloudPoolJob(db)
+	ensureSeoshopeSiteAuditRecloudPoolJob(db) // after Seoshope credential/home seed
 	ensureRankytoolsJobs(db)
 	ensure5starseotoolsJobs(db)
 	ensureChatGPTAmzPremiumJob(db)
@@ -450,7 +452,7 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 // ensureNoxtoolsJobs seeds Azad-style jobs for the NoxTools credential:
 //   1) session/homepage — keeps Storage PHPSESSID warm (login when dead)
 //   2) Semrush 1 → nxsm1
-//   3) Site Audit 1 → nxaud1
+//   3) Site Audit 1–3 → nxaud1 / nxaud2 / nxaud3 (one-click recloud; share homepage cookie)
 // Credential must already exist (created in the panel UI). Jobs are idempotent.
 func ensureNoxtoolsJobs(db *sql.DB) {
 	if db == nil {
@@ -513,6 +515,8 @@ func ensureNoxtoolsJobs(db *sql.DB) {
 	}
 	ensureTool("NoxTools Semrush 1", "nxsm1")
 	ensureTool("NoxTools Site Audit 1", "nxaud1")
+	ensureTool("NoxTools Site Audit 2", "nxaud2")
+	ensureTool("NoxTools Site Audit 3", "nxaud3")
 }
 
 // ensureRankytoolsJobs seeds:
@@ -1147,7 +1151,14 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		site.Upstream = "https://" + strings.TrimSpace(recipe.PortalHost())
 	}
 	if job.Provider == "seoshope" && site.Kind == "recloud_pool" {
-		message, err := s.captureSeoshopeRecloudPool(ctx, job, portal, secrets, freshPortalLogin)
+		var message string
+		var err error
+		if isNoxSiteAuditRecloudPoolSite(site) || isNoxSiteAuditRecloudPoolJobName(job.Name) ||
+			strings.Contains(strings.ToLower(job.Name), "site audit") {
+			message, err = s.captureSeoshopeSiteAuditRecloudPool(ctx, job, portal, secrets, freshPortalLogin)
+		} else {
+			message, err = s.captureSeoshopeRecloudPool(ctx, job, portal, secrets, freshPortalLogin)
+		}
 		if err != nil {
 			s.failAutomation(job, err, secrets)
 			return
@@ -1157,6 +1168,17 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		return
 	}
 	if job.Provider == "noxtools" && site.Kind == "recloud_pool" {
+		if isNoxSiteAuditRecloudPoolSite(site) || isNoxSiteAuditRecloudPoolJobName(job.Name) {
+			ensureNoxSiteAuditRecloudPoolSlotsDB(s.db, job.ID, job.TargetWebsiteID)
+			message, err := s.captureNoxSiteAuditRecloudPool(ctx, job, portal, secrets, freshPortalLogin)
+			if err != nil {
+				s.failAutomation(job, err, secrets)
+				return
+			}
+			s.writeAutomationLog(job, "info", message, secrets)
+			s.finishAutomation(job, "ok", message)
+			return
+		}
 		ensureNoxRecloudPoolSlotsDB(s.db, job.ID, job.TargetWebsiteID)
 		if strings.TrimSpace(site.Upstream) == "" || !strings.Contains(strings.ToLower(site.Upstream), "semrush.com.in") {
 			site.Upstream = noxRecloudPoolUpstream
@@ -1540,7 +1562,399 @@ const (
 	noxRecloudPoolGroup    = "nox_semrush"
 	noxRecloudPoolUpstream = "https://1.semrush.com.in"
 	noxRecloudPoolLabel    = "Server 6"
+
+	noxSiteAuditRecloudPoolGroup    = "nox_siteaudit"
+	noxSiteAuditRecloudPoolUpstream = "https://siteaudit1.semrush.com.in"
+	noxSiteAuditRecloudPoolLabel    = "Nox Audit 1"
+	noxSiteAuditRecloudPoolSlug     = "saudrcp"
 )
+
+func siteAuditRecloudPoolWebsiteID(db *sql.DB) int {
+	if db == nil {
+		return 0
+	}
+	var wid int
+	if db.QueryRow(`SELECT id FROM websites
+		WHERE LOWER(COALESCE(kind,'')) = 'recloud_pool'
+		  AND (LOWER(TRIM(COALESCE(access_slug,''))) = ?
+		       OR LOWER(TRIM(COALESCE(domain,''))) LIKE ?)
+		ORDER BY id ASC LIMIT 1`, noxSiteAuditRecloudPoolSlug, "%"+noxSiteAuditRecloudPoolSlug+"%").Scan(&wid) == nil && wid > 0 {
+		return wid
+	}
+	return 0
+}
+
+func isNoxSiteAuditRecloudPoolSite(site automationSite) bool {
+	dom := strings.ToLower(strings.TrimSpace(site.Domain))
+	up := strings.ToLower(strings.TrimSpace(site.Upstream))
+	return strings.Contains(dom, noxSiteAuditRecloudPoolSlug) ||
+		strings.Contains(up, "siteaudit")
+}
+
+func isNoxSiteAuditRecloudPoolJobName(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	return strings.Contains(n, "site audit pool") || strings.Contains(n, "siteaudit pool")
+}
+
+// ensureNoxSiteAuditRecloudPoolJob seeds Nox Site Audit recloud pool (separate from Semrush toolkit pool).
+// Live Nox gateways: siteaudit1–3 only (siteaudit4+ 404).
+func ensureNoxSiteAuditRecloudPoolJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	wid := siteAuditRecloudPoolWebsiteID(db)
+	if wid <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='noxtools' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		return
+	}
+	var jobID int
+	_ = db.QueryRow(`SELECT id FROM automation_jobs
+		WHERE credential_id=? AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?
+		  AND (LOWER(TRIM(name)) LIKE '%site audit pool%' OR LOWER(TRIM(name)) LIKE '%siteaudit pool%')
+		ORDER BY id LIMIT 1`, credID, wid).Scan(&jobID)
+	if jobID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM automation_jobs
+			WHERE credential_id=? AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?
+			ORDER BY id LIMIT 1`, credID, wid).Scan(&jobID)
+	}
+	if jobID <= 0 {
+		interval := 20
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			"Nox Site Audit Pool", "noxtools", credID, wid, interval, next, now, now, "tool")
+		if err != nil {
+			log.Printf("[automation] nox siteaudit recloud pool job: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		jobID = int(id)
+		log.Printf("[automation] added Nox Site Audit Pool job #%d → website %d", jobID, wid)
+	} else {
+		_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, "Nox Site Audit Pool", jobID)
+	}
+	ensureNoxSiteAuditRecloudPoolSlotsDB(db, jobID, wid)
+}
+
+func ensureNoxSiteAuditRecloudPoolSlotsDB(db *sql.DB, jobID, websiteID int) {
+	if db == nil || jobID <= 0 || websiteID <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var sourceID int
+	_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, websiteID, noxSiteAuditRecloudPoolGroup).Scan(&sourceID)
+	if sourceID <= 0 {
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots
+			WHERE website_id=? AND lower(upstream_url) LIKE '%://siteaudit1.semrush.com.in%'
+			ORDER BY id ASC LIMIT 1`, websiteID).Scan(&sourceID)
+	}
+	if sourceID <= 0 {
+		res, err := db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',?,?,0,'healthy','',0,?,?)`,
+			websiteID, noxSiteAuditRecloudPoolLabel, noxSiteAuditRecloudPoolUpstream, jobID, noxSiteAuditRecloudPoolGroup, now, now)
+		if err != nil {
+			log.Printf("[automation] nox siteaudit pool source slot: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		sourceID = int(id)
+	} else {
+		_, _ = db.Exec(`UPDATE recloud_pool_slots
+			SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
+			WHERE id=?`, noxSiteAuditRecloudPoolLabel, noxSiteAuditRecloudPoolUpstream, jobID, noxSiteAuditRecloudPoolGroup, now, sourceID)
+	}
+
+	for _, f := range []struct {
+		label string
+		url   string
+	}{
+		{"Nox Audit 2", "https://siteaudit2.semrush.com.in"},
+		{"Nox Audit 3", "https://siteaudit3.semrush.com.in"},
+	} {
+		var fid int
+		_ = db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND lower(upstream_url)=? LIMIT 1`,
+			websiteID, strings.ToLower(f.url)).Scan(&fid)
+		if fid <= 0 {
+			_, err := db.Exec(`INSERT INTO recloud_pool_slots
+				(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+				VALUES (?,?,?,'','',0,'',?,'healthy','',0,?,?)`,
+				websiteID, f.label, f.url, sourceID, now, now)
+			if err != nil {
+				log.Printf("[automation] nox siteaudit pool follower %s: %v", f.label, err)
+				continue
+			}
+		} else {
+			_, _ = db.Exec(`UPDATE recloud_pool_slots
+				SET label=?, automation_job_id=0, pool_group='', pool_source_id=?, last_checked_at=?
+				WHERE id=?`, f.label, sourceID, now, fid)
+		}
+	}
+
+	// Do NOT copy Audit 1 cookie onto Audit 2/3 — Nox siteaudit hosts need their own
+	// launch/proxy_token; a shared token often lands as Semrush "unlogged" on other hosts.
+}
+
+// captureNoxSiteAuditRecloudPool captures each Audit N slot separately and only keeps
+// hosts that probe as logged-in (trial/member). Unlogged hosts go to cooldown.
+func (s *server) captureNoxSiteAuditRecloudPool(ctx context.Context, job automationJobRow, portal []cookieJSON, secrets []string, forceCapture bool) (string, error) {
+	ensureNoxSiteAuditRecloudPoolSlotsDB(s.db, job.ID, job.TargetWebsiteID)
+	rows, err := s.db.Query(`SELECT id, label, COALESCE(upstream_url,''), COALESCE(pool_source_id,0)
+		FROM recloud_pool_slots
+		WHERE website_id=? AND (automation_job_id=? OR pool_source_id IN (
+			SELECT id FROM recloud_pool_slots WHERE automation_job_id=? AND website_id=?
+		))
+		ORDER BY CASE WHEN automation_job_id=? THEN 0 ELSE 1 END, id ASC`,
+		job.TargetWebsiteID, job.ID, job.ID, job.TargetWebsiteID, job.ID)
+	if err != nil {
+		return "", errAutomationUpstream
+	}
+	type slotRow struct {
+		id       int
+		label    string
+		upstream string
+	}
+	var slots []slotRow
+	for rows.Next() {
+		var row slotRow
+		var srcID int
+		if rows.Scan(&row.id, &row.label, &row.upstream, &srcID) == nil {
+			slots = append(slots, row)
+		}
+	}
+	rows.Close()
+	if len(slots) == 0 {
+		return "", errAutomationUpstream
+	}
+
+	recipe := noxtools.Recipe{}
+	keptIDs := map[int]bool{}
+	updated := 0
+	parts := make([]string, 0, len(slots))
+	if !forceCapture {
+		for _, slot := range slots {
+			if s.tryKeepHealthyRecloudSlot(slot.id) {
+				keptIDs[slot.id] = true
+				updated++
+				parts = append(parts, strings.TrimSpace(slot.label)+"=kept")
+			}
+		}
+		if len(keptIDs) == len(slots) {
+			return "kept " + strconv.Itoa(updated) + " siteaudit slot cookie(s) [" + strings.Join(parts, ", ") + "]", nil
+		}
+	}
+
+	for _, slot := range slots {
+		if keptIDs[slot.id] {
+			continue
+		}
+		up := strings.TrimSpace(slot.upstream)
+		if up == "" {
+			continue
+		}
+		captureURL := strings.TrimRight(up, "/") + "/siteaudit/"
+		tool, cerr := recipe.Capture(ctx, portal, captureURL)
+		if cerr != nil {
+			s.markRecloudPoolSlotDown(slot.id, "Site Audit capture failed: "+automationPublicReason(cerr))
+			parts = append(parts, strings.TrimSpace(slot.label)+"=fail")
+			secrets = append(secrets, cookieValues(tool)...)
+			log.Printf("[automation] nox siteaudit job %d slot #%d (%s) capture failed: %v", job.ID, slot.id, slot.label, cerr)
+			continue
+		}
+		raw, jerr := cookiesToJSON(tool)
+		if jerr != nil || strings.TrimSpace(raw) == "" {
+			s.markRecloudPoolSlotDown(slot.id, "Site Audit empty cookie")
+			parts = append(parts, strings.TrimSpace(slot.label)+"=empty")
+			continue
+		}
+		ok, kind, reason := probeRecloudSlot(up, raw, "")
+		if !ok {
+			if kind == "upstream_logged_out" {
+				s.markRecloudPoolSlotCooldown(slot.id, "Site Audit unlogged / guest: "+reason)
+			} else {
+				s.markRecloudPoolSlotDown(slot.id, "Site Audit probe failed: "+reason)
+			}
+			parts = append(parts, strings.TrimSpace(slot.label)+"=unlogged")
+			secrets = append(secrets, raw)
+			log.Printf("[automation] nox siteaudit job %d slot #%d (%s) probe %s (%s)", job.ID, slot.id, slot.label, kind, reason)
+			continue
+		}
+		secrets = append(secrets, raw)
+		if s.writeRecloudPoolCookieForSlot(slot.id, raw) {
+			updated++
+			parts = append(parts, strings.TrimSpace(slot.label)+"=ok")
+			log.Printf("[automation] nox siteaudit job %d slot #%d (%s) updated", job.ID, slot.id, slot.label)
+		}
+	}
+	if updated == 0 {
+		return "", errAutomationNoCookie
+	}
+	return "updated " + strconv.Itoa(updated) + " siteaudit slot(s) [" + strings.Join(parts, ", ") + "]", nil
+}
+
+// ensureSeoshopeSiteAuditRecloudPoolJob seeds Seoshope Site Audit slots on saudrcp
+// (alongside Nox Audit 1–3). Uses the same Seoshope Home portal cookie as Semrush toolkit.
+func ensureSeoshopeSiteAuditRecloudPoolJob(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	wid := siteAuditRecloudPoolWebsiteID(db)
+	if wid <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var credID int
+	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='seoshope' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+		// Semrush pool ensure creates the credential; retry after that seed.
+		return
+	}
+	var jobID int
+	_ = db.QueryRow(`SELECT id FROM automation_jobs
+		WHERE credential_id=? AND COALESCE(job_kind,'tool')='tool' AND target_website_id=?
+		  AND (LOWER(TRIM(name)) LIKE '%site audit%' OR LOWER(TRIM(name)) LIKE '%siteaudit%')
+		ORDER BY id LIMIT 1`, credID, wid).Scan(&jobID)
+	if jobID <= 0 {
+		interval := 20
+		next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+		res, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
+			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?,?)`,
+			"Seoshope Site Audit Pool", "seoshope", credID, wid, interval, next, now, now, "tool")
+		if err != nil {
+			log.Printf("[automation] seoshope siteaudit recloud pool job: %v", err)
+			return
+		}
+		id, _ := res.LastInsertId()
+		jobID = int(id)
+		log.Printf("[automation] added Seoshope Site Audit Pool job #%d → website %d", jobID, wid)
+	} else {
+		_, _ = db.Exec(`UPDATE automation_jobs SET name=?, enabled=1, updated_at=? WHERE id=?`,
+			"Seoshope Site Audit Pool", now, jobID)
+	}
+	(&server{db: db}).ensureSeoshopeSiteAuditRecloudSlots(automationJobRow{ID: jobID, TargetWebsiteID: wid})
+}
+
+func (s *server) ensureSeoshopeSiteAuditRecloudSlots(job automationJobRow) {
+	wid := job.TargetWebsiteID
+	if wid <= 0 || s == nil || s.db == nil {
+		return
+	}
+	upstream := seoshope.DefaultAuditUpstream()
+	now := time.Now().UTC().Format(time.RFC3339)
+	for acct := 1; acct <= seoshope.MaxAuditAccounts(); acct++ {
+		group := seoshope.AuditPoolGroupForAcct(acct)
+		label := "SH Audit " + strconv.Itoa(acct)
+		var id int
+		_ = s.db.QueryRow(`SELECT id FROM recloud_pool_slots WHERE website_id=? AND pool_group=? LIMIT 1`, wid, group).Scan(&id)
+		if id > 0 {
+			_, _ = s.db.Exec(`UPDATE recloud_pool_slots
+				SET label=?, upstream_url=?, automation_job_id=?, pool_group=?, pool_source_id=0, last_checked_at=?
+				WHERE id=?`, label, upstream, job.ID, group, now, id)
+			continue
+		}
+		_, _ = s.db.Exec(`INSERT INTO recloud_pool_slots
+			(website_id, label, upstream_url, cookie, proxy, automation_job_id, pool_group, pool_source_id, status, last_error, active_users, last_checked_at, created_at)
+			VALUES (?,?,?,'','',?,?,0,'healthy','',0,?,?)`,
+			wid, label, upstream, job.ID, group, now, now)
+	}
+}
+
+// captureSeoshopeSiteAuditRecloudPool captures per-acct sr_gate via /semaudit?acct=N.
+// Homepage (session) portal cookie is shared — tool cookies are NOT shared across accts.
+func (s *server) captureSeoshopeSiteAuditRecloudPool(ctx context.Context, job automationJobRow, portal []cookieJSON, secrets []string, forceCapture bool) (string, error) {
+	s.ensureSeoshopeSiteAuditRecloudSlots(job)
+	rows, err := s.db.Query(`SELECT id, label, COALESCE(pool_group,'') FROM recloud_pool_slots
+		WHERE automation_job_id=? ORDER BY id ASC`, job.ID)
+	if err != nil {
+		return "", errAutomationUpstream
+	}
+	type slotRow struct {
+		id    int
+		label string
+		group string
+	}
+	var slots []slotRow
+	for rows.Next() {
+		var row slotRow
+		if rows.Scan(&row.id, &row.label, &row.group) == nil {
+			slots = append(slots, row)
+		}
+	}
+	rows.Close()
+	if len(slots) == 0 {
+		return "", errAutomationUpstream
+	}
+
+	keptIDs := map[int]bool{}
+	updated := 0
+	parts := make([]string, 0, len(slots))
+	if !forceCapture {
+		for _, slot := range slots {
+			acct := seoshope.AuditAcctFromPoolGroup(slot.group)
+			if acct == 0 {
+				continue
+			}
+			if s.tryKeepHealthyRecloudSlot(slot.id) {
+				keptIDs[slot.id] = true
+				updated++
+				parts = append(parts, "aud"+strconv.Itoa(acct)+"=kept")
+				log.Printf("[automation] seoshope siteaudit job %d slot #%d (%s) acct=%d cookie healthy — kept", job.ID, slot.id, slot.label, acct)
+			}
+		}
+		if len(keptIDs) == len(slots) {
+			return "kept " + strconv.Itoa(updated) + " seoshope siteaudit slot cookie(s) [" + strings.Join(parts, ", ") + "]", nil
+		}
+	}
+
+	for _, slot := range slots {
+		acct := seoshope.AuditAcctFromPoolGroup(slot.group)
+		if acct == 0 || keptIDs[slot.id] {
+			continue
+		}
+		tool, cerr := seoshope.CaptureAuditAcct(ctx, portal, acct)
+		if cerr != nil {
+			s.markRecloudPoolSlotDown(slot.id, "Seoshope Site Audit acct "+strconv.Itoa(acct)+" capture failed: "+automationPublicReason(cerr))
+			parts = append(parts, "aud"+strconv.Itoa(acct)+"=fail")
+			secrets = append(secrets, cookieValues(tool)...)
+			log.Printf("[automation] seoshope siteaudit job %d slot #%d acct=%d capture failed: %v", job.ID, slot.id, acct, cerr)
+			continue
+		}
+		raw, jerr := cookiesToJSON(tool)
+		if jerr != nil || strings.TrimSpace(raw) == "" {
+			s.markRecloudPoolSlotDown(slot.id, "Seoshope Site Audit acct "+strconv.Itoa(acct)+" empty cookie")
+			parts = append(parts, "aud"+strconv.Itoa(acct)+"=empty")
+			continue
+		}
+		// Prefer /siteaudit home for accesstool audit slots (toolkit uses /).
+		ok, kind, reason := probeRecloudSlot(strings.TrimRight(seoshope.DefaultAuditUpstream(), "/")+"/siteaudit", raw, "")
+		if !ok {
+			ok, kind, reason = probeRecloudSlot(seoshope.DefaultAuditUpstream(), raw, "")
+		}
+		if !ok {
+			if kind == "upstream_logged_out" {
+				s.markRecloudPoolSlotCooldown(slot.id, "Seoshope Site Audit unlogged: "+reason)
+			} else {
+				s.markRecloudPoolSlotDown(slot.id, "Seoshope Site Audit probe failed: "+reason)
+			}
+			parts = append(parts, "aud"+strconv.Itoa(acct)+"=unlogged")
+			secrets = append(secrets, raw)
+			continue
+		}
+		secrets = append(secrets, raw)
+		if s.writeRecloudPoolCookieForSlot(slot.id, raw) {
+			updated++
+			parts = append(parts, "aud"+strconv.Itoa(acct)+"=ok")
+			log.Printf("[automation] seoshope siteaudit job %d slot #%d (%s) acct=%d updated", job.ID, slot.id, slot.label, acct)
+		}
+	}
+	if updated == 0 {
+		return "", errAutomationNoCookie
+	}
+	return "updated " + strconv.Itoa(updated) + " seoshope siteaudit slot(s) [" + strings.Join(parts, ", ") + "]", nil
+}
 
 // ensureNoxRecloudPoolJob seeds Nox credential/jobs for the Semrush recloud pool.
 // One capture (1.semrush.com.in) updates the source; 2–4 pool_source from it (same proxy_token works cross-host).
