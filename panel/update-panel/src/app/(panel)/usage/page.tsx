@@ -75,7 +75,7 @@ export default function UsagePage() {
   )
   const [logsFor, setLogsFor] = useState<QuotaRow | null>(null)
   const isMobile = useIsMobile()
-  const limitedTools = (data?.tools ?? []).filter((tool) => Array.isArray(tool.limits) && tool.limits.length > 0)
+  const limitedTools = (data?.tools ?? []).filter((tool) => Array.isArray(tool.limits) && tool.limits.some((item) => item.key !== "per_min_limit"))
 
   const rows: QuotaRow[] = (data?.quota.items ?? []).map((item) => ({
     id: `${item.user.username}-${item.user.website_id}`,

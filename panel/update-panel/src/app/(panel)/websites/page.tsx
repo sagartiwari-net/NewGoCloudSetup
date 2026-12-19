@@ -39,6 +39,7 @@ import {
 } from "@/lib/api/client"
 import type { Tool, Website } from "@/lib/api/types"
 import { formatLimit, formatReset, limitHint } from "@/lib/format"
+import { catalogLimits, perMinuteLabel, toolUsesPerMinute } from "@/lib/tool-limits"
 import { useListPage } from "@/lib/page-size"
 import { runMutation } from "@/lib/mutate"
 
@@ -151,7 +152,7 @@ export default function WebsitesPage() {
       header: "Default limits",
       cell: (row) => {
         const tool = data?.tools.find((item) => item.id === row.tool_id)
-        const toolLimits = Array.isArray(tool?.limits) ? tool.limits : []
+        const toolLimits = catalogLimits(tool?.limits)
         if (toolLimits.length === 0) return "None"
         return toolLimits
           .map((definition) => `${definition.label} ${formatLimit(row.default_limits[definition.key] ?? -1)}`)
@@ -342,18 +343,19 @@ function SiteSettingsForm({
   onDone: () => Promise<void>
 }) {
   const tool = tools.find((item) => item.id === website.tool_id)
-  const limits = Array.isArray(tool?.limits) ? tool.limits : []
+  const limits = catalogLimits(tool?.limits)
+  const showPerMinute = toolUsesPerMinute(tool?.name) || toolUsesPerMinute(website.name)
   const [minutes, setMinutes] = useState(String(website.session_duration || 30))
   const [defaults, setDefaults] = useState<Record<string, number>>(() => {
     const next: Record<string, number> = {}
     for (const definition of limits) next[definition.key] = website.default_limits[definition.key] ?? -1
-    next.per_min_limit = website.default_limits.per_min_limit ?? -1
+    if (showPerMinute) next.per_min_limit = website.default_limits.per_min_limit ?? -1
     return next
   })
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
   const isSemrushSite = website.name.toLowerCase().includes("semrush") && !website.name.toLowerCase().includes("recloud")
-  const isAhrefsSite = website.name.toLowerCase().includes("ahrefs")
+  const isAhrefsSite = (tool?.name ?? website.name).toLowerCase().includes("ahrefs")
   const [autoLoginSlots, setAutoLoginSlots] = useState("1")
 
   useEffect(() => {
@@ -371,7 +373,7 @@ function SiteSettingsForm({
       return
     }
     const perMin = Number(defaults.per_min_limit ?? -1)
-    if (!Number.isInteger(perMin) || perMin < -1) {
+    if (showPerMinute && (!Number.isInteger(perMin) || perMin < -1)) {
       setError("Per-minute limit must be -1 (unlimited), 0 (block), or a positive number")
       return
     }
@@ -382,7 +384,7 @@ function SiteSettingsForm({
         await saveWebsiteSettings({
           id: website.id,
           session_duration: sessionDuration,
-          default_limits: { ...defaults, per_min_limit: perMin },
+          default_limits: showPerMinute ? { ...defaults, per_min_limit: perMin } : defaults,
         })
         if (isSemrushSite) {
           await saveSemrushOfficialConfig(website.id, Number(autoLoginSlots))
@@ -424,8 +426,9 @@ function SiteSettingsForm({
             <FieldDescription>How many email/password Pool Accounts stay logged in simultaneously for this website.</FieldDescription>
           </Field>
         )}
+        {showPerMinute ? (
         <Field>
-          <FieldLabel htmlFor="reseller-per-min">{isAhrefsSite ? "Credits per minute" : "Searches per minute"}</FieldLabel>
+          <FieldLabel htmlFor="reseller-per-min">{perMinuteLabel(tool?.name ?? website.name)}</FieldLabel>
           <Input
             id="reseller-per-min"
             type="number"
@@ -441,6 +444,7 @@ function SiteSettingsForm({
               : "Rate limit shown as \"Per min\" on the tool. -1 unlimited, 0 blocks, positive number is the cap."}
           </FieldDescription>
         </Field>
+        ) : null}
         {limits.length === 0 ? (
           <Field>
             <FieldLabel>Default limits</FieldLabel>
@@ -553,6 +557,8 @@ function WebsiteForm({
   const [secretReady, setSecretReady] = useState(!website)
   const watchedToolId = form.watch("tool_id")
   const selectedTool = tools.find((tool) => String(tool.id) === watchedToolId)
+  const selectedLimits = catalogLimits(selectedTool?.limits)
+  const showPerMinute = toolUsesPerMinute(selectedTool?.name)
   const [defaults, setDefaults] = useState<Record<string, number>>(() => ({
     ...(website?.default_limits ?? {}),
     per_min_limit: website?.default_limits?.per_min_limit ?? -1,
@@ -582,13 +588,13 @@ function WebsiteForm({
   useEffect(() => {
     setDefaults((current) => {
       const next = { ...current }
-      for (const definition of selectedTool?.limits ?? []) {
+      for (const definition of catalogLimits(selectedTool?.limits)) {
         if (next[definition.key] === undefined) next[definition.key] = website?.default_limits[definition.key] ?? -1
       }
-      if (next.per_min_limit === undefined) next.per_min_limit = website?.default_limits?.per_min_limit ?? -1
+      if (showPerMinute && next.per_min_limit === undefined) next.per_min_limit = website?.default_limits?.per_min_limit ?? -1
       return next
     })
-  }, [selectedTool, website])
+  }, [selectedTool, showPerMinute, website])
 
   const errors = form.formState.errors
   const isSemrushEdit = Boolean(website && website.name.toLowerCase().includes("semrush") && !website.name.toLowerCase().includes("recloud"))
@@ -604,7 +610,7 @@ function WebsiteForm({
   async function onSubmit(values: WebsiteValues) {
     if (website && !secretReady) return
     const perMin = Number(defaults.per_min_limit ?? -1)
-    if (!Number.isInteger(perMin) || perMin < -1) {
+    if (showPerMinute && (!Number.isInteger(perMin) || perMin < -1)) {
       toast.error("Per-minute limit must be -1 (unlimited), 0 (block), or a positive number")
       return
     }
@@ -620,9 +626,9 @@ function WebsiteForm({
           session_duration: website ? values.session_duration : 30,
           default_limits: {
             ...Object.fromEntries(
-              (selectedTool?.limits ?? []).map((definition) => [definition.key, defaults[definition.key] ?? -1]),
+              selectedLimits.map((definition) => [definition.key, defaults[definition.key] ?? -1]),
             ),
-            per_min_limit: perMin,
+            ...(showPerMinute ? { per_min_limit: perMin } : {}),
           },
           session_security_enabled: values.session_security_enabled,
         })
@@ -715,8 +721,9 @@ function WebsiteForm({
             <FieldDescription>How many email/password Pool Accounts stay logged in simultaneously for this website.</FieldDescription>
           </Field>
         )}
+        {showPerMinute ? (
         <Field>
-          <FieldLabel htmlFor="per_min_limit">Searches per minute</FieldLabel>
+          <FieldLabel htmlFor="per_min_limit">{perMinuteLabel(selectedTool?.name)}</FieldLabel>
           <Input
             id="per_min_limit"
             type="number"
@@ -727,16 +734,19 @@ function WebsiteForm({
             }
           />
           <FieldDescription>
-            Rate limit shown as &quot;Per min&quot; on the tool. -1 unlimited, 0 blocks, positive number is the cap.
+            {(selectedTool?.name ?? "").toLowerCase().includes("ahrefs")
+              ? "Most credits one user can spend in any 60 seconds. -1 unlimited, 0 blocks."
+              : "Rate limit shown as \"Per min\" on the tool. -1 unlimited, 0 blocks, positive number is the cap."}
           </FieldDescription>
         </Field>
-        {(selectedTool?.limits.length ?? 0) === 0 ? (
+        ) : null}
+        {selectedLimits.length === 0 ? (
           <Field>
             <FieldLabel>Default limits</FieldLabel>
             <FieldDescription>This tool has no limits.</FieldDescription>
           </Field>
         ) : (
-          selectedTool?.limits.map((definition) => (
+          selectedLimits.map((definition) => (
             <Field key={definition.key}>
               <FieldLabel htmlFor={`default-${definition.key}`}>
                 {definition.label} · {formatReset(definition.reset_days)}

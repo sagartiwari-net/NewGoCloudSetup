@@ -236,6 +236,8 @@ func (s *server) saveWebsite(w http.ResponseWriter, r *http.Request) {
 		}
 		limits[key] = limit
 	}
+	toolName, catalog := toolLimitsByID(s.db, body.ToolID)
+	limits = pruneWebsiteLimits(toolName, catalog, limits)
 	raw, _ := json.Marshal(limits)
 	sec := 0
 	if body.SessionSecurityEnabled {
@@ -293,12 +295,18 @@ func (s *server) saveWebsiteSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "Website not found")
 		return
 	}
-	allowed := map[string]bool{
-		// Pool/recloud rate-limit key (not a tool meter definition).
-		"per_min_limit": true,
+	toolName, _ := websiteToolLimits(s.db, body.ID)
+	catalog := parseLimitDefs([]byte(limitsRaw))
+	allowed := map[string]bool{}
+	defs := catalog
+	if knownCatalogTool(toolName) {
+		defs = rewriteCatalog(toolName, catalog)
 	}
-	for _, def := range parseLimitDefs([]byte(limitsRaw)) {
+	for _, def := range defs {
 		allowed[def.Key] = true
+	}
+	if toolUsesPerMinute(toolName) {
+		allowed["per_min_limit"] = true
 	}
 	current := map[string]int{}
 	_ = json.Unmarshal([]byte(currentRaw), &current)
@@ -311,6 +319,7 @@ func (s *server) saveWebsiteSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		current[key] = limit
 	}
+	current = pruneWebsiteLimits(toolName, catalog, current)
 	raw, _ := json.Marshal(current)
 	if _, err := s.db.Exec(`UPDATE websites SET session_duration=?, default_limits_json=? WHERE id=?`, body.SessionDuration, string(raw), body.ID); err != nil {
 		writeErr(w, 500, err.Error())

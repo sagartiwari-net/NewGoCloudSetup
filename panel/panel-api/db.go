@@ -118,6 +118,7 @@ func openDB(path string) *sql.DB {
 	ensureAccountPoolTable(db, false)
 	ensureRecloudPoolTable(db, false)
 	ensureSemrushOfficialPoolTable(db, false)
+	ensureCatalogLimits(db)
 	return db
 }
 
@@ -183,6 +184,7 @@ func openMySQL() *sql.DB {
 	ensureAccountPoolTable(db, true)
 	ensureRecloudPoolTable(db, true)
 	ensureSemrushOfficialPoolTable(db, true)
+	ensureCatalogLimits(db)
 	return db
 }
 

@@ -719,11 +719,15 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		Label string
 		Days  int
 	}{}
-	var limitsRaw string
-	_ = tx.QueryRow(`SELECT t.limits_json FROM websites w JOIN tools t ON t.id=w.tool_id WHERE w.id=?`, body.Website).Scan(&limitsRaw)
-	var defs []limitDef
-	_ = json.Unmarshal([]byte(limitsRaw), &defs)
+	var toolName, limitsRaw string
+	_ = tx.QueryRow(`SELECT t.name, t.limits_json FROM websites w JOIN tools t ON t.id=w.tool_id WHERE w.id=?`, body.Website).Scan(&toolName, &limitsRaw)
+	defs := parseLimitDefs([]byte(limitsRaw))
+	if knownCatalogTool(toolName) {
+		defs = rewriteCatalog(toolName, defs)
+	}
+	allowedMeter := map[string]bool{}
 	for _, def := range defs {
+		allowedMeter[def.Key] = true
 		labels[def.Key] = struct {
 			Label string
 			Days  int
@@ -748,14 +752,24 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		body.Website, username)
 	_, _ = tx.Exec(`DELETE FROM panel_users WHERE website_id=? AND username=? AND id<>?`,
 		body.Website, username, userID)
-	labels["per_min_limit"] = struct {
-		Label string
-		Days  int
-	}{"Per minute", 1}
-	if _, ok := defaults["per_min_limit"]; !ok {
-		defaults["per_min_limit"] = -1
+	if toolUsesPerMinute(toolName) {
+		allowedMeter["per_min_limit"] = true
+		labels["per_min_limit"] = struct {
+			Label string
+			Days  int
+		}{"Per minute", 1}
+		if _, ok := defaults["per_min_limit"]; !ok {
+			defaults["per_min_limit"] = -1
+		}
 	}
 	for _, meter := range body.Meters {
+		if knownCatalogTool(toolName) || toolUsesPerMinute(toolName) {
+			if !allowedMeter[meter.Key] {
+				continue
+			}
+		} else if meter.Key == "per_min_limit" {
+			continue
+		}
 		meta := labels[meter.Key]
 		if meta.Label == "" {
 			meta.Label = meter.Key
@@ -1511,7 +1525,7 @@ func (s *server) listResellers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type resellerRow struct {
-		id, barEnabled  int
+		id, barEnabled   int
 		username, status string
 	}
 	found := []resellerRow{}

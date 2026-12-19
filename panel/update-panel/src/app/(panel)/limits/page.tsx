@@ -36,6 +36,7 @@ import {
 } from "@/lib/api/client"
 import type { PanelUser, Tool, Website } from "@/lib/api/types"
 import { formatLimit, formatMeterList, formatReset, limitHint } from "@/lib/format"
+import { catalogLimits, toolUsesPerMinute } from "@/lib/tool-limits"
 import { useListPage } from "@/lib/page-size"
 import { runMutation } from "@/lib/mutate"
 
@@ -82,7 +83,7 @@ export default function LimitsPage() {
   const [pendingDelete, setPendingDelete] = useState<PanelUser | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const limitedTools = (data?.tools ?? []).filter((tool) => Array.isArray(tool.limits) && tool.limits.length > 0)
+  const limitedTools = (data?.tools ?? []).filter((tool) => catalogLimits(tool.limits).length > 0 || toolUsesPerMinute(tool.name))
   const limitedWebsites = (data?.websites ?? []).filter((website) =>
     limitedTools.some((tool) => tool.id === website.tool_id),
   )
@@ -307,10 +308,9 @@ function UserForm({
     return initial
   })
 
-  // "Ahrefs with cache" also has a per-minute cap, which is a website default and not one of the tool's meters.
   function limitDefs(of: (typeof tools)[number] | undefined) {
-    const defs = Array.isArray(of?.limits) ? of.limits : []
-    return of?.name === "Ahrefs with cache" ? [...defs, { key: "per_min_limit", label: "Per minute", reset_days: 0 }] : defs
+    const defs = catalogLimits(of?.limits)
+    return toolUsesPerMinute(of?.name) ? [...defs, { key: "per_min_limit", label: "Per minute", reset_days: 0 }] : defs
   }
 
   function limitsFor(nextWebsiteId: string) {
@@ -328,7 +328,7 @@ function UserForm({
 
   async function onSubmit(values: FormValues) {
     const chosen = tools.find((row) => row.id === websites.find((site) => String(site.id) === values.website_id)?.tool_id)
-    if (!chosen || chosen.limits.length === 0) return
+    if (!chosen || (catalogLimits(chosen.limits).length === 0 && !toolUsesPerMinute(chosen.name))) return
     const chosenWebsite = websites.find((site) => String(site.id) === values.website_id)
     const meters = limitDefs(chosen).map((definition) => ({
       key: definition.key,
