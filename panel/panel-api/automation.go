@@ -2340,8 +2340,7 @@ func ensureMughalRecloudPoolSlots(db *sql.DB, websiteID int) {
 }
 
 // ensureSeoshopeRecloudPoolJob seeds Seoshope credential + Home/session + Semrush pool tool job.
-// Username/password default to sanatanvaani when creating a new credential; existing rows keep username
-// but get the password filled when still empty.
+// An existing Seoshope credential is left as the operator saved it.
 func ensureSeoshopeRecloudPoolJob(db *sql.DB) {
 	if db == nil {
 		return
@@ -2352,29 +2351,18 @@ func ensureSeoshopeRecloudPoolJob(db *sql.DB) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	ensureMughalRecloudPoolSlots(db, wid)
-	const seoshopeUser = "sanatanvaani"
-	const seoshopePass = "sanatanvaani"
-	enc, encErr := encryptAutomation(seoshopePass)
-	if encErr != nil {
-		log.Printf("[automation] seoshope encrypt: %v", encErr)
-		enc = ""
-	}
 	var credID int
 	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='seoshope' ORDER BY id LIMIT 1`).
 		Scan(&credID) != nil || credID <= 0 {
 		res, err := db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at)
-			VALUES (?,?,?,?,?,?)`, "Seoshope Main", "seoshope", seoshopeUser, enc, now, now)
+			VALUES (?,?,?,?,?,?)`, "Seoshope Main", "seoshope", "", "", now, now)
 		if err != nil {
 			log.Printf("[automation] seoshope recloud pool credential: %v", err)
 			return
 		}
 		id, _ := res.LastInsertId()
 		credID = int(id)
-		log.Printf("[automation] added Seoshope credential #%d user=%s", credID, seoshopeUser)
-	} else if enc != "" {
-		// Keep Seoshope Main on the known portal login (cookie-first still prefers Storage when valid).
-		_, _ = db.Exec(`UPDATE automation_credentials SET name=?, username=?, password_enc=?, updated_at=? WHERE id=?`,
-			"Seoshope Main", seoshopeUser, enc, now, credID)
+		log.Printf("[automation] added Seoshope credential #%d", credID)
 	}
 
 	ensureSeoshopeJob := func(name, kind string, targetWid int) int {
