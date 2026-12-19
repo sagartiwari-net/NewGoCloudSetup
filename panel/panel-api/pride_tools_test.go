@@ -1,0 +1,52 @@
+package main
+
+import "testing"
+
+func TestEnsurePrideSeoToolsToolsAddsOwnWebsites(t *testing.T) {
+	s, _ := openAutomationTestDB(t)
+	if _, err := s.db.Exec(`INSERT INTO operators (username, password_hash, role, status) VALUES ('Tanveer', 'x', 'reseller', 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	tools := []string{"AnswerThePublic", "Canva", "ChatGPT", "Envato", "Grammarly", "Helium 10", "Jasper", "Jungle Scout", "Leonardo", "Placeit", "QuillBot", "SellerAmp", "SeoSite Checkup", "Similarweb", "SpyFu", "Storybase", "WriteHuman", "Zik Analytics"}
+	for _, name := range tools {
+		var id int
+		if s.db.QueryRow(`SELECT id FROM tools WHERE name=?`, name).Scan(&id) == nil && id > 0 {
+			continue
+		}
+		if _, err := s.db.Exec(`INSERT INTO tools (name, category, limits_json) VALUES (?, 'seo', '[]')`, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ensurePrideSeoToolsTools(s.db)
+	ensurePrideSeoToolsTools(s.db)
+
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM websites WHERE domain LIKE '%.prideseotools.com' AND domain NOT IN ('refs.prideseotools.com','neref.prideseotools.com','smrspro.prideseotools.com')`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 18 {
+		t.Fatalf("websites = %d", n)
+	}
+	var product string
+	if err := s.db.QueryRow(`SELECT p.product_ids_json FROM products p JOIN websites w ON w.id=p.website_id WHERE w.domain='cgpt.prideseotools.com'`).Scan(&product); err != nil {
+		t.Fatal(err)
+	}
+	if product != `["5"]` {
+		t.Fatalf("chatgpt product = %s", product)
+	}
+	var accounts int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM accounts a JOIN websites w ON w.id=a.website_id WHERE w.domain='cnva.prideseotools.com'`).Scan(&accounts); err != nil {
+		t.Fatal(err)
+	}
+	if accounts != 0 {
+		t.Fatalf("copied accounts = %d", accounts)
+	}
+	var assigned int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM operator_websites ow JOIN operators o ON o.id=ow.operator_id JOIN websites w ON w.id=ow.website_id WHERE o.username='Tanveer' AND w.domain LIKE '%.prideseotools.com' AND w.domain NOT IN ('refs.prideseotools.com','neref.prideseotools.com','smrspro.prideseotools.com')`).Scan(&assigned); err != nil {
+		t.Fatal(err)
+	}
+	if assigned != 18 {
+		t.Fatalf("Tanveer assignments = %d", assigned)
+	}
+}

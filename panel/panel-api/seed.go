@@ -543,6 +543,93 @@ func ensurePrideSeoToolsSmrsPro(db *sql.DB) {
 	}
 }
 
+// PrideSeoTools (Tanveer) one-click tools share the owner process and port.
+// Each host gets its own website, product id, and later its own mapped cookie.
+// Existing product mapping is left alone.
+func ensurePrideSeoToolsTools(db *sql.DB) {
+	type site struct {
+		tool, name, domain, owner, slug, secret, product string
+	}
+	sites := []site{
+		{"AnswerThePublic", "Tanveer AnswerThePublic", "nswr.prideseotools.com", "nswr.upays.in", "pdnswr", "secret_nswr_prideseotools_com", `["2"]`},
+		{"Canva", "Tanveer Canva", "cnva.prideseotools.com", "cnva.upays.in", "pdcnva", "secret_cnva_prideseotools_com", `["4"]`},
+		{"ChatGPT", "Tanveer ChatGPT", "cgpt.prideseotools.com", "cgpt.upays.in", "pdcgpt", "secret_cgpt_prideseotools_com", `["5"]`},
+		{"Envato", "Tanveer Envato", "envt.prideseotools.com", "envt.upays.in", "pdenvt", "secret_envt_prideseotools_com", `["14"]`},
+		{"Grammarly", "Tanveer Grammarly", "grmm.prideseotools.com", "grmm.upays.in", "pdgrmm", "secret_grmm_prideseotools_com", `["21"]`},
+		{"Helium 10", "Tanveer Helium 10", "hhlm.prideseotools.com", "hhlm.upays.in", "pdhhlm", "secret_hhlm_prideseotools_com", `["22"]`},
+		{"Jasper", "Tanveer Jasper", "jspr.prideseotools.com", "jspr.upays.in", "pdjspr", "secret_jspr_prideseotools_com", `["25"]`},
+		{"Jungle Scout", "Tanveer Jungle Scout", "jngl.prideseotools.com", "jngl.upays.in", "pdjngl", "secret_jngl_prideseotools_com", `["27"]`},
+		{"Leonardo", "Tanveer Leonardo", "lnrd.prideseotools.com", "lnrd.upays.in", "pdlnrd", "secret_lnrd_prideseotools_com", `["28"]`},
+		{"Placeit", "Tanveer Placeit", "plct.prideseotools.com", "plct.upays.in", "pdplct", "secret_plct_prideseotools_com", `["35"]`},
+		{"QuillBot", "Tanveer QuillBot", "qllb.prideseotools.com", "qllb.upays.in", "pdqllb", "secret_qllb_prideseotools_com", `["38"]`},
+		{"SellerAmp", "Tanveer SellerAmp", "sllr.prideseotools.com", "sllr.upays.in", "pdsllr", "secret_sllr_prideseotools_com", `["44"]`},
+		{"SeoSite Checkup", "Tanveer SEO Site Checkup", "sstc.prideseotools.com", "sstc.upays.in", "pdsstc", "secret_sstc_prideseotools_com", `["46"]`},
+		{"Similarweb", "Tanveer Similarweb", "smlr.prideseotools.com", "smlr.upays.in", "pdsmlr", "secret_smlr_prideseotools_com", `["50"]`},
+		{"SpyFu", "Tanveer SpyFu", "spyf.prideseotools.com", "spyf.upays.in", "pdspyf", "secret_spyf_prideseotools_com", `["53"]`},
+		{"Storybase", "Tanveer Storybase", "stry.prideseotools.com", "stry.upays.in", "pdstry", "secret_stry_prideseotools_com", `["54"]`},
+		{"WriteHuman", "Tanveer WriteHuman", "wrth.prideseotools.com", "wrth.upays.in", "pdwrth", "secret_wrth_prideseotools_com", `["60"]`},
+		{"Zik Analytics", "Tanveer Zik Analytics", "zknl.prideseotools.com", "zknl.upays.in", "pdzknl", "secret_zknl_prideseotools_com", `["61"]`},
+	}
+	var opID int64
+	if db.QueryRow(`SELECT id FROM operators WHERE username=?`, "Tanveer").Scan(&opID) != nil || opID <= 0 {
+		log.Printf("PrideSeoTools tools: reseller Tanveer missing")
+		return
+	}
+	var destIDs []int
+	rows, err := db.Query(`SELECT id FROM telegram_destinations WHERE reseller_id=? AND enabled=1`, opID)
+	if err == nil {
+		for rows.Next() {
+			var id int
+			if rows.Scan(&id) == nil {
+				destIDs = append(destIDs, id)
+			}
+		}
+		rows.Close()
+	}
+	for _, site := range sites {
+		var toolID int64
+		if db.QueryRow(`SELECT id FROM tools WHERE name=?`, site.tool).Scan(&toolID) != nil || toolID <= 0 {
+			log.Printf("PrideSeoTools %s: tool row missing", site.tool)
+			continue
+		}
+		limits := "{}"
+		sessionMinutes := 30
+		_ = db.QueryRow(`SELECT COALESCE(default_limits_json, '{}'), COALESCE(session_duration, 30) FROM websites WHERE lower(trim(domain))=lower(trim(?))`, site.owner).Scan(&limits, &sessionMinutes)
+		if strings.TrimSpace(limits) == "" {
+			limits = "{}"
+		}
+		if sessionMinutes < 1 {
+			sessionMinutes = 30
+		}
+		var websiteID int64
+		err := db.QueryRow(`SELECT id FROM websites WHERE lower(trim(domain))=lower(trim(?))`, site.domain).Scan(&websiteID)
+		if err != nil {
+			var taken int
+			if db.QueryRow(`SELECT id FROM websites WHERE lower(access_slug)=?`, site.slug).Scan(&taken) == nil {
+				log.Printf("PrideSeoTools %s: button name %s already used by website %d", site.tool, site.slug, taken)
+				continue
+			}
+			res, insErr := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+				VALUES (?,?,?,?,?,?,1,?)`, toolID, site.name, site.domain, site.secret, sessionMinutes, limits, site.slug)
+			if insErr != nil {
+				log.Printf("PrideSeoTools website %s: %v", site.domain, insErr)
+				continue
+			}
+			websiteID, _ = res.LastInsertId()
+			log.Printf("added %s website %d at %s", site.name, websiteID, site.domain)
+		}
+		var productID int64
+		if db.QueryRow(`SELECT id FROM products WHERE website_id=? ORDER BY id LIMIT 1`, websiteID).Scan(&productID) != nil || productID <= 0 {
+			_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, site.name, site.product)
+		}
+		_, _ = db.Exec(`INSERT OR IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
+		_, _ = db.Exec(`INSERT IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
+		if len(destIDs) > 0 {
+			attachRoute(db, int(websiteID), destIDs)
+		}
+	}
+}
+
 // PrideSeoTools (Tanveer) Ahrefs shares the Ahrefs process. Button name pdrefs.
 func ensurePrideSeoToolsAhrefs(db *sql.DB) {
 	const domain = "refs.prideseotools.com"

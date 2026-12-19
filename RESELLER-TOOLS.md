@@ -24,7 +24,7 @@ Ek tool = ek port. Reseller ka host usi port pe reverse-proxy hota hai; panel me
 | **A. Friend wildcard / one vhost** | Poora domain `*.friend.com` isi box pe (SeoGroupBuy) | `deploy/nginx-seogbtools.server.conf` + `deploy/nginx-host-port.map.conf` + SQL |
 | **B. Per-host aaPanel site** | Har subdomain alag site (ToolWaly, T4, AmzPremium) | DNS A → IP, aaPanel Static site → `127.0.0.1:<port>`, SSL LE |
 | **C. Panel seed (auto)** | Panel API start pe rows ensure | `panel/panel-api/seed.go` (`ensureToolWalySites`, `ensureSeoGroupBuyExtraSites`, `ensureAmzPremiumSoftwareSites`, `ensureAmzPremiumExtraSellerAmp`, `ensureT4ToolzAhrefs`) |
-| **D. One-shot SQL** | Pehli baar / seed se pehle live DB | `deploy/add-seogbtools-reseller.sql`, `deploy/add-seogbtools-extra-smrs-cgpt.sql`, `deploy/add-amzpremiumsoftware-reseller.sql`, `deploy/add-amzpremium-extra-selleramp.sql`, `deploy/add-prideseotools-ahrefs.sql`, `deploy/add-prideseotools-smrspro.sql` |
+| **D. One-shot SQL** | Pehli baar / seed se pehle live DB | `deploy/add-seogbtools-reseller.sql`, `deploy/add-seogbtools-extra-smrs-cgpt.sql`, `deploy/add-amzpremiumsoftware-reseller.sql`, `deploy/add-amzpremium-extra-selleramp.sql`, `deploy/add-prideseotools-ahrefs.sql`, `deploy/add-prideseotools-smrspro.sql`, `deploy/add-prideseotools-tools.sql` |
 
 Nginx map (host → port) hamesha update: `deploy/nginx-host-port.map.conf` → server pe copy → `nginx -t && nginx -s reload`.
 
@@ -237,6 +237,28 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Tanveer Ahrefs | `https://refs.prideseotools.com` | `pdrefs` | 5291 | Ahrefs / `refs.upays.in` |
 | Tanveer Ahrefs with cache | `https://neref.prideseotools.com` | `pdneref` | 5391 | `AHREFS-CACHE.md` |
 | Tanveer Semrush Pro | `https://smrspro.prideseotools.com` | `pdsmrspro` | 5341 | Semrush Pro / `smrspro.upays.in` (`auto_pool`) |
+| Tanveer AnswerThePublic | `https://nswr.prideseotools.com` | `pdnswr` | 4931 | `nswr.upays.in` · product `2` |
+| Tanveer Canva | `https://cnva.prideseotools.com` | `pdcnva` | 4501 | `cnva.upays.in` · product `4` |
+| Tanveer ChatGPT | `https://cgpt.prideseotools.com` | `pdcgpt` | 5151 | `cgpt.upays.in` · product `5` |
+| Tanveer Envato | `https://envt.prideseotools.com` | `pdenvt` | 5261 | `envt.upays.in` · product `14` |
+| Tanveer Grammarly | `https://grmm.prideseotools.com` | `pdgrmm` | 4911 | `grmm.upays.in` · product `21` |
+| Tanveer Helium 10 | `https://hhlm.prideseotools.com` | `pdhhlm` | 5201 | `hhlm.upays.in` · product `22` |
+| Tanveer Jasper | `https://jspr.prideseotools.com` | `pdjspr` | 4511 | `jspr.upays.in` · product `25` |
+| Tanveer Jungle Scout | `https://jngl.prideseotools.com` | `pdjngl` | 5211 | `jngl.upays.in` · product `27` |
+| Tanveer Leonardo | `https://lnrd.prideseotools.com` | `pdlnrd` | 4601 | `lnrd.upays.in` · product `28` |
+| Tanveer Placeit | `https://plct.prideseotools.com` | `pdplct` | 4611 | `plct.upays.in` · product `35` |
+| Tanveer QuillBot | `https://qllb.prideseotools.com` | `pdqllb` | 5311 | `qllb.upays.in` · product `38` |
+| Tanveer SellerAmp | `https://sllr.prideseotools.com` | `pdsllr` | 5161 | `sllr.upays.in` · product `44` |
+| Tanveer SEO Site Checkup | `https://sstc.prideseotools.com` | `pdsstc` | 4661 | `sstc.upays.in` · product `46` |
+| Tanveer Similarweb | `https://smlr.prideseotools.com` | `pdsmlr` | 5071 | `smlr.upays.in` · product `50` |
+| Tanveer SpyFu | `https://spyf.prideseotools.com` | `pdspyf` | 4941 | `spyf.upays.in` · product `53` |
+| Tanveer Storybase | `https://stry.prideseotools.com` | `pdstry` | 4551 | `stry.upays.in` · product `54` |
+| Tanveer WriteHuman | `https://wrth.prideseotools.com` | `pdwrth` | 5321 | `wrth.upays.in` · product `60` |
+| Tanveer Zik Analytics | `https://zknl.prideseotools.com` | `pdzknl` | 5251 | `zknl.upays.in` · product `61` |
+
+**One-click tools (Dec 2026):** Method A+C+D — `deploy/add-prideseotools-tools.sql` + `ensurePrideSeoToolsTools` + `deploy/add-prideseotools-tools.sh`.  
+Same owner ports. No new aaPanel site. Cookies are **not** copied from `upays.in` — map each Tanveer website in the panel.  
+Product ids are the numbers from Tanveer’s aMember list. ChatGPT uses `5`, same id already used by Tanveer Semrush Pro.
 
 **Semrush Pro (Dec 2026):** Method C+D — `deploy/add-prideseotools-smrspro.sql` + `ensurePrideSeoToolsSmrsPro`.  
 Product **`["5"]`**. Kind **`auto_pool`**. Limits: daily `credits` + `per_min_limit` (copy from `smrspro.upays.in`, fallback `50` / `10`).  
