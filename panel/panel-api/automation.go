@@ -454,13 +454,17 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 	}
 }
 
-// ensureNoxtoolsJobs retires only the named old one-click NoxTools jobs.
-// Nox Semrush Pool, Nox Site Audit Pool, and any other Nox jobs stay.
+// ensureNoxtoolsJobs retires the old one-click NoxTools jobs.
+// Nox Semrush Pool stays, because the Semrush recloud pool still uses it.
 func ensureNoxtoolsJobs(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	retireAutomationJobsByName(db, []string{"noxtools home", "noxtools semrush 1", "noxtools site audit 1"})
+	retireAutomationJobsByName(db, []string{
+		"noxtools home", "noxtools semrush 1", "noxtools semrush 2", "noxtools semrush 3",
+		"noxtools semrush 4", "noxtools semrush 5",
+		"noxtools site audit 1", "noxtools site audit 2", "noxtools site audit 3",
+	})
 }
 
 var retiredAutomationJobNames = []string{
@@ -479,9 +483,18 @@ var retiredAutomationJobNames = []string{
 	"markhor semrush pool",
 	"noxtools home",
 	"noxtools semrush 1",
+	"noxtools semrush 2",
+	"noxtools semrush 3",
+	"noxtools semrush 4",
+	"noxtools semrush 5",
 	"noxtools site audit 1",
+	"noxtools site audit 2",
+	"noxtools site audit 3",
 	"rankytools home",
 	"rankytools semrush",
+	"toolbaazar home",
+	"toolbaazar semrush",
+	"toolbaazar site audit",
 }
 
 func retireAutomationJobsByName(db *sql.DB, names []string) {

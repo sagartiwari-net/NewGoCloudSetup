@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Stop only the retired one-click recloud proxies and remove those panel rows.
-# Keeps every automation that was not named for removal, including pool jobs,
-# Seoshope, and AmzToolsConsultant. Also keeps recloud pool services and amzc* tools.
+# Stop unused classic recloud proxies and remove those panel rows.
+# Keeps AmzToolsConsultant classic recloud (amzc*) and the Semrush recloud pool.
+# Also keeps pool automations that still feed smrsrcp, including Seoshope Home.
 set -euo pipefail
 
 BASE="/www/wwwroot/gt4rents.com"
@@ -33,8 +33,12 @@ units=(
   azsm2 azsm3 azsm4 azsm5 azsmaud1 azkwfind azgram azleo azrewritify azjasper azquill
   markhsm1 markhsm2 markhenv markhgram markhquill markhgpt markhke markhuber markhanswer
   fssm1 fssm2
-  nxsm1 nxaud1
-  ryksm1
+  nxsm1 nxsm2 nxsm3 nxsm4 nxsm5
+  nnxsm1 nnxsm2 nnxsm3 nnxsm4 nnxsm5
+  nxaud1 nxaud2 nxaud3
+  shsm1 shsm2
+  tbaazarsm tbaazaraudit
+  ryksm1 rykmj rykcp rykus rykgm ryken ryksb ryksf rykns ryksz02 ryksw
 )
 
 echo "== stop unused recloud services =="
@@ -57,7 +61,10 @@ DELETE FROM automation_job_sites
       '5starseotools home','azad grammarly','azad jasper','azad kwfinder','azad leonardo',
       'azad quillbot','azad rewritify','azad semrush 2','azad semrush 5','azad semrush audit 1',
       'markhor home','markhor semrush 1','markhor semrush pool','noxtools home',
-      'noxtools semrush 1','noxtools site audit 1','rankytools home','rankytools semrush'
+      'noxtools semrush 1','noxtools semrush 2','noxtools semrush 3','noxtools semrush 4','noxtools semrush 5',
+      'noxtools site audit 1','noxtools site audit 2','noxtools site audit 3',
+      'rankytools home','rankytools semrush',
+      'toolbaazar home','toolbaazar semrush','toolbaazar site audit'
     )
  );
 DELETE FROM automation_jobs
@@ -65,7 +72,10 @@ DELETE FROM automation_jobs
    '5starseotools home','azad grammarly','azad jasper','azad kwfinder','azad leonardo',
    'azad quillbot','azad rewritify','azad semrush 2','azad semrush 5','azad semrush audit 1',
    'markhor home','markhor semrush 1','markhor semrush pool','noxtools home',
-   'noxtools semrush 1','noxtools site audit 1','rankytools home','rankytools semrush'
+   'noxtools semrush 1','noxtools semrush 2','noxtools semrush 3','noxtools semrush 4','noxtools semrush 5',
+   'noxtools site audit 1','noxtools site audit 2','noxtools site audit 3',
+   'rankytools home','rankytools semrush',
+   'toolbaazar home','toolbaazar semrush','toolbaazar site audit'
  );
 "
 
@@ -74,15 +84,16 @@ mysql_cmd -e "
 CREATE TEMPORARY TABLE retire_recloud_ids AS
 SELECT id FROM websites
  WHERE kind='recloud'
-   AND (
-     LOWER(domain) LIKE 'az%'
-     OR LOWER(domain) LIKE 'markh%'
-     OR LOWER(domain) LIKE 'fssm%'
-     OR LOWER(domain) LIKE 'nxsm1.%'
-     OR LOWER(domain) LIKE 'nxaud1.%'
-     OR LOWER(domain) LIKE 'ryksm1.%'
-   );
+   AND LOWER(domain) NOT LIKE 'amzc%';
 
+DELETE FROM automation_job_sites
+ WHERE website_id IN (SELECT id FROM retire_recloud_ids);
+DELETE FROM automation_jobs
+ WHERE target_website_id IN (SELECT id FROM retire_recloud_ids)
+   AND LOWER(TRIM(name)) NOT IN (
+     'nox semrush pool','nox site audit pool','azad semrush pool',
+     'seoshope semrush pool','seoshope site audit pool','amz semrush pool (sr02)'
+   );
 DELETE FROM account_cookie_links
  WHERE follower_account_id IN (SELECT id FROM accounts WHERE website_id IN (SELECT id FROM retire_recloud_ids))
     OR source_account_id IN (SELECT id FROM accounts WHERE website_id IN (SELECT id FROM retire_recloud_ids));
@@ -97,4 +108,4 @@ echo "== remaining automation jobs =="
 mysql_cmd -e "SELECT id, name, provider, enabled FROM automation_jobs ORDER BY provider, id;"
 echo "== remaining recloud websites =="
 mysql_cmd -e "SELECT id, name, domain, kind FROM websites WHERE kind IN ('recloud','recloud_pool') ORDER BY kind, domain;"
-echo "OK: only the named automations and their retired recloud URLs were removed."
+echo "OK: classic recloud now keeps only AmzToolsConsultant. Semrush recloud pool stays."

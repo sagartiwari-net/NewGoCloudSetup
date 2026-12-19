@@ -26,6 +26,8 @@ func TestRetireUnusedAutomationJobsRemovesOnlyNamedJobs(t *testing.T) {
 	insert("Markhor Grammarly", "markhor", "tool")
 	insert("RankyTools Home", "rankytools", "session")
 	insert("Seoshope Home", "seoshope", "session")
+	insert("Seoshope Semrush Pool", "seoshope", "tool")
+	insert("Toolbaazar Home", "toolbaazar", "session")
 	insert("5StarSeoTools Home", "5starseotools", "session")
 
 	retireUnusedAutomationJobs(s.db)
@@ -45,8 +47,8 @@ func TestRetireUnusedAutomationJobsRemovesOnlyNamedJobs(t *testing.T) {
 	}
 	for _, name := range []string{
 		"AmzToolsConsultant Home", "Azad Home", "Azad Semrush Pool",
-		"Nox Semrush Pool", "Nox Site Audit Pool", "NoxTools Semrush 2",
-		"NoxTools Site Audit 2", "Markhor Grammarly", "Seoshope Home",
+		"Nox Semrush Pool", "Nox Site Audit Pool",
+		"Markhor Grammarly", "Seoshope Home", "Seoshope Semrush Pool",
 	} {
 		if !got[name] {
 			t.Fatalf("expected to keep %q, got %v", name, got)
@@ -54,7 +56,8 @@ func TestRetireUnusedAutomationJobsRemovesOnlyNamedJobs(t *testing.T) {
 	}
 	for _, name := range []string{
 		"Azad Grammarly", "NoxTools Home", "NoxTools Semrush 1",
-		"Markhor Home", "RankyTools Home", "5StarSeoTools Home",
+		"NoxTools Semrush 2", "NoxTools Site Audit 2",
+		"Markhor Home", "RankyTools Home", "Toolbaazar Home", "5StarSeoTools Home",
 	} {
 		if got[name] {
 			t.Fatalf("expected to retire %q, got %v", name, got)
