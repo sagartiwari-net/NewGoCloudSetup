@@ -255,10 +255,7 @@
           const method = (init && init.method) || (input instanceof Request ? input.method : 'GET');
           
           if (method.toUpperCase() === 'POST' && _isOfficialReportExportRequest(urlStr, capturedBody)) {
-            if (window._semrushAllowOfficialPdf) {
-              return originalFetch.apply(this, arguments);
-            }
-            if (!window._semrushPdfExportRunning && Date.now() - (window._semrushPdfExportStartedAt || 0) > 20000) {
+            if (!window._semrushPdfExportRunning) {
               window._semrushLastExportIntent = 'pdf';
               setTimeout(() => _exportPdf(), 0);
             }
@@ -293,22 +290,7 @@
               });
           }
       }
-      const pending = originalFetch.apply(this, arguments);
-      try {
-        const lowerUrl = String(urlStr || '').toLowerCase();
-        if (urlStr && lowerUrl.indexOf('/my_reports/') === -1 && /overview|summary|backlink|organic|keyword|competitor|anchor|refdomain|adwords|mention/i.test(lowerUrl)) {
-          pending.then((resp) => {
-            const ct = (resp.headers && resp.headers.get('content-type')) || '';
-            if (!ct.includes('json') && !ct.includes('javascript')) return;
-            resp.clone().json().then((data) => {
-              window._semrushPdfApiCache = window._semrushPdfApiCache || [];
-              window._semrushPdfApiCache.push({ url: urlStr, data: data });
-              if (window._semrushPdfApiCache.length > 40) window._semrushPdfApiCache.shift();
-            }).catch(() => {});
-          }).catch(() => {});
-        }
-      } catch (e) {}
-      return pending;
+      return originalFetch.apply(this, arguments);
   };
 
   const originalXHROpen = window.XMLHttpRequest.prototype.open;
@@ -374,17 +356,13 @@
   }
 
   function _downloadBlob(blob, filename) {
-    const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = objectUrl;
+    a.href = URL.createObjectURL(blob);
     a.download = filename;
-    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
-    setTimeout(function () {
-      if (a.parentNode) a.parentNode.removeChild(a);
-      URL.revokeObjectURL(objectUrl);
-    }, 4000);
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
   }
 
   function _slugName() {
@@ -431,14 +409,18 @@
         blockedExportSettings = true;
       }
     });
-    if (blockedExportSettings && window._semrushLastExportIntent === 'table' && !window._semrushPdfExportRunning) {
+    if (blockedExportSettings && window._semrushLastExportIntent && !window._semrushPdfExportRunning) {
       const picker = document.getElementById('semrush-export-container');
       const pickerOpen = picker && picker.style.display === 'block';
       if (!pickerOpen && !window._semrushExportFallbackRan) {
         window._semrushExportFallbackRan = true;
         setTimeout(() => {
           window._semrushExportFallbackRan = false;
-          _uiFormatPicker();
+          if (window._semrushLastExportIntent === 'table') {
+            _uiFormatPicker();
+          } else {
+            _exportPdf();
+          }
         }, 100);
       }
     }
@@ -599,7 +581,7 @@
       el = document.createElement('div');
       el.id = 'semrush-pdf-progress';
       el.style.cssText = 'position:fixed;inset:0;z-index:10000000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;';
-      el.innerHTML = '<div style="background:#fff;padding:28px 36px;border-radius:12px;max-width:420px;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.2)"><div style="width:42px;height:42px;border:4px solid #e5e5e5;border-top-color:#4c00c7;border-radius:50%;margin:0 auto 16px;animation:semrushSpin 1s linear infinite"></div><div id="semrush-pdf-progress-text" style="font-size:15px;font-weight:600;color:#111"></div><div id="semrush-pdf-progress-sub" style="font-size:12px;color:#666;margin-top:8px">Generating detailed Semrush PDF</div></div><style>@keyframes semrushSpin{to{transform:rotate(360deg)}}</style>';
+      el.innerHTML = '<div style="background:#fff;padding:28px 36px;border-radius:12px;max-width:420px;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.2)"><div style="width:42px;height:42px;border:4px solid #e5e5e5;border-top-color:#4c00c7;border-radius:50%;margin:0 auto 16px;animation:semrushSpin 1s linear infinite"></div><div id="semrush-pdf-progress-text" style="font-size:15px;font-weight:600;color:#111"></div><div style="font-size:12px;color:#666;margin-top:8px">Building PDF from page data</div></div><style>@keyframes semrushSpin{to{transform:rotate(360deg)}}</style>';
       document.body.appendChild(el);
     }
     const t = document.getElementById('semrush-pdf-progress-text');
@@ -619,8 +601,7 @@
     const device = (sp.get('device') || 'desktop').toLowerCase().indexOf('mob') !== -1 ? 'Mobile' : 'Desktop';
     const now = new Date();
     const dateStr = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-    const pathForScope = window.location.pathname.toLowerCase();
-    const scope = (pathForScope.indexOf('keyword') !== -1) ? 'keyword' : (sp.get('searchType') || 'domain');
+    const scope = sp.get('searchType') || 'domain';
     const path = window.location.pathname.toLowerCase();
     const pageTitle = _getPageReportName(path, document.title);
     return { domain, db, device, dateStr, scope, path, pageTitle, url: window.location.href };
@@ -689,42 +670,6 @@
     return s.replace(/\s+/g, ' ').slice(0, 500);
   }
 
-  function _isPdfMetricValue(line) {
-    const s = String(line || '').trim();
-    return /^[~≈$]?[\d.,]+(?:\s*[KMBkmb%])?$/.test(s) || /^n\/a$/i.test(s) || /^\$[\d.,]+[KMBkmb]?$/.test(s);
-  }
-
-  function _scrapeLabeledKpis() {
-    const out = [];
-    const seen = new Set();
-    const labels = [
-      'AI Visibility', 'Mentions', 'Cited Pages',
-      'Authority Score', 'Organic Traffic', 'Paid Traffic',
-      'Ref.Domains', 'Ref. Domains', 'Referring Domains',
-      'Total Backlinks', 'Backlinks', 'Referring IPs',
-      'Traffic Share', 'Organic Keywords', 'Paid Keywords',
-      'Keywords', 'Traffic Cost', 'Semrush Rank',
-      'Volume', 'Global Volume', 'Keyword Difficulty', 'CPC', 'Competitive Density'
-    ];
-    const bodyText = (document.querySelector('main') || document.body || {}).innerText || '';
-    const lines = bodyText.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-    labels.forEach((label) => {
-      const key = label.toLowerCase();
-      if (seen.has(key)) return;
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].toLowerCase() !== key) continue;
-        for (let j = 1; j <= 5 && (i + j) < lines.length; j++) {
-          if (_isPdfMetricValue(lines[i + j])) {
-            seen.add(key);
-            out.push([label, lines[i + j]]);
-            return;
-          }
-        }
-      }
-    });
-    return out;
-  }
-
   function _scrapePageMetrics() {
     const out = [];
     const seen = new Set();
@@ -738,9 +683,7 @@
       out.push([label, value]);
     };
 
-    _scrapeLabeledKpis().forEach(([l, v]) => add(l, v));
-
-    const numLike = (s) => /^[~≈$]?[\d,.]+[KMBkmb%]?$/.test(String(s).replace(/\s/g, ''));
+    const numLike = (s) => /^[~≈]?[\d,.]+[KMBkmb%]?$/.test(String(s).replace(/\s/g, ''));
 
     document.querySelectorAll('main [role="tab"], main [role="tablist"] > *, main [class*="summary" i], main [class*="kpi" i], main [class*="metric" i], main [class*="tab" i] button, main [class*="Tab" i]').forEach((el) => {
       if (el.closest('#semrush-export-container, #semrush-pdf-progress, [role="dialog"], table, [role="grid"]')) return;
@@ -780,79 +723,26 @@
     return { title: title.slice(0, 120) || 'Data', headers: finalHeaders, rows };
   }
 
-  function _looseTableFromElement(t, maxRows) {
-    const rawRows = [];
-    const pushRow = (cells) => {
-      const clean = cells.map((c) => _cleanCellValue(c)).filter((c, idx, arr) => c || arr.length > 1);
-      if (clean.some(Boolean)) rawRows.push(clean);
-    };
-    t.querySelectorAll('tr').forEach((tr) => {
-      pushRow([...tr.querySelectorAll('th, td')].map((c) => c.innerText || c.textContent || ''));
-    });
-    if (!rawRows.length) {
-      t.querySelectorAll('[role="row"]').forEach((r) => {
-        pushRow([...r.querySelectorAll('[role="columnheader"], [role="cell"], [role="gridcell"]')].map((c) => c.innerText || c.textContent || ''));
-      });
-    }
-    if (rawRows.length < 2) return null;
-    const headers = rawRows[0];
-    const rows = rawRows.slice(1, (maxRows || 120) + 1);
-    if (!headers.length || !rows.length) return null;
-    return { title: _findTableTitle(t), headers, rows };
-  }
-
-  function _collectPdfApiTables() {
-    const tables = [];
-    const cache = window._semrushPdfApiCache || [];
-    const junkUrl = /sensor|note|notif|sidebar|menu|config|feature|intercom|amplitude|track|crossroad|onboarding|billing|user_info|profile|my_reports/i;
-    const junkKeys = new Set(['user_id', 'tool_to_setup', 'read_only', 'hidden', 'important', 'storeId', 'sameSite', 'apiKey', 'token']);
-    cache.forEach((entry) => {
-      try {
-        if (junkUrl.test(entry.url || '')) return;
-        const d = entry.data;
-        const arr = Array.isArray(d) ? d : (d && (d.data || d.rows || d.items || d.results));
-        if (!Array.isArray(arr) || arr.length < 2 || typeof arr[0] !== 'object') return;
-        const rawKeys = Object.keys(arr[0]).filter((k) => {
-          if (junkKeys.has(k)) return false;
-          const v = arr[0][k];
-          return v === null || ['string', 'number', 'boolean'].includes(typeof v);
-        });
-        if (rawKeys.length < 2 || rawKeys.length > 10) return;
-        const keys = rawKeys.filter((k) => arr.some((item) => item[k] !== null && item[k] !== undefined && String(item[k]).trim() !== ''));
-        if (keys.length < 2) return;
-        const rows = arr.slice(0, 80).map((item) => keys.map((k) => _cleanCellValue(item[k] == null ? '' : item[k])));
-        const name = String(entry.url || '').split('?')[0].split('/').filter(Boolean).slice(-2).join(' / ') || 'API Data';
-        tables.push({ title: name, headers: keys, rows });
-      } catch (e) {}
-    });
-    return tables;
-  }
-
   function _collectPdfTables() {
     const tables = [];
     const seen = new Set();
-    const remember = (tbl) => {
-      if (!tbl || !tbl.headers || !tbl.rows || !tbl.rows.length) return;
-      const key = tbl.headers.join('|') + '|' + tbl.rows.length + '|' + (tbl.rows[0] || []).join('|');
-      if (seen.has(key)) return;
-      seen.add(key);
-      tables.push(tbl);
-    };
-    remember(_scrapeMainTable(500));
+    const main = _scrapeMainTable(500);
+    if (main) {
+      seen.add(main.headers.join('|'));
+      tables.push(main);
+    }
     document.querySelectorAll('table, [role="table"], [role="grid"]').forEach((t) => {
       if (t.closest('#semrush-export-container, #semrush-pdf-progress, [role="dialog"]')) return;
       const { topH, headers, indices } = _getValidColumns(t);
-      if (indices.length) {
-        const finalHeaders = indices.map((i) => _cleanCellValue(headers[i]));
-        const rows = _rows(t, topH, indices).slice(0, 120).map((row) => row.map(_cleanCellValue));
-        if (rows.length) {
-          remember({ title: _findTableTitle(t), headers: finalHeaders, rows });
-          return;
-        }
-      }
-      remember(_looseTableFromElement(t, 120));
+      if (!indices.length) return;
+      const finalHeaders = indices.map((i) => _cleanCellValue(headers[i]));
+      const key = finalHeaders.join('|');
+      if (seen.has(key)) return;
+      const rows = _rows(t, topH, indices).slice(0, 100).map((row) => row.map(_cleanCellValue));
+      if (!rows.length) return;
+      seen.add(key);
+      tables.push({ title: _findTableTitle(t), headers: finalHeaders, rows });
     });
-    _collectPdfApiTables().forEach(remember);
     return tables;
   }
 
@@ -890,7 +780,7 @@
       pdf.autoTable({
         startY: startY + 6,
         head: [['Metric', 'Value']],
-        body: metrics.slice(0, 40),
+        body: metrics.slice(0, 30),
         theme: 'grid',
         headStyles: { fillColor: [76, 0, 199], textColor: 255, fontStyle: 'bold' },
         styles: { fontSize: 9, cellPadding: 3, overflow: 'linebreak' },
@@ -935,42 +825,17 @@
     }
   }
 
-  async function _loadPageWidgetsForPdf() {
-    const scroller = document.scrollingElement || document.documentElement;
-    const maxY = Math.max(scroller.scrollHeight, document.body ? document.body.scrollHeight : 0);
-    for (let y = 0; y < maxY; y += 700) {
-      window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 280));
-    }
-    window.scrollTo(0, 0);
-    await new Promise((r) => setTimeout(r, 250));
-  }
-
   async function _exportLocalPdf() {
     if (window._semrushPdfExportRunning) return;
     window._semrushPdfExportRunning = true;
-    window._semrushPdfExportStartedAt = Date.now();
     try {
       _showPdfProgress('Collecting page data...');
-      await _loadPageWidgetsForPdf();
       const meta = _reportMeta();
       const metrics = _scrapePageMetrics();
       const tables = _collectPdfTables();
 
       if (!metrics.length && !tables.length) {
-        const skip = /^(skip to content|home|seo|user manual|send feedback|share|pdf|looker studio|export to pdf|export|collecting page data\.\.\.|generating detailed semrush pdf|rankings distribution|tags|pages|cannibalization|competitors discovery|devices & locations)$/i;
-        const root = document.querySelector('[aria-label="Position Tracking header"]') ? document.body : (document.querySelector('main') || document.body);
-        const lines = String((root && root.innerText) || '')
-          .split(/\n+/)
-          .map(function (line) { return line.replace(/\s+/g, ' ').trim(); })
-          .filter(function (line) { return line && line.length < 180 && !skip.test(line); });
-        const tagStart = lines.findIndex(function (line) { return /add your first tag/i.test(line); });
-        const start = tagStart >= 0 ? tagStart : Math.max(0, lines.findIndex(function (line) { return /rankings distribution|cannibalization/i.test(line); }));
-        const useful = lines.slice(start, start + 30);
-        if (!useful.length) {
-          throw new Error('No report data found. Wait for the page to fully load, then try again.');
-        }
-        tables.push({ title: meta.pageTitle, headers: ['Report'], rows: useful.map(function (line) { return [line]; }) });
+        throw new Error('No report data found. Wait for the page to fully load, then try again.');
       }
 
       _showPdfProgress('Building PDF...');
@@ -994,7 +859,7 @@
   }
 
   async function _downloadFromUrl(url, filename) {
-    const resp = await originalFetch(_absoluteProxyUrl(url), { credentials: 'include' });
+    const resp = await fetch(proxyUrl(url), { credentials: 'include' });
     if (!resp.ok) throw new Error('PDF download failed (HTTP ' + resp.status + ')');
     const blob = await resp.blob();
     _downloadBlob(blob, filename);
@@ -1019,10 +884,10 @@
     let device = (sp.get('device') || 'desktop').toLowerCase();
     const deviceType = device.indexOf('mob') !== -1 ? 'mobile' : 'desktop';
 
-    if (_isDomainOverviewPage()) {
+    if (path.indexOf('/analytics/overview') !== -1 || path.indexOf('/domain/overview') !== -1) {
       const deviceLabel = deviceType === 'mobile' ? 'Mobile' : 'Desktop';
       return {
-        period: sp.get('period') || 'all',
+        period: sp.get('period') || '1y',
         device_type: deviceLabel,
         domain: domain,
         currency: (sp.get('currency') || 'usd').toLowerCase(),
@@ -1036,295 +901,7 @@
       };
     }
 
-    return null;
-  }
-
-  function _plainClone(value) {
-    return JSON.parse(JSON.stringify(value, function (key, val) {
-      return typeof val === 'function' ? undefined : val;
-    }));
-  }
-
-  function _isNativePdfExportButton(el) {
-    if (!el || !el.getAttribute) return false;
-    if (el.closest && el.closest('#semrush-export-container, #semrush-pdf-progress')) return false;
-    const aria = String(el.getAttribute('aria-label') || '').toLowerCase();
-    const text = String(el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const path = String(el.getAttribute('data-path') || '').toLowerCase();
-    const at = String(el.getAttribute('data-at') || '').toLowerCase();
-    return at === 'export-pdf' || path.indexOf('export_pdf') !== -1 || aria.indexOf('pdf') !== -1 || text === 'export to pdf' || text === 'pdf';
-  }
-
-  function _nativePdfExportButtons() {
-    return [...document.querySelectorAll('button, [role="button"]')].filter(_isNativePdfExportButton);
-  }
-
-  function _readFiberOfficialOptions() {
-    const buttons = _nativePdfExportButtons();
-    for (let b = 0; b < buttons.length; b++) {
-      const btn = buttons[b];
-      const fiberKey = Object.keys(btn).find((k) => k.indexOf('__reactFiber') === 0);
-      if (!fiberKey) continue;
-      let fiber = btn[fiberKey];
-      for (let i = 0; i < 30 && fiber; i++) {
-        const props = fiber.memoizedProps || {};
-        const opt = props.options || props.templateParameters || props.exportOptions;
-        if (opt && opt.type) {
-          try {
-            return _plainClone(opt);
-          } catch (e) {}
-        }
-        fiber = fiber.return;
-      }
-    }
-    return null;
-  }
-
-  function _readPagePdfParams() {
-    try {
-      const pdf = window.myInst && window.myInst.pdf;
-      if (!pdf || typeof pdf.getParams !== 'function') return null;
-      const params = pdf.getParams();
-      if (!params || typeof params !== 'object') return null;
-      const templateType = params.type || params.templateType;
-      if (!templateType) return null;
-      return _normalizeCapturedOfficialConfig({
-        templateType: templateType,
-        templateParameters: params
-      });
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function _invokeNativePdfExport() {
-    const buttons = _nativePdfExportButtons();
-    for (let b = 0; b < buttons.length; b++) {
-      const btn = buttons[b];
-      const propsKey = Object.keys(btn).find((k) => k.indexOf('__reactProps') === 0);
-      if (propsKey && btn[propsKey] && typeof btn[propsKey].onClick === 'function') {
-        btn[propsKey].onClick({ preventDefault: function () {}, stopPropagation: function () {} });
-        return true;
-      }
-      const fiberKey = Object.keys(btn).find((k) => k.indexOf('__reactFiber') === 0);
-      let fiber = fiberKey ? btn[fiberKey] : null;
-      for (let i = 0; i < 12 && fiber; i++) {
-        const props = fiber.memoizedProps || {};
-        if (typeof props.onClick === 'function') {
-          props.onClick({ preventDefault: function () {}, stopPropagation: function () {} });
-          return true;
-        }
-        fiber = fiber.return;
-      }
-    }
-    return false;
-  }
-
-  function _inferOfficialTemplateType() {
-    const path = window.location.pathname.toLowerCase();
-    if (path.indexOf('/analytics/overview') !== -1 || path.indexOf('/domain/overview') !== -1) return 'domain_overview';
-    if (path.indexOf('/analytics/organic/positions') !== -1) return 'domain_organic_positions';
-    if (path.indexOf('/analytics/organic/changes') !== -1) return 'domain_organic_changes';
-    if (path.indexOf('/analytics/organic/competitors') !== -1) return 'domain_organic_competitors';
-    if (path.indexOf('/analytics/organic/overview') !== -1 || path.indexOf('/analytics/organic/') !== -1) return 'domain_organic_overview';
-    if (path.indexOf('/analytics/toppages') !== -1 || path.indexOf('/analytics/organic/pages') !== -1) return 'domain_organic_unique';
-    if (path.indexOf('/analytics/backlinks/overview') !== -1) return 'tc_backlinks_analytics_overview';
-    if (path.indexOf('/analytics/backlinks/backlinks') !== -1) return 'tc_backlinks_list';
-    if (path.indexOf('/analytics/backlinks/anchors') !== -1) return 'tc_backlinks_anchors';
-    if (path.indexOf('/analytics/backlinks/pages') !== -1) return 'tc_backlinks_pages';
-    if (path.indexOf('/analytics/refdomains') !== -1) return 'tc_backlinks_analytics_referring_domains';
-    if (path.indexOf('/keywordoverview') !== -1) return 'keyword_overview';
-    if (path.indexOf('/keywordgap') !== -1) return 'dpa_keyword_gap';
-    if (path.indexOf('/siteaudit') !== -1) {
-      return path.indexOf('full') !== -1 ? 'tc_siteaudit_new_full_report' : 'tc_siteaudit_new_overview';
-    }
-    return null;
-  }
-
-  function _pickOfficialTemplateOption(options) {
-    if (!Array.isArray(options) || !options.length) return null;
-    const inferred = _inferOfficialTemplateType();
-    const path = window.location.pathname.toLowerCase();
-    let chosen = null;
-    if (inferred) {
-      chosen = options.find(function (opt) {
-        return opt && (opt.templateType === inferred || (opt.templateParameters && opt.templateParameters.type === inferred));
-      }) || null;
-    }
-    if (!chosen && path.indexOf('/siteaudit') !== -1) {
-      const wantFull = path.indexOf('full') !== -1;
-      chosen = options.find(function (opt) {
-        const type = String((opt && opt.templateType) || '');
-        return wantFull ? type.indexOf('full') !== -1 : type.indexOf('overview') !== -1;
-      }) || null;
-    }
-    if (!chosen) chosen = options[0];
-    if (!chosen) return null;
-    return {
-      templateType: chosen.templateType || (chosen.templateParameters && chosen.templateParameters.type) || inferred,
-      templateParameters: chosen.templateParameters || chosen
-    };
-  }
-
-  function _normalizeCapturedOfficialConfig(raw) {
-    if (!raw) return null;
-    if (Array.isArray(raw.templateTypeOptions)) {
-      raw = _pickOfficialTemplateOption(raw.templateTypeOptions) || raw;
-    }
-    let templateType = raw.templateType || null;
-    let templateParameters = raw.templateParameters || null;
-    if (!templateParameters && raw.type) {
-      templateParameters = raw;
-      templateType = templateType || raw.type;
-    }
-    if (templateParameters && Array.isArray(templateParameters.templateTypeOptions)) {
-      const picked = _pickOfficialTemplateOption(templateParameters.templateTypeOptions);
-      if (picked) {
-        templateType = picked.templateType || templateType;
-        templateParameters = picked.templateParameters;
-      }
-    }
-    if (templateParameters && templateParameters.templateParameters) {
-      templateType = templateType || templateParameters.templateType;
-      templateParameters = templateParameters.templateParameters;
-    }
-    if (!templateType && templateParameters && templateParameters.type) templateType = templateParameters.type;
-    if (!templateType) templateType = _inferOfficialTemplateType();
-    if (!templateType || !templateParameters) return null;
-    if (templateParameters.templateTypeOptions || templateParameters.onOpenCallback) return null;
-    try {
-      return { templateType: templateType, templateParameters: _plainClone(templateParameters) };
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function _captureOfficialConfigFromLiteArgs(args) {
-    if (args[0] && typeof args[0] === 'object' && Array.isArray(args[0].templateTypeOptions)) {
-      return _pickOfficialTemplateOption(args[0].templateTypeOptions);
-    }
-    if (args[0] && typeof args[0] === 'object' && (args[0].templateType || args[0].templateParameters)) {
-      return {
-        templateType: args[0].templateType,
-        templateParameters: args[0].templateParameters || args[0]
-      };
-    }
-    if (args.length >= 2 && typeof args[1] === 'string') {
-      return { templateType: args[1], templateParameters: args[0] };
-    }
-    if (args[0] && typeof args[0] === 'object') {
-      return { templateType: args[0].type || _inferOfficialTemplateType(), templateParameters: args[0] };
-    }
-    return null;
-  }
-
-  async function _captureNativeOfficialExportConfig() {
-    let captured = null;
-    const wrapped = [];
-    let hooked = false;
-    let heldLiteOrder = window.liteOrder;
-    function wrapLiteOrder(lo) {
-      if (!lo || typeof lo.init !== 'function' || lo.__semrushPdfWrapped) return;
-      const origInit = lo.init;
-      const origAdd = lo.addTemplateParameters;
-      lo.init = function () {
-        const args = Array.prototype.slice.call(arguments);
-        captured = _captureOfficialConfigFromLiteArgs(args) || captured;
-        return origInit.apply(this, args);
-      };
-      if (typeof origAdd === 'function') {
-        lo.addTemplateParameters = function (params) {
-          captured = captured || {};
-          captured.templateParameters = params;
-          if (!captured.templateType) {
-            captured.templateType = (params && params.type) || _inferOfficialTemplateType();
-          }
-          return origAdd.apply(this, arguments);
-        };
-      }
-      lo.__semrushPdfWrapped = true;
-      wrapped.push({ lo: lo, origInit: origInit, origAdd: origAdd });
-    }
-    function onLiteInit(e) {
-      const detail = e && e.detail;
-      if (!detail) return;
-      captured = _normalizeCapturedOfficialConfig(detail) || _captureOfficialConfigFromLiteArgs([detail]) || captured;
-    }
-    try {
-      Object.defineProperty(window, 'liteOrder', {
-        configurable: true,
-        enumerable: true,
-        get: function () { return heldLiteOrder; },
-        set: function (value) {
-          heldLiteOrder = value;
-          wrapLiteOrder(value);
-        }
-      });
-      hooked = true;
-    } catch (e) {}
-    wrapLiteOrder(window.liteOrder);
-    window.addEventListener('lite-order:init', onLiteInit);
-    const rebindTimer = setInterval(function () {
-      wrapLiteOrder(window.liteOrder);
-    }, 30);
-    const previousAllow = window._semrushAllowOfficialPdf;
-    window._semrushAllowOfficialPdf = false;
-    try {
-      try {
-        await _waitFor(function () {
-          const buttons = _nativePdfExportButtons();
-          return buttons.some(function (btn) { return !btn.disabled && btn.getAttribute('aria-busy') !== 'true'; });
-        }, 12000, 200);
-      } catch (e) {}
-      if (!_invokeNativePdfExport()) {
-        throw new Error('Native Export to PDF button not found');
-      }
-      await _waitFor(function () {
-        wrapLiteOrder(window.liteOrder);
-        return !!(captured && (captured.templateParameters || captured.templateTypeOptions));
-      }, 25000, 100);
-    } finally {
-      window._semrushAllowOfficialPdf = previousAllow;
-      clearInterval(rebindTimer);
-      window.removeEventListener('lite-order:init', onLiteInit);
-      wrapped.forEach(function (entry) {
-        try {
-          entry.lo.init = entry.origInit;
-          if (typeof entry.origAdd === 'function') entry.lo.addTemplateParameters = entry.origAdd;
-          delete entry.lo.__semrushPdfWrapped;
-          if (typeof entry.lo.setVisibility === 'function') entry.lo.setVisibility(false);
-        } catch (e) {}
-      });
-      if (hooked) {
-        const latest = heldLiteOrder;
-        try { delete window.liteOrder; } catch (e) {}
-        window.liteOrder = latest;
-      }
-    }
-    const normalized = _normalizeCapturedOfficialConfig(captured);
-    if (!normalized) throw new Error('Could not read official PDF settings');
-    return normalized;
-  }
-
-  async function _resolveOfficialExportConfig() {
-    const pageParams = _readPagePdfParams();
-    if (pageParams) return pageParams;
-    const fiberOptions = _readFiberOfficialOptions();
-    if (fiberOptions && fiberOptions.type) {
-      return { templateType: fiberOptions.type, templateParameters: fiberOptions };
-    }
-    if (_nativePdfExportButtons().length) {
-      try {
-        return await _captureNativeOfficialExportConfig();
-      } catch (err) {
-        console.warn('[PDF] Native official settings capture failed', err);
-      }
-    }
-    const fallback = _buildOfficialTemplateParams();
-    if (fallback && fallback.type) {
-      return { templateType: fallback.type, templateParameters: fallback };
-    }
-    return null;
+    throw new Error('Official PDF export is supported on Domain Overview pages (/analytics/overview/)');
   }
 
   async function _ensureLiteOrderAssets() {
@@ -1602,922 +1179,8 @@
     }
   }
 
-  function _isDomainOverviewPage() {
-    const path = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-    return path === '/analytics/overview' || path === '/domain/overview';
-  }
-
-  async function _reportsGraphql(query, variables, operationName) {
-    const resp = await originalFetch(_absoluteProxyUrl('/my_reports/graphql/'), {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        query: query,
-        variables: variables || {},
-        operationName: operationName || undefined
-      })
-    });
-    let data = {};
-    try { data = await resp.json(); } catch (e) {}
-    if (!resp.ok) {
-      throw new Error((data && data.errors && data.errors[0] && data.errors[0].message) || ('PDF GraphQL failed (HTTP ' + resp.status + ')'));
-    }
-    if (data && data.errors && data.errors.length) {
-      throw new Error(data.errors[0].message || 'PDF GraphQL error');
-    }
-    return data && data.data;
-  }
-
-  function _officialPdfFilename(pdfPath, meta) {
-    const fromPath = String(pdfPath || '').split('/').pop();
-    if (fromPath && /\.pdf$/i.test(fromPath)) return decodeURIComponent(fromPath);
-    return (meta && _pdfSlug(meta) ? _pdfSlug(meta) : _slugName()) + '.pdf';
-  }
-
-  async function _findMatchingOfficialReport(templateType, templateParameters) {
-    const where = {
-      ownedByMe: true,
-      states: ['premium', 'essential'],
-      createdAt: [{ method: 'Gte', value: '2025-01-01T00:00:00Z' }],
-      createdFromLiteOrder: { templateType: templateType, parameters: templateParameters }
-    };
-    const data = await _reportsGraphql(
-      'query FindMatchingReport($limit: Int!, $where: ReportsWhereInput) { me { existedReport: reports(limit: $limit, where: $where, sort: CreatedAt, sortDescend: true) { nodes { id name state } } } }',
-      { limit: 1, where: where },
-      'FindMatchingReport'
-    );
-    const nodes = data && data.me && data.me.existedReport && data.me.existedReport.nodes;
-    if (nodes && nodes[0]) return nodes[0];
-    return _findOfficialReportByName(templateType, templateParameters);
-  }
-
-  async function _findOfficialReportByName(templateType, templateParameters) {
-    const data = await _reportsGraphql(
-      'query { me { reports(limit: 50, where: {ownedByMe:true}, sort: CreatedAt, sortDescend: true) { nodes { id name state } } } }'
-    );
-    const nodes = (data && data.me && data.me.reports && data.me.reports.nodes) || [];
-    let domain = '';
-    if (templateParameters) {
-      domain = templateParameters.domain || templateParameters.phrase || templateParameters.q || '';
-      if (!domain && Array.isArray(templateParameters.BacklinksAnalyticsDatasource)) {
-        const item = templateParameters.BacklinksAnalyticsDatasource.find(function (entry) {
-          return entry && entry.name === 'domain';
-        });
-        domain = item && item.state && item.state.value ? item.state.value : '';
-      }
-    }
-    domain = String(domain || '').toLowerCase();
-    const typeHints = {
-      domain_overview: ['domain overview'],
-      domain_organic_overview: ['organic research: overview', 'organic overview'],
-      domain_organic_positions: ['organic research: positions', 'organic positions'],
-      domain_organic_changes: ['position changes'],
-      domain_organic_competitors: ['organic competitors', 'competitors'],
-      domain_organic_unique: ['top pages', 'organic pages'],
-      tc_backlinks_analytics_overview: ['backlink analytics', 'backlinks overview'],
-      tc_backlinks_list: ['backlinks: backlinks', 'backlinks list'],
-      tc_backlinks_anchors: ['anchors'],
-      tc_backlinks_pages: ['indexed pages'],
-      tc_backlinks_analytics_referring_domains: ['referring domains'],
-      keyword_overview: ['keyword overview'],
-      keyword_gap: ['keyword gap'],
-      dpa_keyword_gap: ['keyword gap'],
-      tc_siteaudit_new_overview: ['site audit'],
-      tc_siteaudit_new_full_report: ['full site audit', 'site audit']
-    };
-    const hints = typeHints[templateType] || [String(templateType || '').replace(/_/g, ' ')];
-    const excludeHints = {
-      tc_backlinks_list: ['overview', 'anchor', 'indexed', 'referring', 'audit'],
-      tc_backlinks_anchors: ['overview'],
-      tc_backlinks_pages: ['overview'],
-      tc_backlinks_analytics_referring_domains: ['overview'],
-      domain_organic_competitors: ['overview', 'gap'],
-      tc_siteaudit_new_overview: ['full']
-    };
-    const blocked = excludeHints[templateType] || [];
-    for (let i = 0; i < nodes.length; i++) {
-      const name = String(nodes[i].name || '').toLowerCase();
-      if (domain && name.indexOf(domain) === -1) continue;
-      if (blocked.some(function (hint) { return name.indexOf(hint) !== -1; })) continue;
-      if (hints.some(function (hint) { return hint && name.indexOf(hint) !== -1; })) return nodes[i];
-    }
-    return null;
-  }
-
-  async function _listOwnedOfficialReports() {
-    const data = await _reportsGraphql(
-      'query { me { reports(limit: 50, where: {ownedByMe:true}, sort: CreatedAt, sortDescend: true) { nodes { id name state } } } }'
-    );
-    return (data && data.me && data.me.reports && data.me.reports.nodes) || [];
-  }
-
-  async function _deleteOfficialReports(reportIds) {
-    const ids = (reportIds || []).map(function (id) { return Number(id); }).filter(function (id) { return !!id; });
-    if (!ids.length) return;
-    await _reportsGraphql(
-      'mutation DeleteReports($reportIds: [Int!]!) { deleteReports(reportIds: $reportIds) }',
-      { reportIds: ids },
-      'DeleteReports'
-    );
-  }
-
-  async function _ensureOfficialReportSlot() {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const data = await _reportsGraphql(
-        'query { me { limits { reports_essential { limit used isLimitReached } reports_premium { limit used isLimitReached } } } }'
-      );
-      const limits = data && data.me && data.me.limits;
-      const premium = limits && limits.reports_premium;
-      const essential = limits && limits.reports_essential;
-      if (premium && premium.limit > 0 && !premium.isLimitReached) return;
-      if (!essential || !essential.isLimitReached) return;
-      const reports = await _listOwnedOfficialReports();
-      if (!reports.length) throw new Error('Semrush essential report limit reached');
-      const oldest = reports[reports.length - 1];
-      _showPdfProgress('Freeing official report slot...');
-      await _deleteOfficialReports([oldest.id]);
-      await new Promise(function (resolve) { setTimeout(resolve, 500); });
-    }
-    throw new Error('Could not free a Semrush report slot');
-  }
-
-  async function _officialReportState() {
-    const data = await _reportsGraphql(
-      'query { me { newReportProperties { state } limits { reports_essential { limit used isLimitReached } reports_premium { limit used isLimitReached } } } }'
-    );
-    const props = data && data.me && data.me.newReportProperties;
-    const limits = data && data.me && data.me.limits;
-    const preferred = props && props.state ? String(props.state).toLowerCase() : 'essential';
-    if (preferred === 'premium' && limits && limits.reports_premium && !limits.reports_premium.isLimitReached) return 'premium';
-    if (limits && limits.reports_essential && limits.reports_essential.isLimitReached) {
-      throw new Error('Semrush essential report limit reached');
-    }
-    return 'essential';
-  }
-
-  async function _createOfficialLiteOrder(templateType, templateParameters) {
-    await _ensureOfficialReportSlot();
-    const state = await _officialReportState();
-    const input = {
-      branding: null,
-      emailing: { subject: '', message: '', recipients: [], signImageId: 0, signText: '' },
-      scheduling: { isScheduled: false, period: 'monthly', dayOfPeriod: 1, generationStartHour: null },
-      publicDashboard: null,
-      aiSummaryWidget: null,
-      commonPrivacyAccepted: true,
-      isTOCEnabled: false,
-      templateParameters: templateParameters,
-      state: state
-    };
-    const data = await _reportsGraphql(
-      'mutation CreateLiteOrder($input: LiteOrderInput!, $templateType: String!) { createLiteOrder(input: $input, templateType: $templateType) { id name state } }',
-      { input: input, templateType: templateType },
-      'CreateLiteOrder'
-    );
-    const report = data && data.createLiteOrder;
-    if (!report || !report.id) throw new Error('Could not create official PDF report');
-    return report;
-  }
-
-  async function _generateOfficialPdfPath(reportId) {
-    const data = await _reportsGraphql(
-      'mutation GenerateReport($reportId: Int!, $recipients: [String!]) { generateReport(reportId: $reportId, recipients: $recipients) { id pdfPath state } }',
-      { reportId: Number(reportId), recipients: [] },
-      'GenerateReport'
-    );
-    const pdfPath = data && data.generateReport && data.generateReport.pdfPath;
-    if (!pdfPath) throw new Error('Official PDF path was not returned');
-    return pdfPath;
-  }
-
-  function _isKeywordOverviewDetailsPage() {
-    const path = window.location.pathname.toLowerCase();
-    return path.indexOf('/analytics/keywordoverview') !== -1 && path.indexOf('/bulk') === -1;
-  }
-
-  function _isKeywordGapPage() {
-    return window.location.pathname.toLowerCase().indexOf('/keywordgap') !== -1;
-  }
-
-  function _pdfBreakableUrl(value) {
-    const raw = String(value || '');
-    try {
-      const parsed = new URL(raw);
-      const head = parsed.origin + '/';
-      const rest = (parsed.pathname.replace(/^\//, '') + parsed.search + parsed.hash);
-      if (!rest) return parsed.origin + (parsed.pathname || '/');
-      const parts = rest.split('/');
-      const lines = [head];
-      let line = '';
-      parts.forEach(function (part, index) {
-        const piece = part + (index < parts.length - 1 ? '/' : '');
-        if (line && (line + piece).length > 46) {
-          lines.push(line);
-          line = piece;
-        } else {
-          line += piece;
-        }
-      });
-      if (line) lines.push(line);
-      return lines.join('\n');
-    } catch (e) {
-      return raw;
-    }
-  }
-
-  function _keywordGapTableRoot() {
-    return document.querySelector('[aria-label="All keyword details"]') || document.querySelector('main') || document.body;
-  }
-
-  function _readKeywordGapTable() {
-    const root = _keywordGapTableRoot();
-    const rows = [...root.querySelectorAll('[role="row"], tr')];
-    let headers = [];
-    const data = [];
-    rows.forEach(function (row) {
-      const cells = [...row.querySelectorAll('[role="columnheader"], [role="cell"], [role="gridcell"], th, td')]
-        .map(function (cell) { return (cell.innerText || '').replace(/\s+/g, ' ').trim(); })
-        .filter(function (text, index, all) { return !(index === 0 && text === '' && all.length > 2); });
-      if (!cells.length) return;
-      if (!headers.length && cells.some(function (text) { return /^keyword$/i.test(text); }) && cells.some(function (text) { return /^com\.?$/i.test(text); })) {
-        headers = cells;
-        return;
-      }
-      if (!headers.length || cells.length < 4) return;
-      if (/^keyword$/i.test(cells[0])) return;
-      data.push(cells);
-    });
-    return { headers: headers, rows: data };
-  }
-
-  async function _collectKeywordGapDetails() {
-    const detailsButton = [...document.querySelectorAll('button')].find(function (btn) {
-      return /scroll down to details|view details/i.test((btn.innerText || '') + ' ' + (btn.getAttribute('aria-label') || ''));
-    });
-    const selectedTab = [..._keywordGapTableRoot().querySelectorAll('[role="tab"]')].find(function (tab) {
-      return tab.getAttribute('aria-selected') === 'true';
-    });
-    const selected = selectedTab ? (selectedTab.innerText || '').replace(/\s+/g, ' ').trim() : '';
-    if (detailsButton) detailsButton.click();
-    const root = _keywordGapTableRoot();
-    if (root && root.scrollIntoView) root.scrollIntoView({ block: 'start' });
-    let table = { headers: [], rows: [] };
-    for (let i = 0; i < 30; i++) {
-      table = _readKeywordGapTable();
-      if (table.headers.length && table.rows.length) break;
-      await new Promise(function (resolve) { setTimeout(resolve, 300); });
-    }
-    if (!table.headers.length || !table.rows.length) {
-      throw new Error('Keyword Gap table was not loaded on the page');
-    }
-    const comIndex = table.headers.findIndex(function (text) { return /^com\.?$/i.test(text); });
-    const allRows = [];
-    const seen = {};
-    function remember(rows) {
-      rows.forEach(function (row) {
-        const key = row.join('|');
-        if (seen[key]) return;
-        seen[key] = true;
-        allRows.push(row);
-      });
-    }
-    remember(table.rows);
-    const startKey = table.rows[0] ? table.rows[0][0] : '';
-    for (let page = 0; page < 40; page++) {
-      const next = [...document.querySelectorAll('button')].find(function (btn) {
-        return /^next$/i.test((btn.innerText || '').trim()) && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true';
-      });
-      if (!next) break;
-      const before = (_readKeywordGapTable().rows[0] || [])[0] || '';
-      next.click();
-      let changed = false;
-      for (let wait = 0; wait < 20; wait++) {
-        await new Promise(function (resolve) { setTimeout(resolve, 250); });
-        const current = _readKeywordGapTable();
-        const first = (current.rows[0] || [])[0] || '';
-        if (first && first !== before) {
-          remember(current.rows);
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) break;
-    }
-    const prev = [...document.querySelectorAll('button')].find(function (btn) {
-      return /^prev$/i.test((btn.innerText || '').trim());
-    });
-    for (let back = 0; back < 40 && prev; back++) {
-      const first = (_readKeywordGapTable().rows[0] || [])[0] || '';
-      if (!startKey || first === startKey || prev.disabled || prev.getAttribute('aria-disabled') === 'true') break;
-      const beforeBack = first;
-      prev.click();
-      for (let wait = 0; wait < 16; wait++) {
-        await new Promise(function (resolve) { setTimeout(resolve, 200); });
-        const now = (_readKeywordGapTable().rows[0] || [])[0] || '';
-        if (now && now !== beforeBack) break;
-      }
-    }
-    if (comIndex < 0 || !allRows.some(function (row) { return row[comIndex] && row[comIndex] !== 'undefined'; })) {
-      throw new Error('Keyword Gap competition values were not loaded on the page');
-    }
-    return {
-      title: 'Keyword Gap details',
-      subtitle: selected,
-      headers: table.headers,
-      rows: allRows,
-      comIndex: comIndex
-    };
-  }
-
-  function _renderKeywordGapDetailsPdf(details) {
-    const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ orientation: 'l', unit: 'mm', format: 'a4' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    pdf.setFillColor(76, 0, 199);
-    pdf.rect(0, 0, pageW, 18, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(13);
-    pdf.text(details.title || 'Keyword Gap details', 14, 11);
-    pdf.setTextColor(30, 30, 30);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(10);
-    const domains = (new URLSearchParams(window.location.search).get('q') || '') + ' vs ' + ((new URLSearchParams(window.location.search).get('compareWith') || '').split(':')[0] || '');
-    pdf.text(domains + (details.subtitle ? '  |  ' + details.subtitle : ''), 14, 26);
-    pdf.autoTable({
-      startY: 32,
-      head: [details.headers],
-      body: details.rows,
-      theme: 'striped',
-      headStyles: { fillColor: [76, 0, 199], textColor: 255, fontStyle: 'bold', fontSize: 8 },
-      styles: { fontSize: 8, cellPadding: 1.5, overflow: 'linebreak', valign: 'middle' },
-      margin: { left: 12, right: 12 }
-    });
-    return pdf.output('arraybuffer');
-  }
-
-  async function _officialPdfPageTexts(blob) {
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
-    if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    }
-    const pdf = await window.pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
-    const pages = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
-      pages.push((content.items || []).map(function (item) { return item.str || ''; }).join(' '));
-    }
-    return pages;
-  }
-
-  async function _appendKeywordGapDetails(officialBlob) {
-    _showPdfProgress('Collecting Keyword Gap details...');
-    const details = await _collectKeywordGapDetails();
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');
-    _showPdfProgress('Rendering Keyword Gap details...');
-    const extraBytes = _renderKeywordGapDetailsPdf(details);
-    const pageTexts = await _officialPdfPageTexts(officialBlob);
-    const keep = [];
-    pageTexts.forEach(function (text, index) {
-      const summary = /Top Opportunities|Keyword Overlap|Comparison Description/i.test(text);
-      const brokenTable = /\bCom\./.test(text) && /\bundefined\b/.test(text) && !summary;
-      if (!brokenTable) keep.push(index);
-    });
-    if (!keep.length) {
-      pageTexts.forEach(function (_text, index) { keep.push(index); });
-    }
-    _showPdfProgress('Merging Keyword Gap details...');
-    const merged = await window.PDFLib.PDFDocument.create();
-    const officialDoc = await window.PDFLib.PDFDocument.load(await officialBlob.arrayBuffer());
-    const detailsDoc = await window.PDFLib.PDFDocument.load(extraBytes);
-    const officialPages = await merged.copyPages(officialDoc, keep);
-    officialPages.forEach(function (page, copiedIndex) {
-      merged.addPage(page);
-      const text = pageTexts[keep[copiedIndex]] || '';
-      if (!/\bundefined\b/.test(text)) return;
-      const added = merged.getPage(merged.getPageCount() - 1);
-      const size = added.getSize();
-      added.drawRectangle({
-        x: 16,
-        y: 28,
-        width: size.width - 32,
-        height: 162,
-        color: window.PDFLib.rgb(1, 1, 1)
-      });
-    });
-    const detailPages = await merged.copyPages(detailsDoc, detailsDoc.getPageIndices());
-    detailPages.forEach(function (page) { merged.addPage(page); });
-    const bytes = await merged.save();
-    return new Blob([bytes], { type: 'application/pdf' });
-  }
-
-  function _kwPageLines() {
-    const root = document.querySelector('main') || document.body;
-    return String((root && root.innerText) || '').split(/\n+/).map(function (line) {
-      return line.replace(/\s+/g, ' ').trim();
-    }).filter(Boolean);
-  }
-
-  function _kwValueAfter(lines, label) {
-    const want = String(label || '').toLowerCase();
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].toLowerCase() === want) return lines[i + 1] || '';
-    }
-    return '';
-  }
-
-  function _kwSection(lines, startLabel, endLabels) {
-    const start = lines.findIndex(function (line) { return line.toLowerCase() === String(startLabel).toLowerCase(); });
-    if (start < 0) return [];
-    let end = lines.length;
-    for (let i = start + 1; i < lines.length; i++) {
-      const low = lines[i].toLowerCase();
-      if (endLabels.some(function (label) { return low === String(label).toLowerCase() || low.indexOf(String(label).toLowerCase()) === 0; })) {
-        end = i;
-        break;
-      }
-    }
-    return lines.slice(start + 1, end);
-  }
-
-  function _kwKeywordRows(sectionLines) {
-    const rows = [];
-    const skip = /^(keywords|volume|kd %|total volume:|keyword variations|questions|\d+(\.\d+)?k)$/i;
-    for (let i = 0; i < sectionLines.length - 2; i++) {
-      const keyword = sectionLines[i];
-      const volume = sectionLines[i + 1];
-      const kd = sectionLines[i + 2];
-      if (skip.test(keyword) || /^view all/i.test(keyword)) continue;
-      if (!_isPdfMetricValue(volume) || !/^\d{1,3}$/.test(kd)) continue;
-      rows.push([keyword, volume, kd]);
-      i += 2;
-    }
-    return rows;
-  }
-
-  function _kwCountryRows(lines) {
-    const start = lines.findIndex(function (line) { return line.toLowerCase() === 'global volume'; });
-    if (start < 0) return [];
-    const rows = [];
-    for (let i = start + 2; i < lines.length && rows.length < 12; i++) {
-      if (/^(intent|trend|cpc|competitive density)$/i.test(lines[i])) break;
-      const code = lines[i];
-      const name = lines[i + 1] || '';
-      const volume = lines[i + 2] || '';
-      if (/^[A-Z]{2}$/.test(code) && _isPdfMetricValue(volume)) {
-        rows.push([code, name, volume]);
-        i += 2;
-      } else if (/^other$/i.test(code) && _isPdfMetricValue(name)) {
-        rows.push(['Other', 'Other', name]);
-        i += 1;
-      }
-    }
-    return rows;
-  }
-
-  function _kwSerpMetric(value) {
-    return /^(n\/a|\d{1,3}(?:,\d{3})*(?:\.\d+)?[KMB]?|\d+(?:\.\d+)?)$/i.test(String(value || '').trim());
-  }
-
-  function _kwSerpMode(lines) {
-    const start = lines.findIndex(function (line) { return line.toLowerCase() === 'position on serp'; });
-    if (start < 0) return '';
-    const header = lines.slice(start, start + 8).join(' ').toLowerCase();
-    if (header.indexOf('page as') !== -1 || header.indexOf('url keywords') !== -1) return 'url';
-    if (header.indexOf('domain as') !== -1) return 'domain';
-    return 'url';
-  }
-
-  function _kwSerpRows(lines) {
-    const start = lines.findIndex(function (line) { return line.toLowerCase() === 'position on serp'; });
-    if (start < 0) return [];
-    const mode = _kwSerpMode(lines);
-    const metricCount = mode === 'domain' ? 3 : 5;
-    const rows = [];
-    const featureName = /^(video|sitelinks|image pack|things to know|ai overview)$/i;
-    let i = start + 1;
-    while (i < lines.length && rows.length < 16) {
-      const line = lines[i];
-      if (/^(1-10|11-20|21-30|31-40|41-50|51-60|61-70|71-80|81-90|url|page as|ref\. domains|backlinks|search traffic|url keywords|domain|domain as)$/i.test(line)) {
-        i++;
-        continue;
-      }
-      if (featureName.test(line)) {
-        rows.push({ kind: 'feature', label: line, cells: [] });
-        i++;
-        continue;
-      }
-      if (!/^\d{1,2}$/.test(line)) {
-        i++;
-        continue;
-      }
-      const position = line;
-      const url = lines[i + 1] || '';
-      if (!/^https?:\/\//i.test(url)) {
-        i++;
-        continue;
-      }
-      const domain = lines[i + 2] || '';
-      let cursor = i + 3;
-      const features = [];
-      while (cursor < lines.length && featureName.test(lines[cursor])) {
-        features.push(lines[cursor]);
-        cursor++;
-      }
-      const metrics = [];
-      while (metrics.length < metricCount && cursor < lines.length && _kwSerpMetric(lines[cursor])) {
-        metrics.push(lines[cursor]);
-        cursor++;
-      }
-      if (metrics.length < metricCount) {
-        i++;
-        continue;
-      }
-      rows.push({
-        kind: 'result',
-        mode: mode,
-        cells: mode === 'domain'
-          ? [position, domain, url, metrics[0], metrics[1], metrics[2], features.join(', ')]
-          : [position, url, metrics[0], metrics[1], metrics[2], metrics[3], metrics[4], features.join(', ')]
-      });
-      i = cursor;
-    }
-    return rows;
-  }
-
-  function _forceKeywordSerpVisible() {
-    const placeholder = document.querySelector('[aria-label="SERP Analysis"] .kwo-invisible-component');
-    if (!placeholder) return false;
-    const fiberKey = Object.keys(placeholder).find(function (key) { return key.indexOf('__reactFiber') === 0; });
-    let fiber = fiberKey ? placeholder[fiberKey] : null;
-    while (fiber && !(fiber.memoizedProps && Object.prototype.hasOwnProperty.call(fiber.memoizedProps, 'showForce'))) fiber = fiber.return;
-    if (!fiber) return false;
-    let hook = fiber.memoizedState;
-    while (hook) {
-      if (hook.memoizedState === false && hook.queue && typeof hook.queue.dispatch === 'function') {
-        hook.queue.dispatch(true);
-        return true;
-      }
-      hook = hook.next;
-    }
-    return false;
-  }
-
-  async function _waitForKeywordSerpLines() {
-    const overlay = document.getElementById('semrush-pdf-progress');
-    const previousVisibility = overlay ? overlay.style.visibility : '';
-    if (overlay) overlay.style.visibility = 'hidden';
-    let lines = [];
-    try {
-      let serpHeld = false;
-      for (let attempt = 0; attempt < 60; attempt++) {
-        const serp = document.querySelector('[aria-label="SERP Analysis"]');
-        if (serp) {
-          const placeholder = serp.querySelector('.kwo-invisible-component');
-          if (placeholder && placeholder.getBoundingClientRect().height < 8) placeholder.style.minHeight = '220px';
-          const rect = serp.getBoundingClientRect();
-          const inView = rect.top < window.innerHeight - 40 && rect.bottom > 40;
-          if (!serpHeld || !inView) {
-            const top = rect.top + (window.scrollY || document.documentElement.scrollTop || 0) - 90;
-            window.scrollTo(0, Math.max(0, top));
-            window.dispatchEvent(new Event('scroll'));
-            serpHeld = true;
-          }
-        }
-        if (attempt === 4) _forceKeywordSerpVisible();
-        await new Promise(function (resolve) { setTimeout(resolve, 500); });
-        lines = _kwPageLines();
-        if (_kwSerpRows(lines).some(function (row) { return row.kind === 'result'; })) return lines;
-      }
-      return lines.length ? lines : _kwPageLines();
-    } finally {
-      if (overlay) overlay.style.visibility = previousVisibility || '';
-      window.scrollTo(0, 0);
-    }
-  }
-
-  async function _collectKeywordOverviewDetails() {
-    _showPdfProgress('Loading keyword widgets...');
-    await _loadPageWidgetsForPdf();
-    _showPdfProgress('Loading SERP analysis...');
-    const lines = await _waitForKeywordSerpLines();
-    const serpRows = _kwSerpRows(lines);
-    const phrase = (new URLSearchParams(window.location.search).get('q') || '').trim();
-    const kdLine = _kwValueAfter(lines, 'Keyword Difficulty');
-    const kdNote = (function () {
-      const idx = lines.findIndex(function (line) { return line.toLowerCase() === 'keyword difficulty'; });
-      return idx >= 0 ? (lines[idx + 2] || '') : '';
-    })();
-    const kdExplain = (function () {
-      const idx = lines.findIndex(function (line) { return line.toLowerCase() === 'keyword difficulty'; });
-      const note = idx >= 0 ? (lines[idx + 3] || '') : '';
-      return /^this keyword will demand/i.test(note) ? note : '';
-    })();
-    function ideaTotals(sectionLines) {
-      const count = sectionLines[0] && /^\d/.test(sectionLines[0]) ? sectionLines[0] : '';
-      const totalIdx = sectionLines.findIndex(function (line) { return /^total volume:?$/i.test(line); });
-      const total = totalIdx >= 0 ? (sectionLines[totalIdx + 1] || '') : '';
-      return { count: count, total: total };
-    }
-    const variationLines = _kwSection(lines, 'Keyword Variations', ['Questions', 'Keyword Strategy', 'SERP Analysis']);
-    const questionLines = _kwSection(lines, 'Questions', ['Keyword Strategy', 'SERP Analysis']);
-    const variationTotals = ideaTotals(variationLines);
-    const questionTotals = ideaTotals(questionLines);
-    const strategyLines = _kwSection(lines, 'Keyword Strategy', ['View all clusters', 'SERP Analysis']);
-    const strategy = [];
-    for (let i = 0; i < strategyLines.length; i++) {
-      const topic = strategyLines[i];
-      if (!topic || /^get topics/i.test(topic) || /^intents:/i.test(topic) || /^view all/i.test(topic)) continue;
-      const next = strategyLines[i + 1] || '';
-      if (/^intents:/i.test(next)) {
-        strategy.push([topic, next.replace(/^Intents:\s*/i, '')]);
-        i += 1;
-      } else {
-        strategy.push([topic, '']);
-      }
-    }
-    const serpSummaryIdx = lines.findIndex(function (line) { return line.toLowerCase() === 'average top 10'; });
-    return {
-      phrase: phrase,
-      volume: _kwValueAfter(lines, 'Volume'),
-      kd: kdLine,
-      kdNote: /^(hard|medium|easy|very hard|very easy)$/i.test(kdNote) ? kdNote : '',
-      kdExplain: kdExplain,
-      variationCount: variationTotals.count,
-      variationTotal: variationTotals.total,
-      questionCount: questionTotals.count,
-      questionTotal: questionTotals.total,
-      globalVolume: _kwValueAfter(lines, 'Global Volume'),
-      intent: _kwValueAfter(lines, 'Intent'),
-      cpc: _kwValueAfter(lines, 'CPC'),
-      density: _kwValueAfter(lines, 'Competitive Density'),
-      pla: _kwValueAfter(lines, 'PLA'),
-      ads: _kwValueAfter(lines, 'Ads'),
-      countries: _kwCountryRows(lines),
-      variations: _kwKeywordRows(variationLines),
-      questions: _kwKeywordRows(questionLines),
-      strategy: strategy,
-      serpAverage: serpSummaryIdx >= 0 ? [lines[serpSummaryIdx + 1] || '', lines[serpSummaryIdx + 2] || '', lines[serpSummaryIdx + 3] || ''] : [],
-      serpFeatures: _kwValueAfter(lines, 'SERP Features'),
-      serpMode: _kwSerpMode(lines),
-      serpResults: _kwValueAfter(lines, 'Results'),
-      serp: serpRows
-    };
-  }
-
-  function _renderKeywordDetailsPdf(details) {
-    const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ orientation: 'l', unit: 'mm', format: 'a4' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    let y = 16;
-    function ensure(space) {
-      if (y + space < 190) return;
-      pdf.addPage();
-      y = 16;
-    }
-    function heading(text) {
-      ensure(12);
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(12);
-      pdf.setTextColor(76, 0, 199);
-      pdf.text(text, 14, y);
-      y += 7;
-    }
-    function line(text) {
-      ensure(7);
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(10);
-      pdf.setTextColor(30, 30, 30);
-      const wrapped = pdf.splitTextToSize(String(text || ''), pageW - 28);
-      pdf.text(wrapped, 14, y);
-      y += wrapped.length * 5 + 1;
-    }
-    function table(head, rows, columnStyles, fontSize) {
-      if (!rows || !rows.length) return;
-      ensure(18);
-      const size = fontSize || 8;
-      pdf.autoTable({
-        startY: y,
-        head: [head],
-        body: rows,
-        theme: 'striped',
-        headStyles: { fillColor: [76, 0, 199], textColor: 255, fontStyle: 'bold', fontSize: size, overflow: 'linebreak' },
-        styles: { fontSize: size, cellPadding: 1.4, overflow: 'linebreak', valign: 'middle' },
-        columnStyles: columnStyles || {},
-        margin: { left: 10, right: 10 }
-      });
-      y = pdf.lastAutoTable.finalY + 8;
-    }
-
-    pdf.setFillColor(76, 0, 199);
-    pdf.rect(0, 0, pageW, 18, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(13);
-    pdf.text('Keyword Overview details', 14, 11);
-    y = 28;
-    line('Keyword: ' + (details.phrase || ''));
-    line('Database: ' + ((new URLSearchParams(window.location.search).get('db') || 'us').toUpperCase()) + ' | Device: Desktop');
-    heading('Keyword summary');
-    table(['Metric', 'Value'], [
-      ['Volume', details.volume || 'n/a'],
-      ['Keyword Difficulty', (details.kd || 'n/a') + (details.kdNote ? ' ' + details.kdNote : '')],
-      ['Global Volume', details.globalVolume || 'n/a'],
-      ['Intent', details.intent || 'n/a'],
-      ['CPC', details.cpc || 'n/a'],
-      ['Competitive Density', details.density || 'n/a'],
-      ['PLA', details.pla || 'n/a'],
-      ['Ads', details.ads || 'n/a']
-    ]);
-    if (details.kdExplain) line(details.kdExplain);
-    heading('Global Volume by country');
-    table(['Code', 'Country', 'Volume'], details.countries);
-    heading('Keyword Variations');
-    if (details.variationCount || details.variationTotal) {
-      line((details.variationCount || '') + (details.variationTotal ? '  Total Volume: ' + details.variationTotal : ''));
-    }
-    table(['Keyword', 'Volume', 'KD %'], details.variations);
-    heading('Questions');
-    if (details.questionCount || details.questionTotal) {
-      line((details.questionCount || '') + (details.questionTotal ? '  Total Volume: ' + details.questionTotal : ''));
-    }
-    table(['Keyword', 'Volume', 'KD %'], details.questions);
-    heading('Keyword Strategy');
-    table(['Topic', 'Intents'], details.strategy);
-    heading('SERP Analysis');
-    if (details.serpResults) line('Results: ' + details.serpResults);
-    if (details.serpMode === 'domain' && details.serpAverage && details.serpAverage[0]) {
-      line('Average Top 10 — Domain AS ' + details.serpAverage[0] + ', Backlinks ' + details.serpAverage[1] + ', Search Traffic ' + details.serpAverage[2]);
-    }
-    if (details.serpFeatures) line('SERP Features: ' + details.serpFeatures);
-    const serpBody = (details.serp || []).map(function (row) {
-      if (row.kind === 'feature') {
-        const blank = details.serpMode === 'domain' ? ['', row.label, '', '', '', '', ''] : ['', row.label, '', '', '', '', '', ''];
-        return blank;
-      }
-      const cells = (row.cells || row).slice();
-      if (details.serpMode === 'domain') cells[2] = _pdfBreakableUrl(cells[2]);
-      else cells[1] = _pdfBreakableUrl(cells[1]);
-      return cells;
-    });
-    if (details.serpMode === 'domain') {
-      table(['Pos', 'Domain', 'URL', 'Domain AS', 'Backlinks', 'Search Traffic', 'Features'], serpBody, {
-        0: { cellWidth: 12, halign: 'center' },
-        1: { cellWidth: 36 },
-        2: { cellWidth: 118 },
-        3: { cellWidth: 20, halign: 'right' },
-        4: { cellWidth: 24, halign: 'right' },
-        5: { cellWidth: 28, halign: 'right' },
-        6: { cellWidth: 28 }
-      }, 7);
-    } else {
-      table(['Pos', 'URL', 'Page AS', 'Ref. Domains', 'Backlinks', 'Search Traffic', 'URL Keywords', 'Features'], serpBody, {
-        0: { cellWidth: 12, halign: 'center' },
-        1: { cellWidth: 128 },
-        2: { cellWidth: 16, halign: 'right' },
-        3: { cellWidth: 22, halign: 'right' },
-        4: { cellWidth: 22, halign: 'right' },
-        5: { cellWidth: 26, halign: 'right' },
-        6: { cellWidth: 24, halign: 'right' },
-        7: { cellWidth: 26 }
-      }, 7);
-    }
-    return pdf.output('arraybuffer');
-  }
-
-  async function _appendKeywordOverviewDetails(officialBlob) {
-    _showPdfProgress('Collecting keyword details...');
-    const details = await _collectKeywordOverviewDetails();
-    if (!details.volume || !details.kd || !details.globalVolume) {
-      throw new Error('Keyword details were not loaded on the page');
-    }
-    if (!details.serp || !details.serp.some(function (row) { return row.kind === 'result' || (Array.isArray(row) && row[0]); })) {
-      throw new Error('SERP analysis was not loaded on the page');
-    }
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
-    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');
-    _showPdfProgress('Rendering keyword details...');
-    const extraBytes = _renderKeywordDetailsPdf(details);
-    _showPdfProgress('Merging keyword details...');
-    const merged = await window.PDFLib.PDFDocument.create();
-    const officialDoc = await window.PDFLib.PDFDocument.load(await officialBlob.arrayBuffer());
-    const detailsDoc = await window.PDFLib.PDFDocument.load(extraBytes);
-    const detailPages = await merged.copyPages(detailsDoc, detailsDoc.getPageIndices());
-    detailPages.forEach(function (page) { merged.addPage(page); });
-    const officialPages = await merged.copyPages(officialDoc, officialDoc.getPageIndices());
-    officialPages.forEach(function (page) { merged.addPage(page); });
-    const bytes = await merged.save();
-    return new Blob([bytes], { type: 'application/pdf' });
-  }
-
-  async function _exportOfficialGraphqlPdf(config) {
-    window._semrushAllowOfficialPdf = true;
-    try {
-      _showPdfProgress('Generating official Semrush PDF...');
-      const meta = _reportMeta();
-      const resolved = config || await _resolveOfficialExportConfig();
-      if (!resolved || !resolved.templateType || !resolved.templateParameters) {
-        throw new Error('Official PDF settings were not found on this page');
-      }
-      const templateParameters = resolved.templateParameters;
-      const templateType = resolved.templateType;
-      let report = await _findMatchingOfficialReport(templateType, templateParameters);
-      if (!report) {
-        _showPdfProgress('Creating official report...');
-        try {
-          report = await _createOfficialLiteOrder(templateType, templateParameters);
-        } catch (createErr) {
-          const msg = String((createErr && createErr.message) || createErr || '');
-          if (!/limit|forbidden|frozen/i.test(msg)) throw createErr;
-          await _ensureOfficialReportSlot();
-          report = await _createOfficialLiteOrder(templateType, templateParameters);
-        }
-      }
-      _showPdfProgress('Building detailed PDF...');
-      const pdfPath = await _generateOfficialPdfPath(report.id);
-      _showPdfProgress('Downloading PDF...');
-      const filename = _officialPdfFilename(pdfPath, meta);
-      if (_isKeywordGapPage()) {
-        const resp = await originalFetch(_absoluteProxyUrl(pdfPath), { credentials: 'include' });
-        if (!resp.ok) throw new Error('PDF download failed (HTTP ' + resp.status + ')');
-        let blob = await resp.blob();
-        _showPdfProgress('Adding Keyword Gap details...');
-        blob = await _appendKeywordGapDetails(blob);
-        _downloadBlob(blob, filename);
-      } else {
-        await _downloadFromUrl(pdfPath, filename);
-      }
-    } finally {
-      window._semrushAllowOfficialPdf = false;
-    }
-  }
-
   async function _exportPdf() {
-    if (window._semrushPdfExportRunning) return;
-    window._semrushPdfExportRunning = true;
-    window._semrushPdfExportStartedAt = Date.now();
-    window._semrushAllowOfficialPdf = true;
-    let officialError = null;
-    let resolvedOfficial = false;
-    try {
-      _showPdfProgress('Reading official PDF settings...');
-      const config = await _resolveOfficialExportConfig();
-      if (config && config.templateType && config.templateParameters) {
-        resolvedOfficial = true;
-        await _exportOfficialGraphqlPdf(config);
-        window._semrushLastExportIntent = null;
-        _hidePdfProgress();
-        window._semrushPdfExportRunning = false;
-        return;
-      }
-    } catch (err) {
-      officialError = err;
-      console.warn('[PDF] Official export failed', err);
-    } finally {
-      window._semrushAllowOfficialPdf = false;
-    }
-    try {
-      if (_isKeywordOverviewDetailsPage()) {
-        try {
-          _showPdfProgress('Building keyword details PDF...');
-          await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-          await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
-          const details = await _collectKeywordOverviewDetails();
-          if (!details.volume || !details.kd || !details.globalVolume || !details.serp || !details.serp.some(function (row) { return row.kind === 'result'; })) {
-            throw new Error('Keyword details were not loaded on the page');
-          }
-          const bytes = _renderKeywordDetailsPdf(details);
-          const phrase = (details.phrase || 'keyword').replace(/[^\w.-]+/g, '-');
-          _downloadBlob(new Blob([bytes], { type: 'application/pdf' }), phrase + '-Keyword-Overview-report.pdf');
-          _hidePdfProgress();
-          return;
-        } catch (detailErr) {
-          officialError = officialError || detailErr;
-          _hidePdfProgress();
-          alert('PDF export failed: ' + ((detailErr && detailErr.message) || officialError || 'Keyword details were not loaded on the page'));
-          return;
-        }
-      }
-      if (resolvedOfficial || officialError || _nativePdfExportButtons().length) {
-        window._semrushPdfExportRunning = false;
-        try {
-          return await _exportLocalPdf();
-        } catch (localErr) {
-          _hidePdfProgress();
-          alert('Official PDF export failed: ' + ((officialError && officialError.message) || officialError || (localErr && localErr.message) || 'Could not read the official PDF settings on this page'));
-          return;
-        }
-      }
-      window._semrushPdfExportRunning = false;
-      return await _exportLocalPdf();
-    } finally {
-      window._semrushPdfExportRunning = false;
-    }
+    return _exportLocalPdf();
   }
 
   function _showExportPanel(c, name) {
@@ -3570,6 +2233,7 @@
 
   /* ================= HIJACK EXPORT BUTTON ================= */
   function hijackExport(e) {
+    if (window._semrushPdfExportRunning) return;
     const target = e.target;
     if (!target || !target.closest) return;
     if (target.closest('#semrush-export-container, #semrush-pdf-progress')) return;
@@ -3580,8 +2244,6 @@
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
-
-    if (window._semrushPdfExportRunning) return;
 
     _hideOfficialModals();
 

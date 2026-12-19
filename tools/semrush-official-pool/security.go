@@ -534,52 +534,17 @@ func stripDivByClass(htmlStr, targetClass string) string {
 	return htmlStr
 }
 
-// stripSemrushFooter removes the official marketing footer (Contact us / plans / copyright)
-// before HTML reaches the browser.
-func stripSemrushFooter(htmlStr string) string {
-	htmlStr = stripDivByClass(htmlStr, "srf-layout__footer")
-	searchFrom := 0
-	for searchFrom < len(htmlStr) {
-		lower := strings.ToLower(htmlStr)
-		rel := strings.Index(lower[searchFrom:], "<footer")
-		if rel < 0 {
-			break
-		}
-		start := searchFrom + rel
-		tagEndRel := strings.Index(htmlStr[start:], ">")
-		if tagEndRel < 0 {
-			break
-		}
-		openTag := htmlStr[start : start+tagEndRel+1]
-		openLower := strings.ToLower(openTag)
-		if !strings.Contains(openLower, "srf-footer") && !strings.Contains(openLower, `id="srf-footer"`) && !strings.Contains(openLower, `id='srf-footer'`) {
-			searchFrom = start + 7
-			continue
-		}
-		closeRel := strings.Index(lower[start:], "</footer>")
-		if closeRel < 0 {
-			htmlStr = htmlStr[:start]
-			break
-		}
-		end := start + closeRel + len("</footer>")
-		htmlStr = htmlStr[:start] + htmlStr[end:]
-		searchFrom = start
-	}
-	return htmlStr
-}
-
 func injectProOverlay(body string) string {
 	body = stripDivByClass(body, "snav-header__end")
-	body = stripSemrushFooter(body)
 	if strings.Contains(body, "data-tm-pro-overlay") {
 		return body
 	}
-	snippet := `<style data-tm-pro-clean>.snav-header__end,#onetrust-consent-sdk,#onetrust-banner-sdk,.ot-sdk-container,.ch2,.ch2-container,#ch2-dialog,#srf-footer,footer.srf-footer,.srf-layout__footer{display:none!important;visibility:hidden!important;pointer-events:none!important;height:0!important;overflow:hidden!important}</style><script data-tm-pro-overlay>(function(){
+	snippet := `<style data-tm-pro-clean>.snav-header__end,#onetrust-consent-sdk,#onetrust-banner-sdk,.ot-sdk-container,.ch2,.ch2-container,#ch2-dialog{display:none!important;visibility:hidden!important;pointer-events:none!important}</style><script data-tm-pro-overlay>(function(){
 // Keep browser cookie jar clean (official auth cookies live only in server DB)
 try{document.cookie.split(";").forEach(function(c){var n=c.split("=")[0].trim();if(n&&n!=="sem_pro_session"){document.cookie=n+"=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/";}});}catch(e){}
 function cleanSemrushUI(){
   try{
-    document.querySelectorAll(".snav-header__end,#srf-footer,footer.srf-footer,.srf-layout__footer").forEach(function(el){el.remove();});
+    document.querySelectorAll(".snav-header__end").forEach(function(el){el.remove();});
     var sels=["#onetrust-consent-sdk","#onetrust-banner-sdk",".ot-sdk-container",".ch2",".ch2-container","#ch2-dialog","[data-region='c1']","[id*='cookie' i]","[class*='cookie' i]","[id*='consent' i]","[class*='consent' i]"];
     sels.forEach(function(sel){
       try{

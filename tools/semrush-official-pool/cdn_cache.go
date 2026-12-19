@@ -142,7 +142,7 @@ func serveCachedCDN(w http.ResponseWriter, r *http.Request) (served bool, isLead
 	if key == "" {
 		return false, false
 	}
-	if serveDiskCDN(w, r, key) {
+	if serveDiskCDN(w, key) {
 		return true, false
 	}
 	leader, done := joinCDNFlight(key)
@@ -154,7 +154,7 @@ func serveCachedCDN(w http.ResponseWriter, r *http.Request) (served bool, isLead
 	case <-time.After(cdnFlightWait):
 		log.Printf("[CDN_CACHE] WAIT timeout key=%s — falling through to upstream", trimKey(key))
 	}
-	if serveDiskCDN(w, r, key) {
+	if serveDiskCDN(w, key) {
 		return true, false
 	}
 	return false, false
@@ -167,7 +167,7 @@ func trimKey(key string) string {
 	return key
 }
 
-func serveDiskCDN(w http.ResponseWriter, r *http.Request, key string) bool {
+func serveDiskCDN(w http.ResponseWriter, key string) bool {
 	bodyPath, metaPath := cdnFilePath(key)
 	metaBytes, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -185,24 +185,6 @@ func serveDiskCDN(w http.ResponseWriter, r *http.Request, key string) bool {
 	now := time.Now()
 	_ = os.Chtimes(bodyPath, now, now)
 	_ = os.Chtimes(metaPath, now, now)
-	body, err := io.ReadAll(file)
-	if err != nil {
-		return false
-	}
-	// Disk stores decoded origin bytes (host-agnostic). Rewrite JS/CSS on every HIT
-	// so dynamic imports stay on this proxy host instead of static.semrush.com.
-	lowerCT := strings.ToLower(meta.ContentType)
-	pathLower := ""
-	if r != nil && r.URL != nil {
-		pathLower = strings.ToLower(r.URL.Path)
-	}
-	isText := strings.Contains(lowerCT, "javascript") || strings.Contains(lowerCT, "text/css") ||
-		strings.Contains(lowerCT, "application/json") ||
-		strings.HasSuffix(pathLower, ".js") || strings.HasSuffix(pathLower, ".mjs") || strings.HasSuffix(pathLower, ".css")
-	if isText && r != nil && len(body) > 0 {
-		_, proxyHost, proxyOrigin := proxyOriginFor(r)
-		body = []byte(rewriteBodyStrings(string(body), proxyHost, proxyOrigin))
-	}
 	if meta.ContentType != "" {
 		w.Header().Set("Content-Type", meta.ContentType)
 	}
@@ -215,7 +197,7 @@ func serveDiskCDN(w http.ResponseWriter, r *http.Request, key string) bool {
 		meta.Status = http.StatusOK
 	}
 	w.WriteHeader(meta.Status)
-	n, _ := w.Write(body)
+	n, _ := io.Copy(w, file)
 	log.Printf("[CDN_CACHE] HIT %s (%d bytes)", trimKey(key), n)
 	return true
 }
