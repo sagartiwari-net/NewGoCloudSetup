@@ -201,12 +201,12 @@ func serveDiskCDN(w http.ResponseWriter, r *http.Request, key string) bool {
 		strings.HasSuffix(pathLower, ".js") || strings.HasSuffix(pathLower, ".mjs") || strings.HasSuffix(pathLower, ".css")
 	if isText && r != nil && len(body) > 0 {
 		_, proxyHost, proxyOrigin := proxyOriginFor(r)
-		body = []byte(rewriteProxiedBody(string(body), proxyHost, proxyOrigin))
+		body = []byte(rewriteBodyStrings(string(body), proxyHost, proxyOrigin))
 	}
 	if meta.ContentType != "" {
 		w.Header().Set("Content-Type", meta.ContentType)
 	}
-	w.Header().Set("Cache-Control", cdnBrowserCacheControl())
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Del("Pragma")
 	w.Header().Del("Expires")
 	w.Header().Set("X-Proxy-Cache", "HIT")
