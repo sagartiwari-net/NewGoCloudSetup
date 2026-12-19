@@ -311,7 +311,9 @@ func isLoggedOutBody(status int, reqPath string, contentType string, body []byte
 		return true, "api_401"
 	}
 	ct := strings.ToLower(contentType)
-	if !strings.Contains(ct, "text/html") && !strings.Contains(ct, "application/json") {
+	isHTML := strings.Contains(ct, "text/html")
+	isJSON := strings.Contains(ct, "application/json")
+	if !isHTML && !isJSON {
 		return false, ""
 	}
 	// Inspect up to 256KB for guest markers
@@ -327,6 +329,11 @@ func isLoggedOutBody(status int, reqPath string, contentType string, body []byte
 		strings.Contains(s, `"usertype": "unlogged"`) || strings.Contains(s, `"usertype":"unlogged"`) ||
 		strings.Contains(s, `"user_type": "unlogged"`) || strings.Contains(s, `"user_type":"unlogged"`) {
 		return true, "unlogged_analytics_marker"
+	}
+	// Login/signup phrases are normal UI copy inside translation JSON.
+	// Only HTML documents are treated as logged-out pages.
+	if !isHTML {
+		return false, ""
 	}
 	if strings.Contains(s, "Don't have a Semrush account?") || strings.Contains(s, "Don&#39;t have a Semrush account?") {
 		return true, "login_page_marker"
@@ -399,7 +406,7 @@ func rewriteBodyStrings(bodyStr, proxyHost, proxyOrigin string) string {
 func buildInjectedScripts(proxyHost, proxyOrigin string) string {
 	// Zero-cookie-leak client rewrite + DOM deletion (NOT just display:none) + dynamic top-right Server Switcher + embedded custom export-tool.js
 	antiFlashCSS := `<style id="__smo_clean_css">
-.ch2,.ch2-container,#ch2-dialog,[data-region="c1"],#ch2-dialog-title,#ch2-dialog-description,#onetrust-banner-sdk,.ot-sdk-container,div.snav-header__end,#raspr-hm-root-button,button.help-menu__button,[data-test="header-menu__user"],#srf-header-user-menu{display:none!important;visibility:hidden!important;pointer-events:none!important;}
+.ch2,.ch2-container,#ch2-dialog,[data-region="c1"],#ch2-dialog-title,#ch2-dialog-description,#onetrust-banner-sdk,.ot-sdk-container,div.snav-header__end,#raspr-hm-root-button,button.help-menu__button,[data-test="header-menu__user"],#srf-header-user-menu,#srf-footer,footer.srf-footer,.srf-layout__footer{display:none!important;visibility:hidden!important;pointer-events:none!important;height:0!important;overflow:hidden!important;}
 </style>`
 	switcherAndRewrite := antiFlashCSS + `<script>(function(){
 if(window.__SMO_INIT__)return;window.__SMO_INIT__=true;
@@ -443,6 +450,9 @@ function isProtected(el){
 function purgeUnwantedDOM(){
   var sels=[
     "div.snav-header__end",
+    "#srf-footer",
+    "footer.srf-footer",
+    ".srf-layout__footer",
     "[data-test='header-menu__user']",
     "#srf-header-user-menu",
     ".srf-header__menu-item--user",
@@ -914,6 +924,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			if isHTML {
 				// Server-side HTML removal: completely strip right-side Semrush account/profile header BEFORE browser receives it!
 				s = stripDivByClass(s, "snav-header__end")
+				s = stripSemrushFooter(s)
 				s = injectProOverlay(s)
 				injected := buildInjectedScripts(proxyHost, proxyOrigin)
 				if idx := strings.Index(strings.ToLower(s), "</head>"); idx >= 0 {
