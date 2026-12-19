@@ -285,15 +285,18 @@ func ensureAutomationTables(db *sql.DB) {
 	}
 	ensureAmzToolsConsultantJobs(db)
 	ensureAmzRecloudPoolJob(db)
-	ensureNoxtoolsJobs(db)
+	if automationRetireEnabled() {
+		ensureNoxtoolsJobs(db)
+	}
 	ensureNoxRecloudPoolJob(db)
 	ensureNoxSiteAuditRecloudPoolJob(db)
 	ensureAzadRecloudPoolLinks(db)
 	removeMarkhorFromRecloudPool(db)
 	ensureSeoshopeRecloudPoolJob(db)
 	ensureSeoshopeSiteAuditRecloudPoolJob(db) // after Seoshope credential/home seed
-	ensureRankytoolsJobs(db)
-	ensure5starseotoolsJobs(db)
+	if automationRetireEnabled() {
+		retireUnusedAutomationJobs(db)
+	}
 	ensureChatGPTAmzPremiumJob(db)
 	if strings.TrimSpace(os.Getenv("GT4RENTS_MYSQL_PASSWORD")) == "" {
 		return
@@ -306,7 +309,9 @@ func ensureAutomationTables(db *sql.DB) {
 }
 
 // ensureAmzToolsConsultantJobs restores the original ATC automation only:
-//   Home (session) + Shared (Helium Diamond + cookie followers) + Keepa (browseanywhere).
+//
+//	Home (session) + Shared (Helium Diamond + cookie followers) + Keepa (browseanywhere).
+//
 // Semrush pool (sr02) lives on provider amz_sr02 — never mixed here.
 func ensureAmzToolsConsultantJobs(db *sql.DB) {
 	if db == nil {
@@ -449,79 +454,87 @@ func ensureAmzToolsConsultantJobs(db *sql.DB) {
 	}
 }
 
-// ensureNoxtoolsJobs seeds Azad-style jobs for the NoxTools credential:
-//   1) session/homepage — keeps Storage PHPSESSID warm (login when dead)
-//   2) Semrush 1 → nxsm1
-//   3) Site Audit 1–3 → nxaud1 / nxaud2 / nxaud3 (one-click recloud; share homepage cookie)
-// Credential must already exist (created in the panel UI). Jobs are idempotent.
+// ensureNoxtoolsJobs retires only the named old one-click NoxTools jobs.
+// Nox Semrush Pool, Nox Site Audit Pool, and any other Nox jobs stay.
 func ensureNoxtoolsJobs(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	var credID int
-	if db.QueryRow(`SELECT id FROM automation_credentials WHERE provider='noxtools' ORDER BY id LIMIT 1`).Scan(&credID) != nil || credID <= 0 {
+	retireAutomationJobsByName(db, []string{"noxtools home", "noxtools semrush 1", "noxtools site audit 1"})
+}
+
+var retiredAutomationJobNames = []string{
+	"5starseotools home",
+	"azad grammarly",
+	"azad jasper",
+	"azad kwfinder",
+	"azad leonardo",
+	"azad quillbot",
+	"azad rewritify",
+	"azad semrush 2",
+	"azad semrush 5",
+	"azad semrush audit 1",
+	"markhor home",
+	"markhor semrush 1",
+	"markhor semrush pool",
+	"noxtools home",
+	"noxtools semrush 1",
+	"noxtools site audit 1",
+	"rankytools home",
+	"rankytools semrush",
+}
+
+func retireAutomationJobsByName(db *sql.DB, names []string) {
+	if db == nil {
 		return
 	}
-	interval := 20
-	var homeInterval int
-	if db.QueryRow(`SELECT interval_minutes FROM automation_jobs WHERE credential_id=? AND job_kind='session' ORDER BY id LIMIT 1`, credID).Scan(&homeInterval) == nil && homeInterval >= 5 {
-		interval = homeInterval
+	for _, name := range names {
+		retireAutomationJobs(db, `LOWER(TRIM(name))='`+strings.ReplaceAll(name, "'", "''")+`'`)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	next := time.Now().UTC().Add(time.Duration(interval) * time.Minute).Format(time.RFC3339)
+}
 
-	var sessionID int
-	if db.QueryRow(`SELECT id FROM automation_jobs WHERE credential_id=? AND job_kind='session' ORDER BY id LIMIT 1`, credID).Scan(&sessionID) != nil || sessionID <= 0 {
-		if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
-			VALUES (?,?,?,0,0,?,1,1,?,'','','',?,?, 'session')`,
-			"NoxTools Home", "noxtools", credID, interval, next, now, now); err != nil {
-			log.Printf("[automation] noxtools home job: %v", err)
-		} else {
-			log.Printf("[automation] added NoxTools Home session job")
-		}
-	} else {
-		// Keep interval + enabled as the operator set them (Disable must stick).
-		_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, "NoxTools Home", sessionID)
-	}
+func automationRetireEnabled() bool {
+	return strings.TrimSpace(os.Getenv("GT4RENTS_MYSQL_PASSWORD")) != ""
+}
 
-	recloudID := func(prefix string) int {
-		var id int
-		_ = db.QueryRow(`SELECT id FROM websites
-			WHERE kind='recloud' AND (lower(domain)=lower(?) OR lower(domain)=lower(?))
-			ORDER BY CASE WHEN domain LIKE '%.upays.in' THEN 0 ELSE 1 END, id LIMIT 1`,
-			prefix+".upays.in", prefix+".gt4rents.com").Scan(&id)
-		return id
+func retireUnusedAutomationJobs(db *sql.DB) {
+	if db == nil {
+		return
 	}
-	ensureTool := func(name, prefix string) {
-		websiteID := recloudID(prefix)
-		if websiteID <= 0 {
-			log.Printf("[automation] noxtools job %s skipped; website %s.* missing", name, prefix)
-			return
-		}
-		var jobID int
-		err := db.QueryRow(`SELECT id FROM automation_jobs WHERE credential_id=? AND target_website_id=? AND COALESCE(job_kind,'tool')='tool' ORDER BY id LIMIT 1`,
-			credID, websiteID).Scan(&jobID)
-		if err == nil && jobID > 0 {
-			_, _ = db.Exec(`UPDATE automation_jobs SET name=? WHERE id=?`, name, jobID)
-			return
-		}
-		if _, err := db.Exec(`INSERT INTO automation_jobs (name, provider, credential_id, target_website_id, target_account_id, interval_minutes, enabled, run_requested, next_run_at, last_run_at, last_result, last_reason, created_at, updated_at, job_kind)
-			VALUES (?,?,?,?,0,?,1,0,?,'','','',?,?, 'tool')`,
-			name, "noxtools", credID, websiteID, interval, next, now, now); err != nil {
-			log.Printf("[automation] noxtools job %s: %v", name, err)
-			return
-		}
-		log.Printf("[automation] added NoxTools job %s → website %d", name, websiteID)
+	retireAutomationJobsByName(db, retiredAutomationJobNames)
+}
+
+func retireAutomationJobs(db *sql.DB, where string) {
+	rows, err := db.Query(`SELECT id, name FROM automation_jobs WHERE ` + where)
+	if err != nil {
+		return
 	}
-	ensureTool("NoxTools Semrush 1", "nxsm1")
-	ensureTool("NoxTools Site Audit 1", "nxaud1")
-	ensureTool("NoxTools Site Audit 2", "nxaud2")
-	ensureTool("NoxTools Site Audit 3", "nxaud3")
+	type dropJob struct {
+		id   int
+		name string
+	}
+	var drop []dropJob
+	for rows.Next() {
+		var item dropJob
+		if rows.Scan(&item.id, &item.name) == nil {
+			drop = append(drop, item)
+		}
+	}
+	rows.Close()
+	for _, item := range drop {
+		_, _ = db.Exec(`DELETE FROM automation_job_sites WHERE job_id=?`, item.id)
+		if _, err := db.Exec(`DELETE FROM automation_jobs WHERE id=?`, item.id); err != nil {
+			log.Printf("[automation] retire job %s: %v", item.name, err)
+			continue
+		}
+		log.Printf("[automation] retired unused job %q", item.name)
+	}
 }
 
 // ensureRankytoolsJobs seeds:
-//  1) session/homepage — Storage PHPSESSID (check cookie first, login when dead)
-//  2) Semrush → ryksm1 only (other Ranky tools follow via account_cookie_links / panel share)
+//  1. session/homepage — Storage PHPSESSID (check cookie first, login when dead)
+//  2. Semrush → ryksm1 only (other Ranky tools follow via account_cookie_links / panel share)
+//
 // Credential must already exist in the panel UI. Default interval: 20 minutes.
 func ensureRankytoolsJobs(db *sql.DB) {
 	if db == nil {
@@ -2006,7 +2019,6 @@ func ensureNoxRecloudPoolJob(db *sql.DB) {
 		log.Printf("[automation] added job %s → website %d", name, targetWid)
 		return int(id)
 	}
-	_ = ensureNoxJob("NoxTools Home", "session", 0)
 	toolJobID := ensureNoxJob("Nox Semrush Pool", "tool", wid)
 	if toolJobID <= 0 {
 		return
@@ -2121,7 +2133,6 @@ func removeMarkhorFromRecloudPool(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := db.Exec(`DELETE FROM recloud_pool_slots
 		WHERE LOWER(COALESCE(upstream_url,'')) LIKE '%markhorseotool.com%'
 		   OR COALESCE(pool_group,'') = ?`, markhorRecloudPoolGroup)
@@ -2133,14 +2144,8 @@ func removeMarkhorFromRecloudPool(db *sql.DB) {
 	} else if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("[automation] removed %d Markhor recloud pool slot(s)", n)
 	}
-	// Only the pool capture job — do not touch "Markhor Home" (used by logout-trigger tests / other tools).
-	if res, err := db.Exec(`UPDATE automation_jobs
-		SET enabled=0, run_requested=0, queued_cause='', updated_at=?
-		WHERE provider='markhor' AND enabled=1
-		  AND LOWER(TRIM(name)) = 'markhor semrush pool'`, now); err != nil {
-		log.Printf("[automation] disable markhor pool jobs: %v", err)
-	} else if n, _ := res.RowsAffected(); n > 0 {
-		log.Printf("[automation] disabled %d Markhor Semrush Pool job(s)", n)
+	if automationRetireEnabled() {
+		retireAutomationJobsByName(db, []string{"markhor home", "markhor semrush 1", "markhor semrush pool"})
 	}
 }
 
@@ -2211,6 +2216,12 @@ func ensureAzadRecloudPoolLinks(db *sql.DB) {
 	}
 	_ = ensureAzadJob("Azad Home", "session", 0)
 	jobID := ensureAzadJob("Azad Semrush Pool", "tool", wid)
+	if automationRetireEnabled() {
+		retireAutomationJobsByName(db, []string{
+			"azad grammarly", "azad jasper", "azad kwfinder", "azad leonardo",
+			"azad quillbot", "azad rewritify", "azad semrush 2", "azad semrush 5", "azad semrush audit 1",
+		})
+	}
 	if jobID <= 0 {
 		return
 	}
