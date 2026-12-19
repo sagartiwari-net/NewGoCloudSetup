@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -397,6 +398,48 @@ func proxyOriginFor(r *http.Request) (scheme, host, origin string) {
 	return scheme, host, scheme + "://" + host
 }
 
+const cdnRewriteVersion = "20261219b"
+
+var (
+	cdnAssetPlain   = regexp.MustCompile(`(?i)(?:(?:https?:)?//[^"'\\\s]+)?/(?:static-proxy|secure-proxy|cdn-proxy|ai-proxy)/[^"'\\\s]+\.(?:js|mjs|css)(?:\?[^"'\\\s]*)?`)
+	cdnAssetEscaped = regexp.MustCompile(`(?i)\\/(?:static-proxy|secure-proxy|cdn-proxy|ai-proxy)\\/(?:[^"'\\\s?]|\\/)+?\.(?:js|mjs|css)(?:\?[^"'\\\s]*)?`)
+)
+
+func appendCDNCacheBuster(assetURL string) string {
+	if strings.Contains(assetURL, "smv=") {
+		return assetURL
+	}
+	if strings.Contains(assetURL, "?") {
+		return assetURL + "&smv=" + cdnRewriteVersion
+	}
+	return assetURL + "?smv=" + cdnRewriteVersion
+}
+
+func bustCDNAssetURLs(bodyStr string) string {
+	bodyStr = cdnAssetPlain.ReplaceAllStringFunc(bodyStr, appendCDNCacheBuster)
+	return cdnAssetEscaped.ReplaceAllStringFunc(bodyStr, appendCDNCacheBuster)
+}
+
+func rewriteProxiedBody(bodyStr, proxyHost, proxyOrigin string) string {
+	return bustCDNAssetURLs(rewriteBodyStrings(bodyStr, proxyHost, proxyOrigin))
+}
+
+func cdnBrowserCacheControl() string {
+	return "private, no-cache, must-revalidate"
+}
+
+func upstreamQuery(raw string, isCDN bool) string {
+	if !isCDN || raw == "" {
+		return raw
+	}
+	vals, err := url.ParseQuery(raw)
+	if err != nil {
+		return raw
+	}
+	vals.Del("smv")
+	return vals.Encode()
+}
+
 func rewriteBodyStrings(bodyStr, proxyHost, proxyOrigin string) string {
 	repl := strings.NewReplacer(
 		"https://www.semrush.com", proxyOrigin,
@@ -433,7 +476,7 @@ if(window.__SMO_INIT__)return;window.__SMO_INIT__=true;
 var ORIGIN=` + strconv.Quote(proxyOrigin) + `,HOST=` + strconv.Quote(proxyHost) + `;
 function rw(u){
   if(typeof u!=="string")return u;
-  return u
+  u = u
     .replace(/^https?:\/\/www\.semrush\.com/i,ORIGIN)
     .replace(/^\/\/www\.semrush\.com/i,"//"+HOST)
     .replace(/^https?:\/\/static\.semrush\.com/i,ORIGIN+"/static-proxy")
@@ -444,6 +487,10 @@ function rw(u){
     .replace(/^\/\/cdn\.semrush\.com/i,"//"+HOST+"/cdn-proxy")
     .replace(/^https?:\/\/ai-visibility-index\.semrush\.com/i,ORIGIN+"/ai-proxy")
     .replace(/^\/\/ai-visibility-index\.semrush\.com/i,"//"+HOST+"/ai-proxy");
+  if(/\/(?:static|secure|cdn|ai)-proxy\//.test(u) && /\.(?:js|mjs|css)(?:$|\?)/.test(u) && !/[?&]smv=/.test(u)){
+    u += (u.indexOf("?")>=0?"&":"?")+"smv=` + cdnRewriteVersion + `";
+  }
+  return u;
 }
 var origFetch=window.fetch;
 if(origFetch){
@@ -805,8 +852,8 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&rt.totalHits, 1)
 
 		targetURL := "https://" + upstreamHost + rewrittenPath
-		if r.URL.RawQuery != "" {
-			targetURL += "?" + r.URL.RawQuery
+		if q := upstreamQuery(r.URL.RawQuery, isCDN); q != "" {
+			targetURL += "?" + q
 		}
 
 		upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, bytes.NewReader(reqBodyBytes))
@@ -962,7 +1009,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		isText := isHTML || strings.Contains(lowerCT, "javascript") || strings.Contains(lowerCT, "text/css") || strings.Contains(lowerCT, "application/json")
 		finalBody := bodyBytes
 		if decoded && isText {
-			s := rewriteBodyStrings(string(bodyBytes), proxyHost, proxyOrigin)
+			s := rewriteProxiedBody(string(bodyBytes), proxyHost, proxyOrigin)
 			if isHTML {
 				// Server-side HTML removal: completely strip right-side Semrush account/profile header BEFORE browser receives it!
 				s = stripDivByClass(s, "snav-header__end")
@@ -996,7 +1043,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 
 		// Browser cache for static CDN assets
 		if isCDN && resp.StatusCode == 200 {
-			w.Header().Set("Cache-Control", "public, max-age=259200, immutable")
+			w.Header().Set("Cache-Control", cdnBrowserCacheControl())
 		}
 
 		// Set ONLY our own HttpOnly sticky slot cookie (zero Semrush cookie leak!)
