@@ -401,8 +401,8 @@ func proxyOriginFor(r *http.Request) (scheme, host, origin string) {
 const cdnRewriteVersion = "20261219b"
 
 var (
-	cdnAssetPlain   = regexp.MustCompile(`(?i)(?:(?:https?:)?//[^"'\\\s]+)?/(?:static-proxy|secure-proxy|cdn-proxy|ai-proxy)/[^"'\\\s]+\.(?:js|mjs|css)(?:\?[^"'\\\s]*)?`)
-	cdnAssetEscaped = regexp.MustCompile(`(?i)\\/(?:static-proxy|secure-proxy|cdn-proxy|ai-proxy)\\/(?:[^"'\\\s?]|\\/)+?\.(?:js|mjs|css)(?:\?[^"'\\\s]*)?`)
+	cdnAssetPlain   = regexp.MustCompile(`(?i)((?:(?:https?:)?//[^"'\\\s]+)?/(?:static-proxy|secure-proxy|cdn-proxy|ai-proxy)/[^"'\\\s]+\.(?:js|mjs|css)(?:\?[^"'\\\s]*)?)([^A-Za-z0-9_]|$)`)
+	cdnAssetEscaped = regexp.MustCompile(`(?i)(\\/(?:static-proxy|secure-proxy|cdn-proxy|ai-proxy)\\/(?:[^"'\\\s?]|\\/)+?\.(?:js|mjs|css)(?:\?[^"'\\\s]*)?)([^A-Za-z0-9_]|$)`)
 )
 
 func appendCDNCacheBuster(assetURL string) string {
@@ -415,9 +415,19 @@ func appendCDNCacheBuster(assetURL string) string {
 	return assetURL + "?smv=" + cdnRewriteVersion
 }
 
+func bustCDNAssetMatch(re *regexp.Regexp, bodyStr string) string {
+	return re.ReplaceAllStringFunc(bodyStr, func(match string) string {
+		parts := re.FindStringSubmatch(match)
+		if len(parts) < 3 {
+			return match
+		}
+		return appendCDNCacheBuster(parts[1]) + parts[2]
+	})
+}
+
 func bustCDNAssetURLs(bodyStr string) string {
-	bodyStr = cdnAssetPlain.ReplaceAllStringFunc(bodyStr, appendCDNCacheBuster)
-	return cdnAssetEscaped.ReplaceAllStringFunc(bodyStr, appendCDNCacheBuster)
+	bodyStr = bustCDNAssetMatch(cdnAssetPlain, bodyStr)
+	return bustCDNAssetMatch(cdnAssetEscaped, bodyStr)
 }
 
 func rewriteProxiedBody(bodyStr, proxyHost, proxyOrigin string) string {

@@ -23,6 +23,24 @@ func TestRewriteProxiedBodyKeepsDashboardJSOnProxyHost(t *testing.T) {
 	}
 }
 
+func TestRewriteProxiedBodyDoesNotBustJSONURLs(t *testing.T) {
+	in := "return fetch(`https://static.semrush.com/siteaudit/i18n/messages_${e}.6983817b.json`).then(e=>e.json())"
+	out := rewriteProxiedBody(in, "127.0.0.1:5342", "http://127.0.0.1:5342")
+	if strings.Contains(out, ".js?smv=") || strings.Contains(out, "e.js?") {
+		t.Fatalf("json url or json() call was treated as javascript: %s", out)
+	}
+	if !strings.Contains(out, "http://127.0.0.1:5342/static-proxy/siteaudit/i18n/messages_${e}.6983817b.json") {
+		t.Fatalf("site audit json url was not kept intact: %s", out)
+	}
+	if !strings.Contains(out, ".then(e=>e.json())") {
+		t.Fatalf("json() call was rewritten: %s", out)
+	}
+	escaped := rewriteProxiedBody(`path:"https:\/\/static.semrush.com\/siteaudit\/i18n\/messages_en.6983817b.json"`, "127.0.0.1:5342", "http://127.0.0.1:5342")
+	if strings.Contains(escaped, `.js?smv=`) || !strings.Contains(escaped, `\/static-proxy\/siteaudit\/i18n\/messages_en.6983817b.json`) {
+		t.Fatalf("escaped json url was rewritten as javascript: %s", escaped)
+	}
+}
+
 func TestRewriteProxiedBodyBustsEscapedStaticJS(t *testing.T) {
 	out := rewriteProxiedBody(`path:"https:\/\/static.semrush.com\/unified-dashboard\/assets\/index-JJVDesPu.js"`, "smrspro.upays.in", "https://smrspro.upays.in")
 	if strings.Contains(out, "static.semrush.com") {
