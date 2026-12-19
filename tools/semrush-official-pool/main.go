@@ -305,10 +305,37 @@ func isHourlyReportLimitBody(body []byte) bool {
 		strings.Contains(s, "report limit for this hour")
 }
 
+func isJSI18nPath(reqPath string) bool {
+	p := strings.ToLower(strings.TrimSpace(reqPath))
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	return p == "/jsi18n" || strings.HasPrefix(p, "/jsi18n/")
+}
+
+func isScriptAssetPath(reqPath string) bool {
+	p := strings.ToLower(strings.TrimSpace(reqPath))
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	if isJSI18nPath(p) {
+		return true
+	}
+	if strings.HasPrefix(p, "/__static__/") || strings.HasPrefix(p, "/site/static/") {
+		return true
+	}
+	return strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css") || strings.HasSuffix(p, ".map")
+}
+
 func isLoggedOutBody(status int, reqPath string, contentType string, body []byte) (bool, string) {
 	lowerPath := strings.ToLower(reqPath)
 	if status == 401 && (strings.HasPrefix(lowerPath, "/seo/api/") || strings.HasPrefix(lowerPath, "/dpa/")) {
 		return true, "api_401"
+	}
+	// Script and static files are not session pages. From the server, /jsi18n/
+	// can return a 403 guest HTML document even while the slot cookie is valid.
+	if isScriptAssetPath(lowerPath) {
+		return false, ""
 	}
 	ct := strings.ToLower(contentType)
 	if !strings.Contains(ct, "text/html") && !strings.Contains(ct, "application/json") {
@@ -810,19 +837,34 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		if orig := upReq.Header.Get("Origin"); orig != "" {
 			upReq.Header.Set("Origin", "https://www.semrush.com")
 		}
+		if isScriptAssetPath(rewrittenPath) {
+			upReq.Header.Set("Accept", "*/*")
+			upReq.Header.Set("Sec-Fetch-Dest", "script")
+			upReq.Header.Set("Sec-Fetch-Mode", "no-cors")
+			upReq.Header.Del("Sec-Fetch-User")
+		}
 
 		// Inject slot cookie + server-side SSO-JWT + Custom-User-Hash strictly on the server (ZERO cookie leak to browser!)
+		// /jsi18n/ is a public translation script. Sending the slot session with it made Semrush
+		// answer the server with a 403 guest HTML page, and that page was treated as logout.
 		if !isCDN {
 			upReq.Header.Set("User-Agent", upstreamFixedUA)
-			upReq.Header.Set("Custom-User-Hash", rt.deviceFP)
-			upReq.Header.Set("Cookie", rt.slot.Cookie)
-			if rt.ssoJWT != "" {
-				if v := strings.TrimSpace(upReq.Header.Get("auth-data-jwt")); v == "" || v == "null" {
-					upReq.Header.Set("auth-data-jwt", rt.ssoJWT)
+			if isJSI18nPath(rewrittenPath) {
+				upReq.Header.Del("Cookie")
+				upReq.Header.Del("auth-data-jwt")
+				upReq.Header.Del("Custom-User-Hash")
+				upReq.Header.Set("Accept", "*/*")
+			} else {
+				upReq.Header.Set("Custom-User-Hash", rt.deviceFP)
+				upReq.Header.Set("Cookie", rt.slot.Cookie)
+				if rt.ssoJWT != "" {
+					if v := strings.TrimSpace(upReq.Header.Get("auth-data-jwt")); v == "" || v == "null" {
+						upReq.Header.Set("auth-data-jwt", rt.ssoJWT)
+					}
 				}
-			}
-			if st.needsActivate(rt) {
-				activateSlotSession(st, rt)
+				if st.needsActivate(rt) {
+					activateSlotSession(st, rt)
+				}
 			}
 		}
 
@@ -881,6 +923,15 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, decoded := decodeCompressedBody(contentEnc, rawBody)
 		ct := resp.Header.Get("Content-Type")
 
+		if isJSI18nPath(rewrittenPath) && (!decoded || resp.StatusCode != 200 || strings.Contains(strings.ToLower(ct), "text/html") || strings.Contains(strings.ToLower(ct), "application/json")) {
+			log.Printf("[SMO] jsi18n fallback wid=%d slot=%d status=%d ct=%s", st.websiteID, rt.slot.ID, resp.StatusCode, ct)
+			bodyBytes = []byte("/* jsi18n unavailable */\n")
+			ct = "application/javascript; charset=utf-8"
+			resp.StatusCode = 200
+			decoded = true
+			contentEnc = ""
+		}
+
 		if !isCDN && decoded {
 			// Never serve "You have too many active sessions" HTML to the browser — activate & retry or failover
 			lowerSample := strings.ToLower(string(bodyBytes))
@@ -893,6 +944,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if bad, why := isLoggedOutBody(resp.StatusCode, rewrittenPath, ct, bodyBytes); bad {
+				log.Printf("[SMO] logout body wid=%d slot=%d path=%s status=%d ct=%s reason=%s", st.websiteID, rt.slot.ID, rewrittenPath, resp.StatusCode, ct, why)
 				excluded[rt.slot.ID] = true
 				st.markSlotDown(rt, why, panelUser, panelIP)
 				continue
