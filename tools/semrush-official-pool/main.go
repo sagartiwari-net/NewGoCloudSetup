@@ -328,6 +328,16 @@ func isScriptAssetPath(reqPath string) bool {
 	return strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css") || strings.HasSuffix(p, ".map")
 }
 
+// isI18nAssetPath: translation files (e.g. /on-page-seo-checker/locales/en/translation.json) hold the wording of
+// the login and sign-up screens too, so their text says nothing about the session.
+func isI18nAssetPath(reqPath string) bool {
+	p := strings.ToLower(strings.TrimSpace(reqPath))
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	return strings.Contains(p, "/locales/") || strings.Contains(p, "/i18n/") || strings.HasSuffix(p, "translation.json")
+}
+
 func isLoggedOutBody(status int, reqPath string, contentType string, body []byte) (bool, string) {
 	lowerPath := strings.ToLower(reqPath)
 	if status == 401 && (strings.HasPrefix(lowerPath, "/seo/api/") || strings.HasPrefix(lowerPath, "/dpa/")) {
@@ -335,7 +345,11 @@ func isLoggedOutBody(status int, reqPath string, contentType string, body []byte
 	}
 	// Script and static files are not session pages. From the server, /jsi18n/
 	// can return a 403 guest HTML document even while the slot cookie is valid.
-	if isScriptAssetPath(lowerPath) {
+	if isScriptAssetPath(lowerPath) || isI18nAssetPath(lowerPath) {
+		return false, ""
+	}
+	// An error page (not found, server error) shows the guest header whoever asks; it is not a logout.
+	if status == 404 || status == 410 || status >= 500 {
 		return false, ""
 	}
 	ct := strings.ToLower(contentType)
