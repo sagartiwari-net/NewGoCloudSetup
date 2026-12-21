@@ -252,8 +252,17 @@
     });
   }
 
+  // Official Ahrefs strip (#ah-tb-serp-stats) only. The custom fallback bar is off
+  // because it showed different numbers than the official one. Set true to bring it back.
+  const USE_CUSTOM_FALLBACK = false;
+
   async function refresh() {
     ensureCss();
+    if (!USE_CUSTOM_FALLBACK) {
+      const old = document.getElementById(ID);
+      if (old) old.remove();
+      return;
+    }
     if (!isSearchPage()) {
       const b = document.getElementById(ID);
       if (b) b.classList.add("tm-qs-hidden");
