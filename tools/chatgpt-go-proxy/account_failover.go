@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"html"
 	"io"
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -432,6 +434,7 @@ func recoverPanelAPIAccount(
 	if !usesPanelAccountMode(cfg) || upstreamResp == nil || !isPanelAuthFailure(path, upstreamResp.StatusCode) {
 		return activeAcc, nil, false
 	}
+	logUpstreamAuthFailure(upstreamResp, activeAcc, currentUser, path)
 	nextAcc, err := switchToNextAccount(sessionToken, activeAcc.ID, activeAcc.Name, currentUser, "api_auth:"+http.StatusText(upstreamResp.StatusCode))
 	if err != nil || nextAcc.ID == activeAcc.ID {
 		log.Printf("[RECOVER] no other account for user %s: %v", currentUser, err)
@@ -494,4 +497,29 @@ func mergeWatchdogTriggers(cfg Config) []string {
 		}
 	}
 	return out
+}
+
+var authFailLogAt sync.Map // account id -> last log time
+
+// logUpstreamAuthFailure records what ChatGPT said when it refused an account (status and the start of its error
+// message, never a cookie), at most once a minute per account, so a dead login can be told from a harmless 401.
+func logUpstreamAuthFailure(resp *http.Response, acc ToolAccount, user, path string) {
+	now := time.Now()
+	if v, ok := authFailLogAt.Load(acc.ID); ok && now.Sub(v.(time.Time)) < time.Minute {
+		return
+	}
+	authFailLogAt.Store(acc.ID, now)
+	snippet := ""
+	if resp.Body != nil {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		snippet = strings.Join(strings.Fields(string(raw)), " ")
+		if len(snippet) > 160 {
+			snippet = snippet[:160]
+		}
+	}
+	log.Printf("[AUTH-FAIL] account=%s (ID:%d) user=%s status=%d path=%s ct=%q www-auth=%q body=%q",
+		acc.Name, acc.ID, user, resp.StatusCode, strings.Split(path, "?")[0],
+		resp.Header.Get("Content-Type"), resp.Header.Get("WWW-Authenticate"), snippet)
 }
