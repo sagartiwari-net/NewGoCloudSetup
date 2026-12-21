@@ -109,7 +109,7 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 	cacheKey := ""
 	var inflightLeader *inflightWait
 	if cacheable {
-		cacheKey = v4CacheKey(endpoint, query)
+		cacheKey = v4CacheKeyFor(endpoint, query)
 		if !fresh {
 			if hit, ok := v4CacheGet(cacheKey); ok {
 				_, _ = s.logUsage(sess, 0, endpoint, queryTarget(query), 0, true, hit.status)
@@ -875,6 +875,17 @@ func urlQueryUnescape(s string) (string, error) {
 		i++
 	}
 	return b.String(), nil
+}
+
+// v4CacheKeyFor keys the in-memory cache the same way the file cache does
+// (keyword+country / normalized domain), so a Fresh pull replaces the exact entry
+// the official strip reads even when JSON field order or extra fields differ.
+func v4CacheKeyFor(endpoint, query string) string {
+	if kind, key := fileCacheKey(endpoint, query); key != "" {
+		sum := sha1.Sum([]byte(endpoint + "|" + string(kind) + "|" + key))
+		return hex.EncodeToString(sum[:])
+	}
+	return v4CacheKey(endpoint, query)
 }
 
 func v4CacheKey(endpoint, query string) string {

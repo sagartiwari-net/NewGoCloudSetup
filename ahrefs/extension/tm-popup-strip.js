@@ -270,7 +270,7 @@
         status.style.color = '#fca5a5';
         notice.style.display = 'block';
         notice.style.background = '#7c2d12';
-        notice.textContent = r.error;
+        notice.textContent = r.message || r.error;
         return;
       }
       const msg = (r && r.message) || 'Fresh saved. Close popup and open extension again.';

@@ -816,15 +816,66 @@ importScripts('event.js');
           await setLocal({ tm_bar_block: null });
 
           let target = '';
+          let kwQuery = '';
+          let kwCountry = '';
           try {
             const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
             const tab = tabs && tabs[0];
             const u = tab && tab.url ? String(tab.url) : '';
             if (u && !u.startsWith('chrome://') && !u.startsWith('chrome-extension://') && !u.startsWith('about:')) {
-              target = new URL(u).hostname.replace(/^www\./, '');
+              const pu = new URL(u);
+              target = pu.hostname.replace(/^www\./, '');
+              // Google results page → Fresh means "fresh keyword stats for this query".
+              const gm = pu.hostname.match(/(?:^|\.)google\.([a-z.]+)$/i);
+              if (gm && /^\/search/i.test(pu.pathname)) {
+                kwQuery = (pu.searchParams.get('q') || '').trim().toLowerCase();
+                const tld = gm[1].toLowerCase();
+                kwCountry = tld === 'co.in' ? 'in' : (tld === 'com' ? '' : (tld.length === 2 ? tld : ''));
+              }
             }
           } catch (_) {}
           if (!target) target = 'ahrefs.com';
+
+          if (kwQuery) {
+            const { tm_bar_session: kwTok } = await getLocal(['tm_bar_session']);
+            if (!kwTok) {
+              sendResponse({ error: 'not_authed', message: 'Refresh access first, then Fresh.' });
+              return;
+            }
+            const kwFp = await fingerprint();
+            const kwInput = { keyword: kwQuery };
+            if (kwCountry) kwInput.country = kwCountry;
+            try {
+              const r = await fetch(API_BASE + '/v4/tbGetKeywordStatsV3?input=' +
+                encodeURIComponent(JSON.stringify(kwInput)) + '&fresh=1', {
+                method: 'GET',
+                cache: 'no-store',
+                headers: { 'X-TM-Bar-Token': kwTok, 'X-TM-Bar-FP': kwFp, 'X-TM-Bar-Fresh': '1' },
+              });
+              const raw = await r.text();
+              let body = null;
+              try { body = JSON.parse(raw); } catch (_) {}
+              if (self.__tmKwCache) self.__tmKwCache.delete(kwQuery + '|' + (kwCountry || 'us'));
+              self.__tmForceFreshUntil = 0;
+              await setLocal({ tm_bar_fresh_until: 0 });
+              if (Array.isArray(body) && body[0] === 'Ok') {
+                log('fresh keyword done', kwQuery);
+                sendResponse({
+                  ok: true, fresh: true, target: kwQuery, keyword: kwQuery,
+                  message: 'Fresh keyword stats saved for "' + kwQuery + '". Reload the search page.',
+                });
+                return;
+              }
+              const det = Array.isArray(body) && body[2] && typeof body[2] === 'object' ? body[2] : null;
+              const why = (det && det.message) || r.headers.get('X-TM-Bar-Limit-Message') ||
+                (Array.isArray(body) ? String(body[1] || 'Error') : 'HTTP ' + r.status);
+              log('fresh keyword failed', kwQuery, r.status, why);
+              sendResponse({ ok: false, error: 'Fresh keyword failed', message: 'Fresh keyword failed: ' + why });
+            } catch (e) {
+              sendResponse({ ok: false, error: 'Fresh keyword failed', message: 'Fresh keyword failed: ' + ((e && e.message) || 'network') });
+            }
+            return;
+          }
 
           let headerOk = false;
           let headerBody = '';
@@ -865,7 +916,15 @@ importScripts('event.js');
           await setLocal({ tm_bar_fresh_until: 0 });
 
           const ok = headerOk;
-          log('fresh done', target, 'header=', headerOk, 'icon=', iconOk);
+          let failWhy = '';
+          if (!ok) {
+            try {
+              const hb = JSON.parse(headerBody);
+              const hd = Array.isArray(hb) && hb[2] && typeof hb[2] === 'object' ? hb[2] : null;
+              failWhy = (hd && hd.message) || (Array.isArray(hb) ? String(hb[1] || 'Error') : '');
+            } catch (_) { failWhy = headerBody ? headerBody.slice(0, 80) : ''; }
+          }
+          log('fresh done', target, 'header=', headerOk, 'icon=', iconOk, failWhy);
           sendResponse({
             ok: ok,
             fresh: true,
@@ -875,7 +934,7 @@ importScripts('event.js');
             error: ok ? '' : 'Fresh fetch failed',
             message: ok
               ? 'Fresh from Ahrefs saved. Close this popup and open the extension again.'
-              : 'Fresh fetch failed — click Refresh, then Fresh again.',
+              : 'Fresh fetch failed' + (failWhy ? ': ' + failWhy : '') + ' — click Refresh, then Fresh again.',
           });
         } catch (e) {
           sendResponse({ error: (e && e.message) || 'fresh failed' });
