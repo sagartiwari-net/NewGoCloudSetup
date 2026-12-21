@@ -2557,6 +2557,8 @@ func main() {
 
 			// Inject proxy-fixer.js
 			if strings.Contains(contentType, "text/html") {
+				bodyStr = withReferrerMeta(bodyStr)
+				resp.Header.Set("Referrer-Policy", referrerPolicy)
 				if fixerBytes, errFixer := os.ReadFile("proxy-fixer.js"); errFixer == nil {
 					fixerScriptContent := strings.ReplaceAll(string(fixerBytes), "__DYNAMIC_USER_AGENT__", cfgLocal.UserAgent)
 					fixerScriptContent = strings.ReplaceAll(fixerScriptContent, "__PRIMARY_HOST__", "app.envato.com")
