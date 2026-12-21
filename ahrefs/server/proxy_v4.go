@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -237,6 +238,7 @@ func (s *server) handleV4(w http.ResponseWriter, r *http.Request) {
 		s.touchAccountUsed(acc.ID)
 		status, respBody := s.callUpstream(acc, endpoint, query, r.Method, body)
 		lastStatus, lastBody, lastAccID = status, respBody, acc.ID
+		logUpstreamError(acc.ID, endpoint, status, respBody)
 
 		if shouldFailover(status, respBody) {
 			reason := "upstream_" + itoa(status)
@@ -951,4 +953,31 @@ func truncateStr(s string, n int) string {
 
 func itoa(n int) string {
 	return strconv.Itoa(n)
+}
+
+var (
+	upErrMu   sync.Mutex
+	upErrSeen = map[string]time.Time{}
+)
+
+// logUpstreamError writes what Ahrefs really answered when it is not a normal Ok
+// tuple (status, first 160 chars of the body — no tokens). Once a minute per
+// account+endpoint+status so the log stays small.
+func logUpstreamError(accID int64, endpoint string, status int, body []byte) {
+	if status == 200 && looksLikeAhrefsOK(body) {
+		return
+	}
+	key := itoa(int(accID)) + "|" + endpoint + "|" + itoa(status)
+	upErrMu.Lock()
+	if t, ok := upErrSeen[key]; ok && time.Since(t) < time.Minute {
+		upErrMu.Unlock()
+		return
+	}
+	upErrSeen[key] = time.Now()
+	upErrMu.Unlock()
+	snippet := strings.Join(strings.Fields(string(body)), " ")
+	if len(snippet) > 160 {
+		snippet = snippet[:160]
+	}
+	log.Printf("[UPSTREAM-ERR] account=%d endpoint=%s status=%d body=%q", accID, endpoint, status, snippet)
 }
