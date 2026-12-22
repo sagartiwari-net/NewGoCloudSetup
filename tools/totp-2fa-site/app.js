@@ -68,6 +68,8 @@ function reset() {
   nextCode.textContent = '—';
   countdown.textContent = '—';
   progress.style.transform = 'scaleX(0)';
+  result.style.removeProperty('--left');
+  delete result.dataset.urgency;
   if (qrDialog.open) qrDialog.close();
   if (shareDialog.open) shareDialog.close();
   clearShare();
@@ -116,6 +118,8 @@ function tick() {
   const label = Math.ceil(remaining / 1000) + ' s left';
   if (countdown.textContent !== label) countdown.textContent = label;
   progress.style.transform = 'scaleX(' + remaining / PERIOD_MS + ')';
+  result.style.setProperty('--left', (remaining / PERIOD_MS).toFixed(4));
+  result.dataset.urgency = remaining < 5000 ? 'crit' : remaining < 10000 ? 'warn' : 'ok';
 
   if (session.requested === counter) return;
   session.requested = counter;
