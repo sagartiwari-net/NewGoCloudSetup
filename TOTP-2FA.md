@@ -33,7 +33,10 @@ left := automation.TOTPSecondsLeft(time.Now())        // seconds before the code
 - `secret` plain Base32, spaces/dashes/lower case, ya poora `otpauth://` link — sab chalta hai.
 - Agar `TOTPSecondsLeft` 3 se kam ho to 1-2 second ruk kar naya code lo (expire hote code reject hota hai).
 - Secret ko credential ki tarah store karo (encrypted, jaise password `automation_credentials.password_enc`). Logs me kabhi print mat karo — `scrubAutomation` ke `secrets` list me add karo.
-- **Abhi wired nahi:** ChatGPT login recipe (`automation/chatgpt/chatgpt.go`) password ke baad ka MFA step abhi handle nahi karta. Jab kisi account par 2FA ho, us step me `automation.TOTP(...)` ka code bhejna hoga. Ye tab karenge jab real flow test ho sake.
+- **Wired (ChatGPT):** `automation_credentials.totp_enc` (encrypted) me key save hoti hai (API field `totp_key`, clear karne ko `clear_totp:true`). Login me password ke baad "mfa" step aaye to `chatgpt.go` `answerMFA` khud 6-digit code bhejta hai. Key na ho to error `ErrMFARequired`. Fake-OpenAI tests: `go test ./automation/chatgpt -run Login`.
+- **Real account test (server par, kuch print/save nahi hota):**
+  `CGPT_EMAIL=... CGPT_PASSWORD='...' CGPT_TOTP_KEY='...' go run ./cmd/chatgpt-login-test`
+- **Dhyan:** OpenAI ke 2FA endpoints (`mfa/issue_challenge`, `mfa/verify`) yaad se likhe hain, real account par ek baar verify karna baaki hai. Panel UI me abhi key ka field nahi, sirf API.
 
 ## Check
 - Sahi chal raha hai ya nahi: page par **Try an example** dabao → key `GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ`, aur Go test `go test ./automation -run TOTP`.

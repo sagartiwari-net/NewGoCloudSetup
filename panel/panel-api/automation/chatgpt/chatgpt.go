@@ -29,6 +29,8 @@ var (
 	authContinueURL   = "https://auth.openai.com/api/accounts/authorize/continue"
 	authPasswordPage  = "https://auth.openai.com/log-in/password"
 	authPasswordURL   = "https://auth.openai.com/api/accounts/password/verify"
+	authMFAIssueURL   = "https://auth.openai.com/api/accounts/mfa/issue_challenge"
+	authMFAVerifyURL  = "https://auth.openai.com/api/accounts/mfa/verify"
 	httpWait          = 25 * time.Second
 	defaultUserAgent  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
@@ -44,6 +46,22 @@ func WithLoginEmail(ctx context.Context, email string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, loginEmailKey{}, email)
+}
+
+type loginTOTPKey struct{}
+
+// WithLoginTOTP gives Login() the account's authenticator key so it can answer the 2FA step itself.
+func WithLoginTOTP(ctx context.Context, secret string) context.Context {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, loginTOTPKey{}, secret)
+}
+
+func loginTOTPFrom(ctx context.Context) string {
+	v, _ := ctx.Value(loginTOTPKey{}).(string)
+	return v
 }
 
 func loginEmailFrom(ctx context.Context) string {
@@ -229,9 +247,26 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 	}
 	var pwRes struct {
 		ContinueURL string `json:"continue_url"`
+		Page        struct {
+			Type    string         `json:"type"`
+			Payload map[string]any `json:"payload"`
+		} `json:"page"`
 	}
 	if json.Unmarshal(b, &pwRes) != nil || strings.TrimSpace(pwRes.ContinueURL) == "" {
 		return nil, fmt.Errorf("chatgpt login missing continue_url")
+	}
+
+	// 5b. Two-factor step: answer it with a fresh authenticator code when a key is saved.
+	if strings.Contains(pwRes.Page.Type, "mfa") || strings.Contains(pwRes.ContinueURL, "mfa") {
+		secret := loginTOTPFrom(ctx)
+		if secret == "" {
+			return nil, ErrMFARequired
+		}
+		next, merr := answerMFA(ctx, secret, pwRes.ContinueURL, pwRes.Page.Payload, doJSON)
+		if merr != nil {
+			return nil, merr
+		}
+		pwRes.ContinueURL = next
 	}
 
 	// 6. Follow OAuth callback to chatgpt.com
@@ -618,4 +653,57 @@ func hasSessionToken(cookies []automation.Cookie) bool {
 		}
 	}
 	return false
+}
+
+// ErrMFARequired: OpenAI asked for a 2FA code but the credential has no authenticator key saved.
+var ErrMFARequired = errors.New("chatgpt asked for a 2FA code but no authenticator key is saved on the credential")
+
+type jsonCaller func(method, rawURL string, body []byte, contentType, origin, referer, sentinelToken string) (int, []byte, error)
+
+func answerMFA(ctx context.Context, secret, continueURL string, payload map[string]any, doJSON jsonCaller) (string, error) {
+	factorID := ""
+	for _, k := range []string{"factor_id", "id"} {
+		if v, ok := payload[k].(string); ok && v != "" {
+			factorID = v
+			break
+		}
+	}
+	if factorID == "" {
+		if u, err := url.Parse(continueURL); err == nil {
+			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+			if n := len(parts); n > 1 && strings.Contains(parts[n-2], "mfa") {
+				factorID = parts[n-1]
+			}
+		}
+	}
+	// Ask OpenAI to open the challenge (harmless if it is already open).
+	issue, _ := json.Marshal(map[string]string{"id": factorID, "type": "totp", "force_fresh_challenge": "false"})
+	_, _, _ = doJSON(http.MethodPost, authMFAIssueURL, issue, "application/json", "https://auth.openai.com", continueURL, "")
+
+	var lastStatus int
+	// A code is valid for 30 s; if we are within 2 s of the switch, wait for the next one.
+	if automation.TOTPSecondsLeft(time.Now()) <= 2 {
+		select {
+		case <-time.After(3 * time.Second):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	code, err := automation.TOTP(secret, time.Now())
+	if err != nil {
+		return "", fmt.Errorf("chatgpt 2FA key is not valid: %w", err)
+	}
+	body, _ := json.Marshal(map[string]string{"id": factorID, "type": "totp", "code": code})
+	st, rb, err := doJSON(http.MethodPost, authMFAVerifyURL, body, "application/json", "https://auth.openai.com", continueURL, "")
+	lastStatus = st
+	if err != nil || st != http.StatusOK {
+		return "", fmt.Errorf("chatgpt 2FA code was rejected (status=%d)", lastStatus)
+	}
+	var res struct {
+		ContinueURL string `json:"continue_url"`
+	}
+	if json.Unmarshal(rb, &res) != nil || strings.TrimSpace(res.ContinueURL) == "" {
+		return "", fmt.Errorf("chatgpt 2FA missing continue_url")
+	}
+	return res.ContinueURL, nil
 }

@@ -259,6 +259,7 @@ func ensureAutomationTables(db *sql.DB) {
 		`ALTER TABLE automation_jobs ADD COLUMN run_cause VARCHAR(16) NOT NULL DEFAULT ''`,
 		`ALTER TABLE automation_jobs ADD COLUMN wake_website_id INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE automation_jobs ADD COLUMN job_kind VARCHAR(16) NOT NULL DEFAULT 'tool'`,
+		`ALTER TABLE automation_credentials ADD COLUMN totp_enc TEXT`,
 		`ALTER TABLE automation_storage ADD COLUMN user_agent VARCHAR(2048) NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
@@ -1094,6 +1095,14 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 	ctx = automation.WithUserAgent(ctx, userAgent)
 	if job.Provider == "chatgpt" {
 		ctx = chatgpt.WithLoginEmail(ctx, username)
+		var totpEnc string
+		_ = s.db.QueryRow(`SELECT COALESCE(totp_enc,'') FROM automation_credentials WHERE id=?`, job.CredentialID).Scan(&totpEnc)
+		if strings.TrimSpace(totpEnc) != "" {
+			if key, derr := decryptAutomation(totpEnc); derr == nil && strings.TrimSpace(key) != "" {
+				ctx = chatgpt.WithLoginTOTP(ctx, key)
+				secrets = append(secrets, key, automation.CleanTOTPSecret(key))
+			}
+		}
 	}
 	stored := s.readAutomationCookies(job.CredentialID)
 	if job.Provider == "ahrefs" && !cookieNamed(stored, "BSSESSID") {
@@ -2932,7 +2941,7 @@ func (s *server) listAutomationCredentials(w http.ResponseWriter, r *http.Reques
 	}
 	page = clampPage(page, size, total)
 	qargs := append(append([]any{}, args...), size, (page-1)*size)
-	rows, err := s.db.Query(`SELECT id, name, provider, username, updated_at, CASE WHEN TRIM(password_enc)='' THEN 0 ELSE 1 END
+	rows, err := s.db.Query(`SELECT id, name, provider, username, updated_at, CASE WHEN TRIM(password_enc)='' THEN 0 ELSE 1 END, CASE WHEN TRIM(COALESCE(totp_enc,''))='' THEN 0 ELSE 1 END
 		FROM automation_credentials WHERE `+where+` ORDER BY name LIMIT ? OFFSET ?`, qargs...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -2941,14 +2950,14 @@ func (s *server) listAutomationCredentials(w http.ResponseWriter, r *http.Reques
 	defer rows.Close()
 	items := []any{}
 	for rows.Next() {
-		var id, has int
+		var id, has, hasTOTP int
 		var name, provider, username, updated string
-		if rows.Scan(&id, &name, &provider, &username, &updated, &has) != nil {
+		if rows.Scan(&id, &name, &provider, &username, &updated, &has, &hasTOTP) != nil {
 			continue
 		}
 		items = append(items, map[string]any{
 			"id": id, "name": name, "provider": provider, "username": username,
-			"has_password": has == 1, "updated_at": updated,
+			"has_password": has == 1, "has_totp": hasTOTP == 1, "updated_at": updated,
 		})
 	}
 	s.writePage(w, page, size, total, items)
@@ -2960,11 +2969,13 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 	}
 	s.ensureAutomationTables()
 	var body struct {
-		ID       int    `json:"id"`
-		Name     string `json:"name"`
-		Provider string `json:"provider"`
-		Username string `json:"username"`
-		Password string `json:"password"`
+		ID        int    `json:"id"`
+		Name      string `json:"name"`
+		Provider  string `json:"provider"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		TOTPKey   string `json:"totp_key"`
+		ClearTOTP bool   `json:"clear_totp"`
 	}
 	if err := readBody(r, &body); err != nil {
 		writeErr(w, 400, "Invalid body")
@@ -2985,6 +2996,21 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, "Enter a username")
 		return
 	}
+	totpEnc, totpSet := "", false
+	if strings.TrimSpace(body.TOTPKey) != "" {
+		if _, err := automation.TOTP(body.TOTPKey, time.Now()); err != nil {
+			writeErr(w, 400, "The 2FA key is not valid. Paste the Base32 key or the otpauth:// link.")
+			return
+		}
+		enc, err := encryptAutomation(automation.CleanTOTPSecret(body.TOTPKey))
+		if err != nil {
+			writeErr(w, 500, "Could not save the 2FA key")
+			return
+		}
+		totpEnc, totpSet = enc, true
+	} else if body.ClearTOTP {
+		totpSet = true
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if body.ID == 0 {
 		enc := ""
@@ -3001,10 +3027,14 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
-		if _, err := s.db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
-			body.Name, body.Provider, body.Username, enc, now, now); err != nil {
+		res, err := s.db.Exec(`INSERT INTO automation_credentials (name, provider, username, password_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
+			body.Name, body.Provider, body.Username, enc, now, now)
+		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
+		}
+		if newID, _ := res.LastInsertId(); newID > 0 && totpSet {
+			_, _ = s.db.Exec(`UPDATE automation_credentials SET totp_enc=? WHERE id=?`, totpEnc, newID)
 		}
 		writeJSON(w, 200, map[string]string{"status": "ok"})
 		return
@@ -3033,6 +3063,9 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 			writeErr(w, 500, err.Error())
 			return
 		}
+	}
+	if totpSet {
+		_, _ = s.db.Exec(`UPDATE automation_credentials SET totp_enc=? WHERE id=?`, totpEnc, body.ID)
 	}
 	// Fresh credential updated -> clear stale portal cookies and re-enable any blocked recloud pool slots linked to this credential
 	_, _ = s.db.Exec(`DELETE FROM automation_storage WHERE credential_id=?`, body.ID)
