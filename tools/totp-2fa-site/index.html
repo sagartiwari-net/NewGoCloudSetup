@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Generate and share six-digit authenticator codes from a Base32 key in your browser.">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>2FA Code Generator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <a class="wordmark" href="/">
+        <span class="brand-icon" aria-hidden="true"><span class="icon icon-lock"></span></span>
+        2FA
+      </a>
+      <button class="help-button" id="open-help" type="button"><span class="help-icon" aria-hidden="true">?</span> How it works</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="intro">
+      <h1>2FA Code Generator</h1>
+      <p>Turn an authenticator key into a live, six-digit code.</p>
+    </div>
+
+    <div class="generator">
+      <section class="setup" aria-labelledby="setup-title">
+        <div class="section-icon" aria-hidden="true"><span class="icon icon-key"></span></div>
+        <h2 id="setup-title">Enter your secret key</h2>
+        <p>Paste the setup key (or the full <code>otpauth://</code> link) from the account’s authenticator settings.</p>
+
+        <form id="key-form" autocomplete="off">
+          <label for="secret">Authenticator key</label>
+          <div class="input-wrap">
+            <input id="secret" type="password" maxlength="1024" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste a Base32 key or otpauth:// link" aria-describedby="key-error">
+            <button class="visibility" id="visibility" type="button" aria-label="Show key" title="Show key">
+              <span class="icon icon-eye" aria-hidden="true"></span>
+            </button>
+          </div>
+          <p class="field-error" id="key-error" role="status" hidden></p>
+          <button class="generate" id="generate" type="submit">Generate code</button>
+        </form>
+
+        <div class="setup-actions">
+          <button class="text-button demo" id="demo" type="button">Try an example</button>
+          <button class="text-button clear" id="clear" type="button" disabled>Clear key</button>
+        </div>
+      </section>
+
+      <section class="result" id="result" aria-labelledby="result-title">
+        <div class="result-header">
+          <h2 id="result-title">Current code</h2>
+          <span class="demo-badge" id="demo-badge" hidden>Example key</span>
+        </div>
+        <output class="code" id="code" aria-label="Current authenticator code">
+          <span class="sr-only" id="spoken-code">No code generated</span>
+          <span class="digits" aria-hidden="true">
+            <span>–</span><span>–</span><span>–</span><span>–</span><span>–</span><span>–</span>
+          </span>
+        </output>
+
+        <div class="timing">
+          <div class="timing-row">
+            <span>Next code <strong id="next-code">—</strong></span>
+            <span class="countdown" id="countdown">—</span>
+          </div>
+          <div class="track" aria-hidden="true"><span id="progress"></span></div>
+        </div>
+
+        <div class="result-actions">
+          <button id="copy-code" type="button" disabled><span class="icon icon-copy" aria-hidden="true"></span><span id="copy-label">Copy code</span></button>
+          <button id="show-qr" type="button" disabled><span class="icon icon-qr" aria-hidden="true"></span> Show QR</button>
+          <button class="share-button" id="open-share" type="button" disabled><span class="icon icon-link" aria-hidden="true"></span> Share customer link</button>
+        </div>
+        <p class="sr-only" id="copy-status" role="status"></p>
+      </section>
+    </div>
+
+    <p class="privacy"><span class="icon icon-lock" aria-hidden="true"></span> Codes and QR are generated in your browser.</p>
+  </main>
+
+  <dialog id="help" aria-labelledby="help-title">
+    <div class="dialog-body">
+      <h2 id="help-title">How it works</h2>
+      <ol>
+        <li>Open the two-factor authentication settings for your account and find the manual authenticator setup key.</li>
+        <li>Paste the key here and choose <strong>Generate code</strong>.</li>
+        <li>Copy the current code into your account’s verification screen before the timer resets.</li>
+      </ol>
+      <p>Codes refresh every 30 seconds. If a code is rejected, check that your device time is set automatically.</p>
+      <p>Use <strong>Share customer link</strong> to give an authorized recipient access to live codes for the same key. You can also open <code>/#key=YOURKEY</code> directly.</p>
+      <form method="dialog"><button class="generate" autofocus>Done</button></form>
+    </div>
+  </dialog>
+
+  <dialog id="share" aria-labelledby="share-title">
+    <div class="dialog-body">
+      <h2 id="share-title">Share customer link</h2>
+      <p>Anyone with this link can generate codes until the authenticator key is replaced. The key sits after the # in the link, so our server never receives it, but it stays in browser history and in the chat where you paste it. Send it only to someone you authorize.</p>
+      <button class="generate" id="copy-share" type="button" autofocus>Copy customer link</button>
+      <div class="share-manual" id="share-manual" hidden>
+        <label for="share-url">Select and copy this link</label>
+        <input id="share-url" type="text" readonly spellcheck="false" autocomplete="off">
+      </div>
+      <p class="share-status" id="share-status" role="status"></p>
+      <form method="dialog"><button class="dialog-close">Done</button></form>
+    </div>
+  </dialog>
+
+  <dialog id="qr" aria-labelledby="qr-title">
+    <div class="dialog-body qr-body">
+      <h2 id="qr-title">Authenticator QR</h2>
+      <p>Scan with your authenticator app to import this key. Keep this QR private since it contains the secret key.</p>
+      <canvas id="qr-canvas" aria-label="Authenticator setup QR code" role="img" hidden></canvas>
+      <p class="field-error" id="qr-error" role="status" hidden></p>
+      <form method="dialog"><button class="generate" autofocus>Done</button></form>
+    </div>
+  </dialog>
+</body>
+</html>
