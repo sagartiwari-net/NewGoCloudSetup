@@ -14,8 +14,8 @@ Yahi code Google Authenticator / Authy bhi dikhate hain.
 
 ### Live karna (server par, ek baar)
 1. DNS: `2fa.upays.in` ka A record server IP par (Cloudflare proxied theek hai).
-2. aaPanel: naya static site `2fa.upays.in`, root `/www/wwwroot/2fa.upays.in`, SSL on.
-3. Site Conf me `tools/totp-2fa-site/nginx-2fa.upays.in.conf` ke headers/location blocks paste karo (SSL cert lines aaPanel ki rehne do).
+2. aaPanel me alag site banane ki zarurat nahi (step 3 vhost khud banata hai). Pehle files: `./tools/totp-2fa-site/deploy.sh`
+3. Vhost: `./tools/totp-2fa-site/install-nginx.sh` (aaPanel vhost folder me `2fa.upays.in.conf` banata hai, wildcard cert use karta hai, `nginx -t` fail ho to rollback)
 4. Publish / update:
    ```bash
    cd /www/wwwroot/gt4rents.com/_repo && git pull origin main && ./tools/totp-2fa-site/deploy.sh

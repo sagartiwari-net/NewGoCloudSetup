@@ -6,7 +6,7 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST="${DEST:-/www/wwwroot/2fa.upays.in}"
 mkdir -p "$DEST"
 rsync -a --delete \
-  --exclude 'deploy.sh' --exclude 'nginx-*.conf' --exclude 'README.md' --exclude '.DS_Store' \
+  --exclude 'deploy.sh' --exclude 'install-nginx.sh' --exclude 'nginx-*.conf' --exclude 'README.md' --exclude '.DS_Store' \
   "$SRC/" "$DEST/"
 chown -R www:www "$DEST" 2>/dev/null || true
 echo "OK: $DEST"
