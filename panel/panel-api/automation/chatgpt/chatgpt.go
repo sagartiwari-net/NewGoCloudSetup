@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -821,6 +822,11 @@ func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string
 	}
 	wsSt, wsRb, wsErr := doJSON(http.MethodPost, authContinueURL, wsBody, "application/json", "https://auth.openai.com", wsPageURL, wsSentinel)
 	if wsErr != nil || wsSt != http.StatusOK {
+		detail := ""
+		if len(wsRb) > 0 && len(wsRb) < 500 {
+			detail = " body=" + string(wsRb)
+		}
+		log.Printf("[chatgpt] workspace select id=%s kind=%s status=%d%s", pick.ID, pick.Kind, wsSt, detail)
 		return "", fmt.Errorf("chatgpt workspace select failed (status=%d)", wsSt)
 	}
 	var wsRes struct {
