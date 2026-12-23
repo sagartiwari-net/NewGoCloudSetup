@@ -1640,23 +1640,7 @@ func rewriteBody(body []byte, pairs [][2]string) []byte {
 		[]byte("e?.responseStatus===403&&window.location.assign(E)"),
 		[]byte("e?.responseStatus===403&&void 0"),
 	)
-	// Black Box Products mounts only when credentialsStore.checkLogin is set.
-	// After one failed /extension/check-login, core sets bG and replaces the
-	// fetcher with an eternally-pending Promise — filters stay blank forever
-	// even when later check-login calls would succeed. Drop the lockout.
-	body = bytes.ReplaceAll(body,
-		[]byte("e=>bG?new Promise(()=>{}):_G.get()"),
-		[]byte("e=>_G.get()"),
-	)
-	body = bytes.ReplaceAll(body,
-		[]byte("rejected:()=>{bG||(bG=!0,it())}"),
-		[]byte("rejected:()=>{it()}"),
-	)
-	body = bytes.ReplaceAll(body,
-		[]byte("fulfilled:({result:e})=>{!e.logged&&!bG&&(bG=!0,CG(),it())}"),
-		[]byte("fulfilled:({result:e})=>{!e.logged&&(CG(),it())}"),
-	)
-	return body
+	return dropHeliumLoginLockout(body)
 }
 
 // heliumAssetVersion is appended to module URLs. Chromium will not re-fetch a
@@ -2868,6 +2852,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 				}
 				log.Printf("[H10] check-login status=%d logged=%v account=%s(ID:%d) host=%s body=%q",
 					upstreamResp.StatusCode, logged, activeAcc.Name, activeAcc.ID, publicHost, snip)
+			}
+			if strings.HasSuffix(upstreamURL.Path, "/extension/check-login") {
+				bodyBytes = wrapHeliumCheckLogin(bodyBytes)
 			}
 			pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 			bodyBytes = rewriteBody(bodyBytes, pairs)

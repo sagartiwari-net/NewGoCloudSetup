@@ -18,6 +18,10 @@ const (
 	cdnCacheDir = "cdn-cache"
 	cdnCacheTTL = 72 * time.Hour
 	cdnCacheMax = 20 << 20 // 20MB
+	// cdnRewriteVersion is part of the disk key because the stored JS is already
+	// rewritten. Bump it when rewriteBody changes, or the old rewrite is served
+	// for up to cdnCacheTTL after a deploy.
+	cdnRewriteVersion = "2"
 )
 
 type cdnMeta struct {
@@ -61,7 +65,7 @@ func cdnCacheKey(r *http.Request) string {
 	if host == "" {
 		host = "default"
 	}
-	return host + "\n" + r.URL.RequestURI()
+	return cdnRewriteVersion + "\n" + host + "\n" + r.URL.RequestURI()
 }
 
 func cdnFilePath(key string) (bodyPath, metaPath string) {
