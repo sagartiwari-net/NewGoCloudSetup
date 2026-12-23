@@ -12,6 +12,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useResource } from "@/hooks/use-resource"
 import { listMyAutomation, listMyAutomationLogs, runMyAutomation, saveMyAutomationLogin } from "@/lib/api/client"
 import type { MyAutomationLog, MyAutomationTool } from "@/lib/api/types"
@@ -27,47 +28,94 @@ function status(row: MyAutomationTool) {
   return <Badge variant="outline">Not run yet</Badge>
 }
 
+function ToolName({ row }: { row: MyAutomationTool }) {
+  return (
+    <div className="flex flex-col">
+      <span>{row.tool}</span>
+      <span className="text-sm text-muted-foreground">{row.domain}</span>
+    </div>
+  )
+}
+
+/** One tab of tools: search box, table and page navigation. */
+function ToolTable({
+  id,
+  rows,
+  columns,
+  loading,
+}: {
+  id: string
+  rows: MyAutomationTool[]
+  columns: DataColumn<MyAutomationTool>[]
+  loading: boolean
+}) {
+  const [query, setQuery] = useState("")
+  const { page, setPage, pageSize } = useListPage()
+  const needle = query.trim().toLowerCase()
+  const found = needle
+    ? rows.filter((row) => `${row.tool} ${row.domain} ${row.username}`.toLowerCase().includes(needle))
+    : rows
+  const current = Math.min(page, Math.max(1, Math.ceil(found.length / pageSize)))
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Field className="md:max-w-sm">
+        <FieldLabel htmlFor={`${id}-search`}>Search</FieldLabel>
+        <Input
+          id={`${id}-search`}
+          value={query}
+          placeholder="Tool or domain"
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setPage(1)
+          }}
+        />
+      </Field>
+      <Card>
+        <CardContent>
+          <DataTable
+            rows={found.slice((current - 1) * pageSize, current * pageSize)}
+            columns={columns}
+            rowKey={(row) => row.id}
+            loading={loading}
+            paging={{ page: current, total: found.length, pageSize, onPageChange: setPage }}
+            resetKey={query}
+            emptyTitle={needle ? "No matches" : "No auto login"}
+            emptyDescription={
+              needle ? "Try another tool or domain." : "Ask the admin to turn on auto login for your tool."
+            }
+          />
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
 export default function MyAutomationPage() {
   const tools = useResource("my-automation", listMyAutomation)
-  const [jobId, setJobId] = useState("all")
-  const [level, setLevel] = useState("all")
-  const { page, setPage, pageSize } = useListPage()
-  const logs = useResource(`my-automation-logs-${page}-${pageSize}-${jobId}-${level}`, () =>
-    listMyAutomationLogs({
-      page,
-      pageSize,
-      jobId: jobId === "all" ? undefined : Number(jobId),
-      level: level === "all" ? undefined : level,
-    }),
-  )
+  const [tab, setTab] = useState("logins")
   const [editing, setEditing] = useState<MyAutomationTool | null>(null)
   const [starting, setStarting] = useState(0)
   const rows = tools.data?.items ?? []
+  const loading = tools.loading && !tools.data
   const running = rows.some((row) => row.running)
   const reloadTools = tools.reload
-  const reloadLogs = logs.reload
 
   useEffect(() => {
     if (!running) return
-    const timer = setInterval(() => {
-      reloadTools()
-      reloadLogs()
-    }, 3000)
+    const timer = setInterval(reloadTools, 3000)
     return () => clearInterval(timer)
-  }, [running, reloadTools, reloadLogs])
+  }, [running, reloadTools])
 
-  const columns: DataColumn<MyAutomationTool>[] = [
-    {
-      id: "tool",
-      header: "Tool",
-      cell: (row) => (
-        <div className="flex flex-col">
-          <span>{row.tool}</span>
-          <span className="text-sm text-muted-foreground">{row.domain}</span>
-        </div>
-      ),
-      sortValue: (row) => row.tool,
-    },
+  const toolColumn: DataColumn<MyAutomationTool> = {
+    id: "tool",
+    header: "Tool",
+    cell: (row) => <ToolName row={row} />,
+    sortValue: (row) => row.tool,
+  }
+
+  const loginColumns: DataColumn<MyAutomationTool>[] = [
+    toolColumn,
     {
       id: "login",
       header: "Login",
@@ -78,6 +126,28 @@ export default function MyAutomationPage() {
           <span className="text-sm text-muted-foreground">{row.lock_reason}</span>
         ),
     },
+    {
+      id: "password",
+      header: "Password",
+      cell: (row) => (row.can_edit ? (row.has_password ? "Saved" : "Missing") : "—"),
+    },
+    { id: "totp", header: "2FA", cell: (row) => (row.has_totp ? "Saved" : "—") },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (row) =>
+        row.can_edit ? (
+          <Button variant="outline" size="sm" disabled={row.running} onClick={() => setEditing(row)}>
+            Update login
+          </Button>
+        ) : (
+          "—"
+        ),
+    },
+  ]
+
+  const runColumns: DataColumn<MyAutomationTool>[] = [
+    toolColumn,
     { id: "status", header: "Status", cell: status },
     {
       id: "last",
@@ -90,63 +160,96 @@ export default function MyAutomationPage() {
       id: "actions",
       header: "Actions",
       cell: (row) => (
-        <div className="flex flex-wrap gap-3">
-          {row.can_edit ? (
-            <Button variant="outline" size="sm" disabled={row.running} onClick={() => setEditing(row)}>
-              Update login
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            disabled={!row.enabled || row.running || starting === row.id}
-            onClick={() => {
-              setStarting(row.id)
-              void runMutation(() => runMyAutomation(row.id), "Started").then(() => {
-                setStarting(0)
-                reloadTools()
-                reloadLogs()
-              })
-            }}
-          >
-            {row.running ? <Spinner data-icon="inline-start" /> : null}
-            {row.running ? "Running" : "Run now"}
-          </Button>
-        </div>
+        <Button
+          size="sm"
+          disabled={!row.enabled || row.running || starting === row.id}
+          onClick={() => {
+            setStarting(row.id)
+            void runMutation(() => runMyAutomation(row.id), "Started").then(() => {
+              setStarting(0)
+              reloadTools()
+            })
+          }}
+        >
+          {row.running ? <Spinner data-icon="inline-start" /> : null}
+          {row.running ? "Running" : "Run now"}
+        </Button>
       ),
     },
   ]
 
-  const logColumns: DataColumn<MyAutomationLog>[] = [
-    { id: "time", header: "Time", cell: (row) => formatIst(row.created_at), sortValue: (row) => row.created_at },
-    { id: "tool", header: "Tool", cell: (row) => row.tool, sortValue: (row) => row.tool },
-    {
-      id: "level",
-      header: "Level",
-      cell: (row) => <Badge variant={row.level === "error" ? "destructive" : "secondary"}>{row.level}</Badge>,
-      sortValue: (row) => row.level,
-    },
-    { id: "details", header: "Message", cell: (row) => row.message },
-  ]
-
   return (
     <>
-      <PageHeader
-        title="Auto login"
-        description="Your tools that log in again by themselves. Update the login here, then press Run now."
-      />
-      <Card>
-        <CardContent>
-          <DataTable
-            rows={rows}
-            columns={columns}
-            rowKey={(row) => row.id}
-            loading={tools.loading && !tools.data}
-            emptyTitle="No auto login"
-            emptyDescription="Ask the admin to turn on auto login for your tool."
+      <PageHeader title="Auto login" description="Your tools that log in again by themselves." />
+      <Tabs value={tab} onValueChange={(value) => setTab(String(value))} className="gap-4">
+        <TabsList>
+          <TabsTrigger value="logins">Logins</TabsTrigger>
+          <TabsTrigger value="run">Run</TabsTrigger>
+          <TabsTrigger value="logs">Logs</TabsTrigger>
+        </TabsList>
+        <TabsContent value="logins">
+          <ToolTable id="my-logins" rows={rows} columns={loginColumns} loading={loading} />
+        </TabsContent>
+        <TabsContent value="run">
+          <ToolTable id="my-runs" rows={rows} columns={runColumns} loading={loading} />
+        </TabsContent>
+        <TabsContent value="logs">
+          <LogsTab tools={rows} />
+        </TabsContent>
+      </Tabs>
+      <FormOverlay
+        open={Boolean(editing)}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null)
+        }}
+        title="Update login"
+        description={editing ? `Login used for ${editing.tool}.` : ""}
+      >
+        {editing ? (
+          <LoginForm
+            key={editing.id}
+            tool={editing}
+            onDone={(saved) => {
+              setEditing(null)
+              if (saved) {
+                reloadTools()
+                setTab("run")
+              }
+            }}
           />
-        </CardContent>
-      </Card>
-      <h2 className="text-base font-medium">Logs from the last 3 hours</h2>
+        ) : null}
+      </FormOverlay>
+    </>
+  )
+}
+
+const logColumns: DataColumn<MyAutomationLog>[] = [
+  { id: "time", header: "Time", cell: (row) => formatIst(row.created_at), sortValue: (row) => row.created_at },
+  { id: "tool", header: "Tool", cell: (row) => row.tool, sortValue: (row) => row.tool },
+  {
+    id: "level",
+    header: "Level",
+    cell: (row) => <Badge variant={row.level === "error" ? "destructive" : "secondary"}>{row.level}</Badge>,
+    sortValue: (row) => row.level,
+  },
+  { id: "details", header: "Message", cell: (row) => row.message },
+]
+
+function LogsTab({ tools }: { tools: MyAutomationTool[] }) {
+  const [jobId, setJobId] = useState("all")
+  const [level, setLevel] = useState("all")
+  const { page, setPage, pageSize } = useListPage()
+  const logs = useResource(`my-automation-logs-${page}-${pageSize}-${jobId}-${level}`, () =>
+    listMyAutomationLogs({
+      page,
+      pageSize,
+      jobId: jobId === "all" ? undefined : Number(jobId),
+      level: level === "all" ? undefined : level,
+    }),
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-end">
         <Field className="md:w-64">
           <FieldLabel htmlFor="my-log-tool">Tool</FieldLabel>
@@ -159,7 +262,7 @@ export default function MyAutomationPage() {
             }}
             items={[
               { label: "All tools", value: "all" },
-              ...rows.map((row) => ({ label: row.tool, value: String(row.id) })),
+              ...tools.map((row) => ({ label: row.tool, value: String(row.id) })),
             ]}
           />
         </Field>
@@ -179,6 +282,9 @@ export default function MyAutomationPage() {
             ]}
           />
         </Field>
+        <Button variant="outline" disabled={logs.loading} onClick={logs.reload}>
+          Refresh
+        </Button>
       </div>
       <Card>
         <CardContent>
@@ -195,33 +301,11 @@ export default function MyAutomationPage() {
             }}
             resetKey={`${jobId}-${level}`}
             emptyTitle="No logs"
-            emptyDescription="Logs show up after a run."
+            emptyDescription="Logs from the last 3 hours show up here after a run."
           />
         </CardContent>
       </Card>
-      <FormOverlay
-        open={Boolean(editing)}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null)
-        }}
-        title="Update login"
-        description={editing ? `Login used for ${editing.tool}.` : ""}
-      >
-        {editing ? (
-          <LoginForm
-            key={editing.id}
-            tool={editing}
-            onDone={(saved) => {
-              setEditing(null)
-              if (saved) {
-                reloadTools()
-                reloadLogs()
-              }
-            }}
-          />
-        ) : null}
-      </FormOverlay>
-    </>
+    </div>
   )
 }
 
