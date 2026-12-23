@@ -67,7 +67,7 @@ func (s *server) myAutomationLock(op operator, job myAutomationJob) string {
 	if job.CredentialID <= 0 || job.Kind != "" {
 		return managed
 	}
-	if job.Provider == "ahrefs" {
+	if job.Provider == "ahrefs" || job.Provider == "sellthetrend" {
 		return "This tool has no password login. Update its cookie in Mapped Accounts."
 	}
 	if op.Role == "master" {

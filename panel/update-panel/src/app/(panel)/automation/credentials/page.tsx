@@ -39,7 +39,7 @@ function credentialSchema(creating: boolean) {
       clear_totp: z.boolean().optional(),
     })
     .superRefine((value, ctx) => {
-      if (creating && value.provider !== "ahrefs" && value.provider !== "chatgpt" && value.password.trim() === "") {
+      if (creating && value.provider !== "ahrefs" && value.provider !== "chatgpt" && value.provider !== "sellthetrend" && value.password.trim() === "") {
         ctx.addIssue({ code: "custom", path: ["password"], message: "Enter a password" })
       }
     })
@@ -281,6 +281,10 @@ function CredentialForm({
           <Input id="credential-password" type="password" autoComplete="new-password" {...form.register("password")} />
           {provider === "ahrefs" ? (
             <FieldDescription>Leave this blank. Paste the saved Ahrefs cookie on the Storage page.</FieldDescription>
+          ) : provider === "sellthetrend" ? (
+            <FieldDescription>
+              Leave this blank. Their login page has a reCAPTCHA, so the password is never used. Sign in once in your browser with Remember me ticked, then paste the cookie in the mapped account.
+            </FieldDescription>
           ) : provider === "chatgpt" ? (
             <FieldDescription>
               Use the ChatGPT login email as the username and save the password here for auto re-login when the cookie expires. If the stored cookie is for a different email, the job logs in again automatically.

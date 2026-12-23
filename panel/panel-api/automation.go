@@ -23,6 +23,7 @@ import (
 	"panel-api/automation/markhor"
 	"panel-api/automation/noxtools"
 	"panel-api/automation/rankytools"
+	"panel-api/automation/sellthetrend"
 	"panel-api/automation/seoshope"
 	"panel-api/automation/toolbaazar"
 	"panel-api/automation/zik"
@@ -68,6 +69,7 @@ var (
 		"chatgpt":       chatgpt.Recipe{},
 		"zikaanalytics": zik.Recipe{},
 		"erank":         erank.Recipe{},
+		"sellthetrend":  sellthetrend.Recipe{},
 		"noxtools":      noxtools.Recipe{},
 		"rankytools":    rankytools.Recipe{},
 		"5starseotools": fivestar.Recipe{},
@@ -81,6 +83,7 @@ var (
 		"chatgpt":            "ChatGPT",
 		"zikaanalytics":      "ZikAnalytics",
 		"erank":              "eRank",
+		"sellthetrend":       "Sell The Trend",
 		"noxtools":           "NoxTools",
 		"rankytools":         "RankyTools",
 		"5starseotools":      "5StarSeoTools",
@@ -1060,7 +1063,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "seoshope" && job.Provider != "amztoolsconsultant" && job.Provider != amzRecloudPoolProvider {
+	if strings.TrimSpace(password) == "" && job.Provider != "ahrefs" && job.Provider != "chatgpt" && job.Provider != "sellthetrend" && job.Provider != "seoshope" && job.Provider != "amztoolsconsultant" && job.Provider != amzRecloudPoolProvider {
 		log.Printf("[automation] job %d credential could not be decrypted", job.ID)
 		s.failAutomation(job, errAutomationDecrypt, nil)
 		return
@@ -1086,7 +1089,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if job.Provider == "chatgpt" && job.Kind != "session" {
+	if (job.Provider == "chatgpt" || job.Provider == "sellthetrend") && job.Kind != "session" {
 		if accountID <= 0 {
 			accountID = s.firstAutomationAccount(site.ID)
 		}
@@ -1114,6 +1117,12 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		// Always prefer the linked Mapped Account cookie so whenever a reseller pastes a fresh cookie
 		// in Accounts, the next automation run immediately picks it up instead of retrying an expired Storage copy.
 		if fromAccount := s.readAccountCookies(accountID); cookieHasChatGPTSession(fromAccount) {
+			stored = fromAccount
+		}
+	}
+	if job.Provider == "sellthetrend" {
+		// Customers use the account cookie, and a fresh one is pasted there.
+		if fromAccount := s.readAccountCookies(accountID); sellthetrend.HasSession(fromAccount) {
 			stored = fromAccount
 		}
 	}
@@ -3026,7 +3035,7 @@ func (s *server) saveAutomationCredential(w http.ResponseWriter, r *http.Request
 	if body.ID == 0 {
 		enc := ""
 		if strings.TrimSpace(body.Password) == "" {
-			if body.Provider != "ahrefs" && body.Provider != "chatgpt" {
+			if body.Provider != "ahrefs" && body.Provider != "chatgpt" && body.Provider != "sellthetrend" {
 				writeErr(w, 400, "Enter a password")
 				return
 			}
@@ -3349,7 +3358,7 @@ func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
 	if body.JobKind != "session" {
 		body.JobKind = "tool"
 	}
-	if body.JobKind == "session" && (body.Provider == "ahrefs" || body.Provider == "chatgpt" || body.Provider == "zikaanalytics" || body.Provider == "erank") {
+	if body.JobKind == "session" && (body.Provider == "ahrefs" || body.Provider == "chatgpt" || body.Provider == "zikaanalytics" || body.Provider == "erank" || body.Provider == "sellthetrend") {
 		writeErr(w, 400, "This provider only updates a tool")
 		return
 	}

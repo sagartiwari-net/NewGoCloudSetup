@@ -477,6 +477,11 @@ func isBlockedPath(path string, cfg Config) bool {
 		path = path[:idx]
 	}
 	path = strings.TrimSuffix(path, "/")
+	// Opening the site's logout page ends the shared session for every user, so no config can allow it.
+	switch strings.ToLower(path[strings.LastIndex(path, "/")+1:]) {
+	case "logout", "log-out", "signout", "sign-out":
+		return true
+	}
 	for _, p := range cfg.BlockedPaths {
 		p = strings.TrimSuffix(strings.TrimSpace(p), "/")
 		if p != "" && path == p {

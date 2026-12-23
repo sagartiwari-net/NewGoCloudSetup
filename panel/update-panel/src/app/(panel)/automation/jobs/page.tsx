@@ -36,6 +36,9 @@ import { formatIst } from "@/lib/format"
 import { runMutation } from "@/lib/mutate"
 import { useListPage } from "@/lib/page-size"
 
+// these providers have no separate homepage job
+const TOOL_ONLY = new Set(["ahrefs", "chatgpt", "zikaanalytics", "erank", "sellthetrend"])
+
 function websiteLabel(website: Pick<AutomationWebsite, "name" | "domain">) {
   const domain = website.domain.trim()
   if (!domain || domain.toLowerCase() === website.name.trim().toLowerCase()) return website.name
@@ -468,9 +471,10 @@ function JobForm({
   const credentials = options.credentials.filter((item) => item.provider === provider)
   const jobKind = form.watch("job_kind")
   const showAccount = jobKind !== "session" && Boolean(website) && website?.kind !== "recloud"
-  const toolOnly = provider === "ahrefs" || provider === "chatgpt" || provider === "zikaanalytics" || provider === "erank"
+  const toolOnly = TOOL_ONLY.has(provider)
   const wakeSites = options.websites.filter((item) => {
     if (String(item.id) === websiteId) return false
+    if (provider === "sellthetrend") return false
     if (provider === "ahrefs" || provider === "chatgpt") return website != null && item.tool_id === website.tool_id
     return item.kind === "recloud"
   })
@@ -513,11 +517,14 @@ function JobForm({
             value={provider}
             onValueChange={(value) => {
               form.setValue("provider", value, { shouldValidate: true })
-              if (value === "ahrefs" || value === "chatgpt" || value === "zikaanalytics" || value === "erank") {
+              if (TOOL_ONLY.has(value)) {
                 form.setValue("job_kind", "tool", { shouldValidate: true })
               }
               if (value === "chatgpt" && !job) {
                 form.setValue("interval_minutes", 5, { shouldValidate: true })
+              }
+              if (value === "sellthetrend" && !job) {
+                form.setValue("interval_minutes", 15, { shouldValidate: true })
               }
               const still = options.credentials.find(
                 (item) => String(item.id) === form.getValues("credential_id") && item.provider === value,
@@ -572,7 +579,9 @@ function JobForm({
               ? "Refreshes the cookie saved in Storage and writes it to the target and the Ahrefs sites you tick below."
               : provider === "chatgpt"
                 ? "Reads the cookie from Storage or the linked account, refreshes it on chatgpt.com every few minutes, and writes it back to that same account only."
-                : "Homepage only keeps the portal login. A tool job uses that cookie and writes one tool."}
+                : provider === "sellthetrend"
+                  ? "Opens the dashboard with the account's cookie so the session stays alive, and saves the renewed cookie on that same account."
+                  : "Homepage only keeps the portal login. A tool job uses that cookie and writes one tool."}
           </FieldDescription>
         </Field>
         {jobKind === "session" ? null : (
