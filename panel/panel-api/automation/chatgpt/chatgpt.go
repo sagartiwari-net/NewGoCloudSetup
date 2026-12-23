@@ -818,18 +818,31 @@ func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string
 	if len(workspaces) == 0 {
 		return "", nil // no workspaces, caller uses continueURL as-is
 	}
-	// Pick preferred kind, or first.
+	// Pick preferred kind if named; else prefer the FIRST NON-personal workspace
+	// (business/team/workspace — these are usually the paid plan the user wants).
+	// Fall back to the first workspace (likely personal) only if all are personal.
 	pick := workspaces[0]
-	if preferKind == "" {
-		preferKind = "personal"
-	}
-	for _, w := range workspaces {
-		if w.Kind == preferKind {
-			pick = w
-			break
+	if preferKind != "" {
+		for _, w := range workspaces {
+			if w.Kind == preferKind {
+				pick = w
+				break
+			}
+		}
+	} else {
+		for _, w := range workspaces {
+			if w.Kind != "personal" && w.Kind != "" {
+				pick = w
+				break
+			}
 		}
 	}
-	log.Printf("[chatgpt] workspace picking id=%s kind=%s from %d options", pick.ID, pick.Kind, len(workspaces))
+	// Log all options for debugging which one gets picked.
+	var kinds []string
+	for _, w := range workspaces {
+		kinds = append(kinds, w.Kind)
+	}
+	log.Printf("[chatgpt] workspace picking id=%s kind=%s from %d options [%s]", pick.ID, pick.Kind, len(workspaces), strings.Join(kinds, ","))
 
 	// Visit the workspace page first (OpenAI requires the GET before the POST).
 	doJSON(http.MethodGet, wsPageURL, nil, "", "", "https://auth.openai.com/", "")
