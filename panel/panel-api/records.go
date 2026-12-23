@@ -191,6 +191,7 @@ func (s *server) runPurge(force bool) {
 
 	s.refreshLimits()
 	s.compactCacheEvents()
+	s.trimUsageDaily()
 	now := time.Now().UTC()
 	if _, err := s.db.Exec(`DELETE FROM live_sessions WHERE expires_at <= ?`, now.Format(time.RFC3339)); err != nil {
 		log.Printf("[maintenance] live_sessions cleanup: %v", err)
@@ -207,7 +208,7 @@ func (s *server) runPurge(force bool) {
 		dayRows.Close()
 		for _, reset := range days {
 			cutoff := now.Add(-time.Duration(reset) * 24 * time.Hour).Format(time.RFC3339)
-			if _, err := s.db.Exec(`DELETE FROM usage_events WHERE reset_days=? AND timestamp < ?`, reset, cutoff); err != nil {
+			if err := s.foldUsageEvents(`reset_days=? AND timestamp < ?`, reset, cutoff); err != nil {
 				log.Printf("[maintenance] usage_events cleanup reset_days=%d: %v", reset, err)
 			}
 		}
@@ -873,7 +874,7 @@ func (s *server) resetUser(w http.ResponseWriter, r *http.Request) {
 	// maintenance recount from events — leaving logs behind brings used back.
 	fresh := periodStartIST(1, time.Now()).UTC().Format(time.RFC3339)
 	_, _ = s.db.Exec(`UPDATE user_meters SET used=0, period_start=? WHERE user_id=?`, fresh, id)
-	if _, err := s.db.Exec(`DELETE FROM usage_events WHERE website_id=? AND username=?`, websiteID, username); err != nil {
+	if err := s.foldUsageEvents(`website_id=? AND username=?`, websiteID, username); err != nil {
 		log.Printf("[reset] usage_events clear user_id=%d: %v", id, err)
 		writeErr(w, 500, "Could not clear usage logs")
 		return

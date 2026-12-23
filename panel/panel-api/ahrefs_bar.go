@@ -71,6 +71,7 @@ func ensureAhrefsBarTables(db *sql.DB) {
   status_code    INTEGER NOT NULL DEFAULT 0,
   created_at     TEXT NOT NULL DEFAULT ''
 )`,
+		barTotalsTable,
 		`CREATE TABLE IF NOT EXISTS ahrefs_bar_endpoint_costs (
   endpoint   TEXT NOT NULL PRIMARY KEY,
   credits    INTEGER NOT NULL DEFAULT 1,
@@ -312,20 +313,6 @@ func (s *server) ahrefsBarOverview(w http.ResponseWriter, r *http.Request) {
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_accounts WHERE `+where+` AND status IN ('bad','cooldown')`, args...).Scan(&accountsBad)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_portals WHERE `+where, args...).Scan(&portalsTotal)
 
-	// Match bar-api usage_log DATETIME format (UTC wall clock, not RFC3339).
-	since := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
-	usageWhere := where + " AND created_at >= ?"
-	usageArgs := append(append([]any{}, args...), since)
-	var credits24, requests24, errors24, serverCache24, official24 int
-	_ = s.db.QueryRow(`
-SELECT COALESCE(SUM(credits),0),
-       COUNT(*),
-       COALESCE(SUM(CASE WHEN status_code>=400 OR status_code=429 THEN 1 ELSE 0 END),0),
-       COALESCE(SUM(CASE WHEN cache_hit=1 THEN 1 ELSE 0 END),0),
-       COALESCE(SUM(CASE WHEN cache_hit=0 THEN 1 ELSE 0 END),0)
-FROM ahrefs_bar_usage_log WHERE `+usageWhere, usageArgs...).Scan(
-		&credits24, &requests24, &errors24, &serverCache24, &official24)
-
 	seenSince := time.Now().UTC().Add(-30 * time.Minute).Format("2006-01-02 15:04:05")
 	var liveSessions int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ahrefs_bar_sessions WHERE `+where+` AND last_seen >= ?`,
@@ -336,12 +323,7 @@ FROM ahrefs_bar_usage_log WHERE `+usageWhere, usageArgs...).Scan(
 		"accounts_active":      accountsActive,
 		"accounts_bad":         accountsBad,
 		"portals_total":        portalsTotal,
-		"credits_24h":          credits24,
-		"requests_24h":         requests24,
-		"errors_24h":           errors24,
-		"cache_hits_24h":       serverCache24, // alias for older clients
-		"server_cache_24h":     serverCache24,
-		"official_fetches_24h": official24,
+		"usage":                s.ahrefsBarUsage(where, args, r),
 		"live_sessions":        liveSessions,
 	}
 	// O(1) file-cache snapshot from bar-api (2s timeout) — never lists keys.

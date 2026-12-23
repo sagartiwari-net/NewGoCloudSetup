@@ -32,10 +32,14 @@ func (s *server) runMaintenance(reason string) {
 		log.Printf("[maint] sessions removed=%d (%s)", n, reason)
 	}
 
-	if res, err := s.db.Exec(`DELETE FROM ahrefs_bar_usage_log WHERE created_at < ?`, logCut); err != nil {
+	if n, err := s.foldUsageLog(logCut); err != nil {
 		log.Printf("[maint] usage_log: %v", err)
-	} else if n, _ := res.RowsAffected(); n > 0 {
-		log.Printf("[maint] usage_log removed=%d", n)
+	} else if n > 0 {
+		log.Printf("[maint] usage_log moved to daily totals=%d", n)
+	}
+	totalsKeep := now.Add(330*time.Minute).AddDate(0, 0, 1-usageTotalsDays).Format("2006-01-02")
+	if _, err := s.db.Exec(`DELETE FROM ahrefs_bar_usage_totals WHERE day_ist < ?`, totalsKeep); err != nil {
+		log.Printf("[maint] usage_totals: %v", err)
 	}
 
 	if res, err := s.db.Exec(`DELETE FROM ahrefs_bar_usage_hourly WHERE bucket_start < ?`, hourlyCut); err != nil {

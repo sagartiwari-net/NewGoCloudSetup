@@ -14,7 +14,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
 import { useResource } from "@/hooks/use-resource"
 import { getDashboard } from "@/lib/api/client"
 import type { DashboardStats } from "@/lib/api/types"
-import { formatTime } from "@/lib/format"
+import { dayLabel, formatTime } from "@/lib/format"
 
 const chartConfig = {
   hits: { label: "Credit hits", color: "var(--chart-1)" },
@@ -82,6 +82,8 @@ export default function OverviewPage() {
                 stats.attention.cookies.items.map((account) => (
                   <Link key={account.id} href="/accounts" className="text-sm underline underline-offset-4">
                     {account.name}
+                    {account.website_name ? ` · ${account.website_name}` : ""}
+                    {account.health === "no_cookie" ? " · no cookie" : account.health === "login_failed" ? " · login failed" : ""}
                   </Link>
                 ))
               )}
@@ -126,12 +128,12 @@ export default function OverviewPage() {
       <Card>
         <CardHeader>
           <CardTitle>Credit hits</CardTitle>
-          <CardDescription>Last 7 days</CardDescription>
+          <CardDescription>Last 7 days, Indian time. Every use that counts against a limit.</CardDescription>
         </CardHeader>
         <CardContent>
           {loading || !stats ? null : (
             <ChartContainer config={chartConfig} className="h-64 w-full">
-              <BarChart data={stats.credit_hits_7d}>
+              <BarChart data={stats.credit_hits_7d.map((row) => ({ ...row, day: dayLabel(row.day) }))}>
                 <CartesianGrid vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="day" tickLine={false} axisLine={false} />
                 <ChartTooltip content={<ChartTooltipContent />} />

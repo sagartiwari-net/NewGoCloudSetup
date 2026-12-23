@@ -406,6 +406,7 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	var total int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM accounts a JOIN websites w ON w.id=a.website_id WHERE `+where, args...).Scan(&total)
 	args = append(args, size, (page-1)*size)
+	marks := s.loginFailures(op)
 	// Cookie text stays out of the list. Edit loads one account through GET /api/accounts/{id}.
 	rows, err := s.db.Query(`SELECT a.id, a.website_id, w.name, a.name, a.user_agent_id,
 		CASE WHEN a.user_agent != '' THEN a.user_agent ELSE COALESCE(ua.user_agent, '') END,
@@ -413,7 +414,8 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 		CASE WHEN TRIM(COALESCE(p.endpoint, '')) != '' THEN p.endpoint ELSE a.proxy END,
 		a.status, a.last_used_at, a.failure_count, a.show_limit, a.description,
 		a.automation_task_uid, a.automation_ingest_key, a.cookie_updated_at,
-		COALESCE((SELECT status FROM ingest_logs WHERE account_id=a.id ORDER BY id DESC LIMIT 1), '')
+		COALESCE((SELECT status FROM ingest_logs WHERE account_id=a.id ORDER BY id DESC LIMIT 1), ''),
+		CASE WHEN TRIM(COALESCE(a.cookie,''))='' THEN 0 ELSE 1 END
 		FROM accounts a
 		JOIN websites w ON w.id=a.website_id
 		LEFT JOIN user_agents ua ON ua.id=a.user_agent_id
@@ -426,10 +428,10 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []any{}
 	for rows.Next() {
-		var id, websiteID, failure, show int
+		var id, websiteID, failure, show, hasCookie int
 		var uaID, proxyID sql.NullInt64
 		var website, name, ua, proxy, status, lastUsed, description, task, ingest, cookieAt, latest string
-		if err := rows.Scan(&id, &websiteID, &website, &name, &uaID, &ua, &proxyID, &proxy, &status, &lastUsed, &failure, &show, &description, &task, &ingest, &cookieAt, &latest); err != nil {
+		if err := rows.Scan(&id, &websiteID, &website, &name, &uaID, &ua, &proxyID, &proxy, &status, &lastUsed, &failure, &show, &description, &task, &ingest, &cookieAt, &latest, &hasCookie); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -455,13 +457,15 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 		if proxyID.Valid {
 			proxyOut = proxyID.Int64
 		}
+		health := healthOf(hasCookie == 1, cookieAt, marks[accountMarkKey(websiteID, name)])
 		items = append(items, map[string]any{
 			"id": id, "website_id": websiteID, "website_name": website, "name": name, "cookie": "",
 			"user_agent_id": uaOut, "user_agent": ua, "proxy_id": proxyOut, "proxy": proxy, "status": status,
 			"last_used_at": lastUsed, "failure_count": failure, "show_limit": show == 1, "description": description,
 			"automation_task_uid": task, "automation_ingest_key": ingest, "cookie_updated_at": cookieAt,
 			"latest_ingest_status": latest,
-			"last_status":          latest, "last_time": cookieAt, "last_bytes": 0, "last_error": "",
+			"health":               health.State, "health_reason": health.Reason, "health_at": health.At,
+			"last_status": latest, "last_time": cookieAt, "last_bytes": 0, "last_error": "",
 		})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": size})

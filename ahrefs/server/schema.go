@@ -89,6 +89,7 @@ var sqliteSchema = []string{
   used           INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (reseller_id, amember_login, day_ist)
 )`,
+	usageTotalsTable,
 	`CREATE TABLE IF NOT EXISTS ahrefs_bar_usage_log (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   reseller_id    INTEGER NOT NULL,
@@ -203,6 +204,7 @@ var mysqlSchema = []string{
   used           INT NOT NULL DEFAULT 0,
   PRIMARY KEY (reseller_id, amember_login, day_ist)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	usageTotalsTable,
 	`CREATE TABLE IF NOT EXISTS ahrefs_bar_usage_log (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   reseller_id    INT NOT NULL,

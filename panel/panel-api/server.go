@@ -497,16 +497,11 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	accScope, accArgs := s.scope(op, "website_id")
 	sessScope, sessArgs := s.scope(op, "website_id")
-	useScope, useArgs := s.scope(op, "website_id")
 	liveScope, liveArgs := s.scope(op, "s.website_id")
-	loginScope, loginArgs := s.scope(op, "website_id")
-	var accounts, active, hits int
+	var accounts, active int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM accounts WHERE `+accScope, accArgs...).Scan(&accounts)
 	activeArgs := append([]any{now}, sessArgs...)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM live_sessions WHERE expires_at > ? AND `+sessScope, activeArgs...).Scan(&active)
-	today := time.Now().UTC().Format("2006-01-02")
-	hitArgs := append([]any{today}, useArgs...)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM usage_events WHERE timestamp >= ? AND `+useScope, hitArgs...).Scan(&hits)
 	liveArgs = append([]any{now}, liveArgs...)
 	rows, err := s.db.Query(`SELECT s.username, s.website_id, w.name, s.client_ip, s.created_at, s.expires_at,
 		COALESCE(NULLIF(TRIM(s.assigned_slot_label),''), NULLIF(a.name,''), 'Auto')
@@ -529,23 +524,11 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	chart := []any{}
-	for i := 6; i >= 0; i-- {
-		day := time.Now().UTC().AddDate(0, 0, -i).Format("2006-01-02")
-		next := time.Now().UTC().AddDate(0, 0, -i+1).Format("2006-01-02")
-		var n int
-		dayArgs := append([]any{day, next}, loginArgs...)
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM login_events WHERE logged_in_at >= ? AND logged_in_at < ? AND `+loginScope, dayArgs...).Scan(&n)
-		chart = append(chart, map[string]any{"day": day, "hits": n})
-	}
+	chart := s.creditHits(op, 7)
 	writeJSON(w, 200, map[string]any{
-		"active_sessions": active, "accounts_total": accounts, "credit_hits_today": hits,
+		"active_sessions": active, "accounts_total": accounts, "credit_hits_today": chart[len(chart)-1]["hits"],
 		"active_users_list": users, "credit_hits_7d": chart,
-		"attention": map[string]any{
-			"cookies":  map[string]any{"count": 0, "items": []any{}},
-			"limits":   map[string]any{"count": 0, "items": []any{}},
-			"expiring": map[string]any{"count": 0, "items": []any{}},
-		},
+		"attention": s.attention(op),
 	})
 }
 

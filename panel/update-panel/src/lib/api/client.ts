@@ -106,6 +106,9 @@ export type AccountInput = Omit<
 
 export type AccountListItem = MappedAccount & {
   latest_ingest_status: "" | "saved" | "failed"
+  health?: "ok" | "no_cookie" | "login_failed"
+  health_reason?: string
+  health_at?: string
 }
 
 export type UserInput = {
@@ -1051,8 +1054,8 @@ export async function changePassword(password: string): Promise<Ok> {
   return { status: "ok" }
 }
 
-export async function getAhrefsBarOverview(resellerId = 0): Promise<AhrefsBarOverview> {
-  return api(`/api/ahrefs-bar/overview${qs({ resellerId: resellerId || undefined })}`)
+export async function getAhrefsBarOverview(days: string): Promise<AhrefsBarOverview> {
+  return api(`/api/ahrefs-bar/overview${qs({ days })}`)
 }
 
 export async function listAhrefsBarCache(query: {

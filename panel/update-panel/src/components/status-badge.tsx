@@ -6,7 +6,7 @@ export function StatusBadge({ status }: { status: string }) {
       ? "default"
       : status === "cooldown"
         ? "secondary"
-        : status === "failed" || status === "suspended" || status === "inactive" || status === "logged_out" || status === "blocked"
+        : status === "failed" || status === "suspended" || status === "inactive" || status === "logged_out" || status === "blocked" || status === "login failed" || status === "no cookie"
           ? "destructive"
           : "secondary"
   return <Badge variant={variant}>{status}</Badge>

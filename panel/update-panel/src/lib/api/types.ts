@@ -508,7 +508,7 @@ export type DashboardStats = {
   attention: {
     cookies: {
       count: number
-      items: Array<{ id: number; name: string; health: "fresh" | "stale" | "failed" | "never" }>
+      items: Array<{ id: number; name: string; website_name?: string; health: string }>
     }
     limits: {
       count: number
@@ -692,18 +692,25 @@ export type AhrefsBarCacheList = {
   error?: string
 }
 
+export type AhrefsBarCounts = { total: number; cache: number; official: number; errors: number; credits: number }
+
+export type AhrefsBarUsage = {
+  days: number
+  since: string
+  until: string
+  daily: Array<AhrefsBarCounts & { day: string }>
+  totals: AhrefsBarCounts
+  cache_percent: number | null
+  history_from: string
+}
+
 export type AhrefsBarOverview = {
   accounts_total: number
   accounts_active: number
   accounts_bad: number
   portals_total: number
-  credits_24h: number
-  requests_24h: number
-  errors_24h: number
-  cache_hits_24h: number
-  server_cache_24h?: number
-  official_fetches_24h?: number
   live_sessions?: number
+  usage?: AhrefsBarUsage
   file_cache?: AhrefsBarFileCache
 }
 

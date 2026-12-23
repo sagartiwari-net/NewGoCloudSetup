@@ -28,9 +28,29 @@ import {
   listProxyChoices,
   type AccountListItem,
 } from "@/lib/api/client"
-import { formatIst } from "@/lib/format"
+import { formatIst, formatTime } from "@/lib/format"
 import { useListPage } from "@/lib/page-size"
 import { runMutation } from "@/lib/mutate"
+
+// "active" only means the account is switched on, so a dead or missing cookie is shown instead of it
+function accountState(row: AccountListItem) {
+  if (row.status !== "active") return row.status
+  if (row.health === "login_failed") return "login failed"
+  if (row.health === "no_cookie") return "no cookie"
+  return row.status
+}
+
+function AccountStatus({ row }: { row: AccountListItem }) {
+  const state = accountState(row)
+  return (
+    <div className="flex flex-col items-start gap-1" title={row.health_reason || undefined}>
+      <StatusBadge status={state} />
+      {state === "login failed" && row.health_at ? (
+        <span className="text-xs whitespace-nowrap text-muted-foreground">{formatTime(row.health_at)}</span>
+      ) : null}
+    </div>
+  )
+}
 
 export default function AccountsPage() {
   const { session } = useAuth()
@@ -95,7 +115,7 @@ export default function AccountsPage() {
     },
     { id: "name", header: "Name", cell: (row) => row.name, sortValue: (row) => row.name },
     { id: "website", header: "Website", cell: (row) => row.website_name, sortValue: (row) => row.website_name },
-    { id: "status", header: "Status", cell: (row) => <StatusBadge status={row.status} />, sortValue: (row) => row.status },
+    { id: "status", header: "Status", cell: (row) => <AccountStatus row={row} />, sortValue: accountState },
     {
       id: "description",
       header: "Description",
