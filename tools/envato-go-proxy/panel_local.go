@@ -1717,9 +1717,8 @@ func recordEnvatoDownload(username string, sessionWebsite int, displayName, dedu
 		view.resetDays = 1
 	}
 	now := time.Now().UTC()
-	keyUser := fmt.Sprintf("%d\n%s\n", websiteID, username)
-	fileKey := keyUser + strings.ToLower(displayName)
-	dedupeMem := keyUser + strings.ToLower(dedupeKey)
+	fileKey := envatoRecentKey(websiteID, username, displayName)
+	dedupeMem := envatoRecentKey(websiteID, username, dedupeKey)
 
 	// Same item/file within 60s → one credit (covers license JSON + CDN file).
 	if last, ok := envatoRecentFiles[dedupeMem]; ok && time.Since(last) < 60*time.Second {

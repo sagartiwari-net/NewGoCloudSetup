@@ -2001,6 +2001,10 @@ func handleProxyRequest(w http.ResponseWriter, r *http.Request) {
 		chargeName := ""
 		if isEnvatoLicensePath(r.URL.Path) {
 			chargeName = envatoItemLabel(r)
+			ctx = withEnvatoLicense(ctx, r)
+			if user == "" {
+				log.Printf("[DOWNLOAD] not billed: no session user for %s", r.URL.Path)
+			}
 		}
 		_, _, fileDownload := envatoIncomingDownload(r.URL.Path)
 		if chargeName != "" || fileDownload {
@@ -2009,9 +2013,6 @@ func handleProxyRequest(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			ctx = context.WithValue(ctx, envatoDownloadUserKey, user)
-			if chargeName != "" {
-				ctx = context.WithValue(ctx, envatoChargeNameKey, chargeName)
-			}
 		}
 	}
 	r = r.WithContext(ctx)
@@ -2251,7 +2252,12 @@ func main() {
 		proxySchemeHost := proxyScheme + "://" + proxyHost
 
 		log.Printf("[RESP] %s%s | Status: %d | Location: %s | CD=%q", reqHost, reqPath, resp.StatusCode, resp.Header.Get("Location"), resp.Header.Get("Content-Disposition"))
-		if resp.StatusCode == 200 || resp.StatusCode == 206 {
+		if resp.Request != nil && isEnvatoLicensePath(reqPath) {
+			if user, _ := resp.Request.Context().Value(envatoDownloadUserKey).(string); user != "" &&
+				(resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted) {
+				billEnvatoLicense(resp, user)
+			}
+		} else if resp.StatusCode == 200 || resp.StatusCode == 206 {
 			if resp.Request != nil {
 				if user, ok := resp.Request.Context().Value(envatoDownloadUserKey).(string); ok && user != "" {
 					chargeName, _ := resp.Request.Context().Value(envatoChargeNameKey).(string)
@@ -2259,7 +2265,6 @@ func main() {
 					ct := strings.ToLower(resp.Header.Get("Content-Type"))
 					isJSON := strings.Contains(ct, "json") || strings.Contains(ct, "javascript")
 					isHTML := strings.Contains(ct, "text/html")
-					licenseHit := isEnvatoLicensePath(reqPath)
 
 					name := bestEnvatoFileName(reqPath, resp.Request.URL, referer, resp.Header.Get("Content-Disposition"), chargeName)
 					if jsonName := peekEnvatoDownloadJSONFilename(resp); jsonName != "" {
@@ -2267,7 +2272,6 @@ func main() {
 							name = jsonName
 						}
 					}
-					slug := envatoRefererSlug(referer)
 					website, _ := resp.Request.Context().Value(envatoWebsiteKey).(int)
 					dedupe := chargeName
 					if dedupe == "" {
@@ -2276,38 +2280,17 @@ func main() {
 					if dedupe == "" {
 						dedupe = name
 					}
-					if dedupe == "" {
-						dedupe = slug
-					}
 
-					// Bill on successful /download.data (license JSON) OR real CDN file bytes.
-					// Photo/CDN URLs often leave the proxy (absolute elements CDN) so waiting
-					// only for file bytes left the widget at 0/10 after a completed download.
+					// /download.data is billed in billEnvatoLicense; here only real CDN file bytes count.
 					previewCDN := envatoPreviewHost(reqHost) || envatoPreviewPath(reqPath)
-					if licenseHit {
-						display := name
-						if display == "" {
-							display = slug
-						}
-						if display == "" {
-							display = chargeName
-						}
-						if display == "" {
-							display = dedupe
-						}
-						if display != "" {
-							recordEnvatoDownload(user, website, display, dedupe)
-						} else {
-							log.Printf("[DOWNLOAD] licensed but empty label user=%s path=%s", user, reqPath)
-						}
-					} else if !isHTML && !isJSON && !previewCDN && isChargeableEnvatoFileName(name) {
+					if !isHTML && !isJSON && !previewCDN && isChargeableEnvatoFileName(name) {
 						display := name
 						if display != "" {
 							recordEnvatoDownload(user, website, display, dedupe)
 						} else {
 							log.Printf("[DOWNLOAD] no display name user=%s path=%s ct=%s", user, reqPath, ct)
 						}
-					} else if !licenseHit {
+					} else {
 						log.Printf("[DOWNLOAD] wait file user=%s name=%q ct=%s path=%s", user, name, ct, reqPath)
 					}
 					if !isJSON && !isHTML && isChargeableEnvatoFileName(name) {
