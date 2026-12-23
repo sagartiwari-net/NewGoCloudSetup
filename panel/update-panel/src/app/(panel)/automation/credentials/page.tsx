@@ -35,6 +35,8 @@ function credentialSchema(creating: boolean) {
       provider: z.string().min(1, "Choose a provider"),
       username: z.string().trim().min(1, "Enter a username"),
       password: z.string(),
+      totp_key: z.string().optional(),
+      clear_totp: z.boolean().optional(),
     })
     .superRefine((value, ctx) => {
       if (creating && value.provider !== "ahrefs" && value.provider !== "chatgpt" && value.password.trim() === "") {
@@ -80,6 +82,12 @@ export default function AutomationCredentialsPage() {
       header: "Password",
       cell: (row) => (row.has_password ? "Saved" : "Missing"),
       sortValue: (row) => (row.has_password ? 1 : 0),
+    },
+    {
+      id: "totp",
+      header: "2FA",
+      cell: (row) => (row.has_totp ? "Enabled" : "—"),
+      sortValue: (row) => (row.has_totp ? 1 : 0),
     },
     {
       id: "updated",
@@ -218,6 +226,8 @@ function CredentialForm({
       provider: credential?.provider ?? providers[0]?.id ?? "",
       username: credential?.username ?? "",
       password: "",
+      totp_key: "",
+      clear_totp: false,
     },
   })
   const errors = form.formState.errors
@@ -235,6 +245,8 @@ function CredentialForm({
               provider: values.provider,
               username: values.username.trim(),
               password: values.password,
+              totp_key: values.totp_key?.trim() || undefined,
+              clear_totp: values.clear_totp || undefined,
             }),
           "Credential saved",
         )
@@ -278,6 +290,28 @@ function CredentialForm({
           ) : null}
           <FieldError errors={[errors.password]} />
         </Field>
+        {provider === "chatgpt" ? (
+          <Field>
+            <FieldLabel htmlFor="credential-totp">2FA Key (optional)</FieldLabel>
+            <Input
+              id="credential-totp"
+              type="password"
+              autoComplete="off"
+              placeholder={credential?.has_totp ? "Saved — leave blank to keep" : "Base32 key or otpauth:// link"}
+              {...form.register("totp_key")}
+            />
+            <FieldDescription>
+              Authenticator secret key from ChatGPT Settings → Security → 2FA. If set, the worker answers the TOTP
+              challenge automatically.
+            </FieldDescription>
+            {credential?.has_totp ? (
+              <label className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
+                <input type="checkbox" {...form.register("clear_totp")} />
+                Remove saved 2FA key
+              </label>
+            ) : null}
+          </Field>
+        ) : null}
       </FieldGroup>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button type="button" variant="outline" onClick={onDone}>

@@ -735,6 +735,8 @@ export async function saveAutomationCredential(input: {
   provider: string
   username: string
   password?: string
+  totp_key?: string
+  clear_totp?: boolean
 }): Promise<Ok> {
   await api("/api/automation/credentials", { method: "POST", body: JSON.stringify(input) })
   return { status: "ok" }

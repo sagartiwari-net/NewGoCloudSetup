@@ -31,7 +31,7 @@ var (
 	authPasswordURL   = "https://auth.openai.com/api/accounts/password/verify"
 	authMFAIssueURL   = "https://auth.openai.com/api/accounts/mfa/issue_challenge"
 	authMFAVerifyURL  = "https://auth.openai.com/api/accounts/mfa/verify"
-	httpWait          = 25 * time.Second
+	httpWait          = 60 * time.Second
 	defaultUserAgent  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
@@ -262,11 +262,20 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 		if secret == "" {
 			return nil, ErrMFARequired
 		}
-		next, merr := answerMFA(ctx, secret, pwRes.ContinueURL, pwRes.Page.Payload, doJSON)
+		next, merr := answerMFA(ctx, secret, pwRes.ContinueURL, pwRes.Page.Payload, doJSON, getSentinel)
 		if merr != nil {
 			return nil, merr
 		}
 		pwRes.ContinueURL = next
+	}
+
+	// 5c. Workspace chooser: OpenAI shows this when the account belongs to multiple orgs.
+	// Pick "personal" workspace, or the first one.
+	if pwRes.Page.Type == "workspace" {
+		wsURL, wsErr := chooseWorkspace(pwRes.ContinueURL, pwRes.Page.Payload, "", doJSON, getSentinel)
+		if wsErr == nil && wsURL != "" {
+			pwRes.ContinueURL = wsURL
+		}
 	}
 
 	// 6. Follow OAuth callback to chatgpt.com
@@ -659,15 +668,35 @@ func hasSessionToken(cookies []automation.Cookie) bool {
 var ErrMFARequired = errors.New("chatgpt asked for a 2FA code but no authenticator key is saved on the credential")
 
 type jsonCaller func(method, rawURL string, body []byte, contentType, origin, referer, sentinelToken string) (int, []byte, error)
+type sentinelFn func(flow string) (string, error)
 
-func answerMFA(ctx context.Context, secret, continueURL string, payload map[string]any, doJSON jsonCaller) (string, error) {
+func answerMFA(ctx context.Context, secret, continueURL string, payload map[string]any, doJSON jsonCaller, getSentinel sentinelFn) (string, error) {
 	factorID := ""
-	for _, k := range []string{"factor_id", "id"} {
-		if v, ok := payload[k].(string); ok && v != "" {
-			factorID = v
-			break
+	// Look for the TOTP factor in the payload's "factors" array first.
+	if factors, ok := payload["factors"].([]any); ok {
+		for _, f := range factors {
+			fm, ok := f.(map[string]any)
+			if !ok {
+				continue
+			}
+			ft, _ := fm["factor_type"].(string)
+			fid, _ := fm["id"].(string)
+			if ft == "totp" && fid != "" {
+				factorID = fid
+				break
+			}
 		}
 	}
+	// Fall back to top-level keys.
+	if factorID == "" {
+		for _, k := range []string{"factor_id", "id"} {
+			if v, ok := payload[k].(string); ok && v != "" {
+				factorID = v
+				break
+			}
+		}
+	}
+	// Fall back to URL path.
 	if factorID == "" {
 		if u, err := url.Parse(continueURL); err == nil {
 			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
@@ -676,11 +705,16 @@ func answerMFA(ctx context.Context, secret, continueURL string, payload map[stri
 			}
 		}
 	}
-	// Ask OpenAI to open the challenge (harmless if it is already open).
-	issue, _ := json.Marshal(map[string]string{"id": factorID, "type": "totp", "force_fresh_challenge": "false"})
-	_, _, _ = doJSON(http.MethodPost, authMFAIssueURL, issue, "application/json", "https://auth.openai.com", continueURL, "")
+	// Sentinel token with the "authorize_continue" flow — the same flow used for email/password steps.
+	var sentinelToken string
+	if getSentinel != nil {
+		sentinelToken, _ = getSentinel("authorize_continue")
+	}
 
-	var lastStatus int
+	// Ask OpenAI to open the challenge (harmless if it is already open).
+	issue, _ := json.Marshal(map[string]any{"id": factorID, "type": "totp", "force_fresh_challenge": false})
+	_, _, _ = doJSON(http.MethodPost, authMFAIssueURL, issue, "application/json", "https://auth.openai.com", continueURL, sentinelToken)
+
 	// A code is valid for 30 s; if we are within 2 s of the switch, wait for the next one.
 	if automation.TOTPSecondsLeft(time.Now()) <= 2 {
 		select {
@@ -693,17 +727,102 @@ func answerMFA(ctx context.Context, secret, continueURL string, payload map[stri
 	if err != nil {
 		return "", fmt.Errorf("chatgpt 2FA key is not valid: %w", err)
 	}
+
+	// Verify the TOTP code. The sentinel flow must be "authorize_continue" (not "mfa_verify").
 	body, _ := json.Marshal(map[string]string{"id": factorID, "type": "totp", "code": code})
-	st, rb, err := doJSON(http.MethodPost, authMFAVerifyURL, body, "application/json", "https://auth.openai.com", continueURL, "")
-	lastStatus = st
+	st, rb, err := doJSON(http.MethodPost, authMFAVerifyURL, body, "application/json", "https://auth.openai.com", continueURL, sentinelToken)
 	if err != nil || st != http.StatusOK {
-		return "", fmt.Errorf("chatgpt 2FA code was rejected (status=%d)", lastStatus)
+		detail := ""
+		if len(rb) > 0 && len(rb) < 500 {
+			detail = " body=" + string(rb)
+		}
+		return "", fmt.Errorf("chatgpt 2FA code was rejected (status=%d%s)", st, detail)
 	}
 	var res struct {
 		ContinueURL string `json:"continue_url"`
+		Page        struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Workspaces []struct {
+					ID   string `json:"id"`
+					Kind string `json:"kind"`
+				} `json:"workspaces"`
+			} `json:"payload"`
+		} `json:"page"`
 	}
 	if json.Unmarshal(rb, &res) != nil || strings.TrimSpace(res.ContinueURL) == "" {
 		return "", fmt.Errorf("chatgpt 2FA missing continue_url")
 	}
+
+	// If OpenAI shows a workspace chooser after MFA, delegate to chooseWorkspace.
+	if res.Page.Type == "workspace" {
+		payloadRaw := make(map[string]any)
+		json.Unmarshal(rb, &struct{ Page *struct{ Payload *map[string]any `json:"payload"` } `json:"page"` }{&struct{ Payload *map[string]any `json:"payload"` }{&payloadRaw}})
+		wsURL, wsErr := chooseWorkspace(res.ContinueURL, payloadRaw, "", doJSON, getSentinel)
+		if wsErr != nil {
+			return "", wsErr
+		}
+		if wsURL != "" {
+			return wsURL, nil
+		}
+	}
+
 	return res.ContinueURL, nil
+}
+
+// chooseWorkspace picks a workspace from the OpenAI workspace chooser page.
+// If preferKind is set (e.g. "personal"), it picks that kind; otherwise first available.
+func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string, doJSON jsonCaller, getSentinel sentinelFn) (string, error) {
+	type ws struct {
+		ID   string
+		Kind string
+	}
+	var workspaces []ws
+	if factors, ok := payload["workspaces"].([]any); ok {
+		for _, f := range factors {
+			fm, ok := f.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := fm["id"].(string)
+			kind, _ := fm["kind"].(string)
+			if id != "" {
+				workspaces = append(workspaces, ws{ID: id, Kind: kind})
+			}
+		}
+	}
+	if len(workspaces) == 0 {
+		return "", nil // no workspaces, caller uses continueURL as-is
+	}
+	// Pick preferred kind, or first.
+	pick := workspaces[0]
+	if preferKind == "" {
+		preferKind = "personal"
+	}
+	for _, w := range workspaces {
+		if w.Kind == preferKind {
+			pick = w
+			break
+		}
+	}
+	// Visit the workspace page first (OpenAI requires the GET before the POST).
+	doJSON(http.MethodGet, wsPageURL, nil, "", "", "https://auth.openai.com/", "")
+
+	// POST workspace selection to authorize/continue endpoint.
+	wsBody, _ := json.Marshal(map[string]string{"workspace_id": pick.ID})
+	wsSentinel := ""
+	if getSentinel != nil {
+		wsSentinel, _ = getSentinel("authorize_continue")
+	}
+	wsSt, wsRb, wsErr := doJSON(http.MethodPost, authContinueURL, wsBody, "application/json", "https://auth.openai.com", wsPageURL, wsSentinel)
+	if wsErr != nil || wsSt != http.StatusOK {
+		return "", fmt.Errorf("chatgpt workspace select failed (status=%d)", wsSt)
+	}
+	var wsRes struct {
+		ContinueURL string `json:"continue_url"`
+	}
+	if json.Unmarshal(wsRb, &wsRes) != nil || strings.TrimSpace(wsRes.ContinueURL) == "" {
+		return "", fmt.Errorf("chatgpt workspace missing continue_url")
+	}
+	return wsRes.ContinueURL, nil
 }

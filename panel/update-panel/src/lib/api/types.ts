@@ -87,6 +87,7 @@ export type AutomationCredential = {
   provider: string
   username: string
   has_password: boolean
+  has_totp: boolean
   updated_at: string
 }
 
