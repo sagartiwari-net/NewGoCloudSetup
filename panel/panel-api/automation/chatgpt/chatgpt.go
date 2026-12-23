@@ -27,11 +27,13 @@ var (
 	csrfURL           = "https://chatgpt.com/api/auth/csrf"
 	signinURL         = "https://chatgpt.com/api/auth/signin/openai"
 	sentinelURL       = "https://sentinel.openai.com/backend-api/sentinel/req"
-	authContinueURL   = "https://auth.openai.com/api/accounts/authorize/continue"
-	authPasswordPage  = "https://auth.openai.com/log-in/password"
-	authPasswordURL   = "https://auth.openai.com/api/accounts/password/verify"
-	authMFAIssueURL   = "https://auth.openai.com/api/accounts/mfa/issue_challenge"
-	authMFAVerifyURL  = "https://auth.openai.com/api/accounts/mfa/verify"
+	authContinueURL      = "https://auth.openai.com/api/accounts/authorize/continue"
+	authPasswordPage     = "https://auth.openai.com/log-in/password"
+	authPasswordURL      = "https://auth.openai.com/api/accounts/password/verify"
+	authMFAIssueURL      = "https://auth.openai.com/api/accounts/mfa/issue_challenge"
+	authMFAVerifyURL     = "https://auth.openai.com/api/accounts/mfa/verify"
+	authWorkspaceURL     = "https://auth.openai.com/api/accounts/workspace/select"
+	authOrganizationURL  = "https://auth.openai.com/api/accounts/organization/select"
 	httpWait          = 60 * time.Second
 	defaultUserAgent  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
@@ -832,14 +834,14 @@ func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string
 	// Visit the workspace page first (OpenAI requires the GET before the POST).
 	doJSON(http.MethodGet, wsPageURL, nil, "", "", "https://auth.openai.com/", "")
 
-	// POST workspace/org selection to authorize/continue endpoint.
-	// OpenAI uses org_id (not workspace_id or account_id).
-	wsBody, _ := json.Marshal(map[string]string{"org_id": pick.ID})
+	// POST workspace selection to the dedicated workspace/select endpoint.
+	// OpenAI moved this off /authorize/continue (which only accepts username/email now).
+	wsBody, _ := json.Marshal(map[string]string{"workspace_id": pick.ID})
 	wsSentinel := ""
 	if getSentinel != nil {
 		wsSentinel, _ = getSentinel("authorize_continue")
 	}
-	wsSt, wsRb, wsErr := doJSON(http.MethodPost, authContinueURL, wsBody, "application/json", "https://auth.openai.com", wsPageURL, wsSentinel)
+	wsSt, wsRb, wsErr := doJSON(http.MethodPost, authWorkspaceURL, wsBody, "application/json", "https://auth.openai.com", wsPageURL, wsSentinel)
 	if wsErr != nil || wsSt != http.StatusOK {
 		detail := ""
 		if len(wsRb) > 0 && len(wsRb) < 500 {
