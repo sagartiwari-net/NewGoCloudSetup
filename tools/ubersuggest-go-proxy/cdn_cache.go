@@ -30,14 +30,14 @@ func cdnFilePath(key string) (string, string) {
 	return filepath.Join(cdnCacheDir, name), filepath.Join(cdnCacheDir, name+".meta")
 }
 
-func loadDiskStatic(method, path string) *staticCacheEntry {
+func loadDiskStatic(method, host, path string) *staticCacheEntry {
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil
 	}
 	if !isCacheableStaticPath(path) {
 		return nil
 	}
-	key := staticCacheKey(http.MethodGet, path)
+	key := staticCacheKey(http.MethodGet, host, path)
 	bodyPath, metaPath := cdnFilePath(key)
 	info, err := os.Stat(bodyPath)
 	if err != nil || time.Since(info.ModTime()) > cdnCacheTTL {
@@ -67,7 +67,7 @@ func loadDiskStatic(method, path string) *staticCacheEntry {
 	}
 }
 
-func storeDiskStatic(method, path string, status int, contentType, encoding string, body []byte) {
+func storeDiskStatic(method, host, path string, status int, contentType, encoding string, body []byte) {
 	if method != http.MethodGet || status != http.StatusOK || !isCacheableStaticPath(path) {
 		return
 	}
@@ -81,7 +81,7 @@ func storeDiskStatic(method, path string, status int, contentType, encoding stri
 	if err := os.MkdirAll(cdnCacheDir, 0o755); err != nil {
 		return
 	}
-	key := staticCacheKey(method, path)
+	key := staticCacheKey(method, host, path)
 	bodyPath, metaPath := cdnFilePath(key)
 	tmp := bodyPath + ".tmp"
 	if err := os.WriteFile(tmp, body, 0o644); err != nil {

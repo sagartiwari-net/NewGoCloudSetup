@@ -255,6 +255,8 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Tanveer Storybase | `https://stry.prideseotools.com` | `pdstry` | 4551 | `stry.upays.in` · product `54` |
 | Tanveer WriteHuman | `https://wrth.prideseotools.com` | `pdwrth` | 5321 | `wrth.upays.in` · product `60` |
 | Tanveer Zik Analytics | `https://zknl.prideseotools.com` | `pdzknl` | 5251 | `zknl.upays.in` · product `61` |
+| Tanveer Sell The Trend | `https://sllt.prideseotools.com` | `pdsllt` | 4591 | `sllt.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer Ubersuggest | `https://brsg.prideseotools.com` | `pdbrsg` | 5281 | `brsg.upays.in` · product: panel Product Mapping me asli aMember id |
 
 **One-click tools (Dec 2026):** Method A+C+D — `deploy/add-prideseotools-tools.sql` + `ensurePrideSeoToolsTools` + `deploy/add-prideseotools-tools.sh`.  
 Same owner ports. No new aaPanel site. Cookies are **not** copied from `upays.in` — map each Tanveer website in the panel.  

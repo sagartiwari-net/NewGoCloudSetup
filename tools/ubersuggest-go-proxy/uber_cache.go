@@ -18,8 +18,10 @@ type staticCacheEntry struct {
 
 var staticAssetCache sync.Map
 
-func staticCacheKey(method, path string) string {
-	return method + " " + path
+// Cached files already carry the public domain of the website they were fetched
+// for, so each host keeps its own copy.
+func staticCacheKey(method, host, path string) string {
+	return method + " " + strings.ToLower(host) + " " + path
 }
 
 func isCacheableStaticPath(path string) bool {
@@ -39,21 +41,21 @@ func isCacheableStaticPath(path string) bool {
 	return false
 }
 
-func getStaticCached(method, path string) *staticCacheEntry {
+func getStaticCached(method, host, path string) *staticCacheEntry {
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil
 	}
 	if !isCacheableStaticPath(path) {
 		return nil
 	}
-	v, ok := staticAssetCache.Load(staticCacheKey(method, path))
+	v, ok := staticAssetCache.Load(staticCacheKey(method, host, path))
 	if !ok {
 		if method == http.MethodHead {
-			v, ok = staticAssetCache.Load(staticCacheKey(http.MethodGet, path))
+			v, ok = staticAssetCache.Load(staticCacheKey(http.MethodGet, host, path))
 		}
 		if !ok {
-			if disk := loadDiskStatic(method, path); disk != nil {
-				staticAssetCache.Store(staticCacheKey(http.MethodGet, path), disk)
+			if disk := loadDiskStatic(method, host, path); disk != nil {
+				staticAssetCache.Store(staticCacheKey(http.MethodGet, host, path), disk)
 				return disk
 			}
 			return nil
@@ -61,9 +63,9 @@ func getStaticCached(method, path string) *staticCacheEntry {
 	}
 	ent := v.(*staticCacheEntry)
 	if time.Now().After(ent.expires) {
-		staticAssetCache.Delete(staticCacheKey(http.MethodGet, path))
-		if disk := loadDiskStatic(method, path); disk != nil {
-			staticAssetCache.Store(staticCacheKey(http.MethodGet, path), disk)
+		staticAssetCache.Delete(staticCacheKey(http.MethodGet, host, path))
+		if disk := loadDiskStatic(method, host, path); disk != nil {
+			staticAssetCache.Store(staticCacheKey(http.MethodGet, host, path), disk)
 			return disk
 		}
 		return nil
@@ -71,7 +73,7 @@ func getStaticCached(method, path string) *staticCacheEntry {
 	return ent
 }
 
-func putStaticCached(method, path string, status int, contentType, encoding string, body []byte) {
+func putStaticCached(method, host, path string, status int, contentType, encoding string, body []byte) {
 	if method != http.MethodGet || status != http.StatusOK || !isCacheableStaticPath(path) {
 		return
 	}
@@ -80,14 +82,14 @@ func putStaticCached(method, path string, status int, contentType, encoding stri
 	}
 	cp := make([]byte, len(body))
 	copy(cp, body)
-	staticAssetCache.Store(staticCacheKey(method, path), &staticCacheEntry{
+	staticAssetCache.Store(staticCacheKey(method, host, path), &staticCacheEntry{
 		status:      status,
 		contentType: contentType,
 		encoding:    encoding,
 		body:        cp,
 		expires:     time.Now().Add(6 * time.Hour),
 	})
-	storeDiskStatic(method, path, status, contentType, encoding, cp)
+	storeDiskStatic(method, host, path, status, contentType, encoding, cp)
 }
 
 func serveStaticCached(w http.ResponseWriter, r *http.Request, ent *staticCacheEntry) {

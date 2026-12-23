@@ -33,6 +33,8 @@ hosts=(
   "stry.prideseotools.com 4551"
   "wrth.prideseotools.com 5321"
   "zknl.prideseotools.com 5251"
+  "sllt.prideseotools.com 4591"
+  "brsg.prideseotools.com 5281"
 )
 
 if [[ ! -f "${MAP_SRC}" ]]; then

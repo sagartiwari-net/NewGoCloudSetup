@@ -1905,12 +1905,12 @@ func main() {
 				resp.Body = io.NopCloser(bytes.NewReader(buf.Bytes()))
 				resp.ContentLength = int64(buf.Len())
 				resp.Header.Set("Content-Length", fmt.Sprintf("%d", buf.Len()))
-				putStaticCached(cacheMethod, cachePath, resp.StatusCode, contentType, "gzip", buf.Bytes())
+				putStaticCached(cacheMethod, proxyHost, cachePath, resp.StatusCode, contentType, "gzip", buf.Bytes())
 			} else {
 				resp.Body = io.NopCloser(bytes.NewBuffer(modifiedBytes))
 				resp.ContentLength = int64(len(modifiedBytes))
 				resp.Header.Set("Content-Length", fmt.Sprintf("%d", len(modifiedBytes)))
-				putStaticCached(cacheMethod, cachePath, resp.StatusCode, contentType, "", modifiedBytes)
+				putStaticCached(cacheMethod, proxyHost, cachePath, resp.StatusCode, contentType, "", modifiedBytes)
 			}
 			resp.Header.Del("Transfer-Encoding")
 		} else if resp.Request != nil && resp.StatusCode == http.StatusOK && isCacheableStaticPath(resp.Request.URL.RequestURI()) {
@@ -1925,7 +1925,7 @@ func main() {
 			resp.Header.Set("Cache-Control", "public, max-age=31536000, immutable")
 			resp.Header.Del("Pragma")
 			resp.Header.Del("Expires")
-			putStaticCached(resp.Request.Method, resp.Request.URL.RequestURI(), resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), body)
+			putStaticCached(resp.Request.Method, proxyHost, resp.Request.URL.RequestURI(), resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), body)
 		}
 
 		return nil
@@ -2007,7 +2007,7 @@ func main() {
 		debugLog(cfg, "Proxy %s %s rawHost=%s resolved=%s://%s",
 			r.Method, reqPath, r.Host, resolveProxyScheme(r, cfg), resolveProxyHost(r, cfg))
 
-		if ent := getStaticCached(r.Method, r.URL.RequestURI()); ent != nil {
+		if ent := getStaticCached(r.Method, resolveProxyHost(r, cfg), r.URL.RequestURI()); ent != nil {
 			serveStaticCached(w, r, ent)
 			return
 		}

@@ -27,6 +27,8 @@ SELECT t.id, s.name, s.domain, s.secret, COALESCE(src.session_duration, 30),
     UNION ALL SELECT 'Storybase', 'Tanveer Storybase', 'stry.prideseotools.com', 'stry.upays.in', 'pdstry', 'secret_stry_prideseotools_com'
     UNION ALL SELECT 'WriteHuman', 'Tanveer WriteHuman', 'wrth.prideseotools.com', 'wrth.upays.in', 'pdwrth', 'secret_wrth_prideseotools_com'
     UNION ALL SELECT 'Zik Analytics', 'Tanveer Zik Analytics', 'zknl.prideseotools.com', 'zknl.upays.in', 'pdzknl', 'secret_zknl_prideseotools_com'
+    UNION ALL SELECT 'Sell The Trend', 'Tanveer Sell The Trend', 'sllt.prideseotools.com', 'sllt.upays.in', 'pdsllt', 'secret_sllt_prideseotools_com'
+    UNION ALL SELECT 'Ubersuggest', 'Tanveer Ubersuggest', 'brsg.prideseotools.com', 'brsg.upays.in', 'pdbrsg', 'secret_brsg_prideseotools_com'
   ) s
   JOIN tools t ON t.name = s.tool
   LEFT JOIN websites src ON src.domain = s.owner
@@ -55,6 +57,9 @@ SELECT w.id, w.name, s.product
     UNION ALL SELECT 'stry.prideseotools.com', '["54"]'
     UNION ALL SELECT 'wrth.prideseotools.com', '["60"]'
     UNION ALL SELECT 'zknl.prideseotools.com', '["61"]'
+    -- Real aMember ids not known yet: set them in Product Mapping.
+    UNION ALL SELECT 'sllt.prideseotools.com', '["prideseotools"]'
+    UNION ALL SELECT 'brsg.prideseotools.com', '["prideseotools"]'
   ) s ON s.domain = w.domain
  WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.website_id = w.id);
 
@@ -78,6 +83,8 @@ UPDATE websites w
     UNION ALL SELECT 'stry.prideseotools.com', 'pdstry'
     UNION ALL SELECT 'wrth.prideseotools.com', 'pdwrth'
     UNION ALL SELECT 'zknl.prideseotools.com', 'pdzknl'
+    UNION ALL SELECT 'sllt.prideseotools.com', 'pdsllt'
+    UNION ALL SELECT 'brsg.prideseotools.com', 'pdbrsg'
   ) s ON s.domain = w.domain
   LEFT JOIN (
     SELECT id, domain, access_slug FROM websites
@@ -96,7 +103,7 @@ SELECT o.id, w.id
      'grmm.prideseotools.com','hhlm.prideseotools.com','jspr.prideseotools.com','jngl.prideseotools.com',
      'lnrd.prideseotools.com','plct.prideseotools.com','qllb.prideseotools.com','sllr.prideseotools.com',
      'sstc.prideseotools.com','smlr.prideseotools.com','spyf.prideseotools.com','stry.prideseotools.com',
-     'wrth.prideseotools.com','zknl.prideseotools.com'
+     'wrth.prideseotools.com','zknl.prideseotools.com','sllt.prideseotools.com','brsg.prideseotools.com'
    );
 
 INSERT INTO telegram_routes (website_id, events_json)
@@ -107,7 +114,7 @@ SELECT w.id, '["logout","spam"]'
      'grmm.prideseotools.com','hhlm.prideseotools.com','jspr.prideseotools.com','jngl.prideseotools.com',
      'lnrd.prideseotools.com','plct.prideseotools.com','qllb.prideseotools.com','sllr.prideseotools.com',
      'sstc.prideseotools.com','smlr.prideseotools.com','spyf.prideseotools.com','stry.prideseotools.com',
-     'wrth.prideseotools.com','zknl.prideseotools.com'
+     'wrth.prideseotools.com','zknl.prideseotools.com','sllt.prideseotools.com','brsg.prideseotools.com'
    )
    AND NOT EXISTS (SELECT 1 FROM telegram_routes r WHERE r.website_id = w.id);
 
@@ -122,7 +129,7 @@ SELECT r.id, d.id
      'grmm.prideseotools.com','hhlm.prideseotools.com','jspr.prideseotools.com','jngl.prideseotools.com',
      'lnrd.prideseotools.com','plct.prideseotools.com','qllb.prideseotools.com','sllr.prideseotools.com',
      'sstc.prideseotools.com','smlr.prideseotools.com','spyf.prideseotools.com','stry.prideseotools.com',
-     'wrth.prideseotools.com','zknl.prideseotools.com'
+     'wrth.prideseotools.com','zknl.prideseotools.com','sllt.prideseotools.com','brsg.prideseotools.com'
    );
 
 SELECT w.id, w.name, w.domain, w.access_slug, p.product_ids_json
@@ -133,6 +140,6 @@ SELECT w.id, w.name, w.domain, w.access_slug, p.product_ids_json
      'grmm.prideseotools.com','hhlm.prideseotools.com','jspr.prideseotools.com','jngl.prideseotools.com',
      'lnrd.prideseotools.com','plct.prideseotools.com','qllb.prideseotools.com','sllr.prideseotools.com',
      'sstc.prideseotools.com','smlr.prideseotools.com','spyf.prideseotools.com','stry.prideseotools.com',
-     'wrth.prideseotools.com','zknl.prideseotools.com'
+     'wrth.prideseotools.com','zknl.prideseotools.com','sllt.prideseotools.com','brsg.prideseotools.com'
    )
  ORDER BY w.domain;

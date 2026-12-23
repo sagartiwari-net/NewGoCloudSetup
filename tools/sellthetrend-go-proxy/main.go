@@ -929,7 +929,10 @@ type staticCacheEntry struct {
 
 var staticAssetCache sync.Map // key -> *staticCacheEntry
 
-func staticCacheKey(method, path string) string {
+// Cached files already carry the public domain of the website they were fetched
+// for, so each host keeps its own copy.
+func staticCacheKey(method, host, path string) string {
+	method += " " + strings.ToLower(host)
 	if i := strings.Index(path, "?"); i >= 0 {
 		// Keep cache-buster query (?0.999) in key so versioned assets stay correct
 		return method + " " + path
@@ -954,18 +957,18 @@ func isCacheableStaticPath(path string) bool {
 	return false
 }
 
-func getStaticCached(method, path string) *staticCacheEntry {
+func getStaticCached(method, host, path string) *staticCacheEntry {
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil
 	}
 	if !isCacheableStaticPath(path) {
 		return nil
 	}
-	v, ok := staticAssetCache.Load(staticCacheKey(method, path))
+	v, ok := staticAssetCache.Load(staticCacheKey(method, host, path))
 	if !ok {
 		// HEAD can reuse GET cache
 		if method == http.MethodHead {
-			v, ok = staticAssetCache.Load(staticCacheKey(http.MethodGet, path))
+			v, ok = staticAssetCache.Load(staticCacheKey(http.MethodGet, host, path))
 		}
 		if !ok {
 			return nil
@@ -973,13 +976,13 @@ func getStaticCached(method, path string) *staticCacheEntry {
 	}
 	ent := v.(*staticCacheEntry)
 	if time.Now().After(ent.expires) {
-		staticAssetCache.Delete(staticCacheKey(http.MethodGet, path))
+		staticAssetCache.Delete(staticCacheKey(http.MethodGet, host, path))
 		return nil
 	}
 	return ent
 }
 
-func putStaticCached(method, path string, status int, contentType, encoding string, body []byte) {
+func putStaticCached(method, host, path string, status int, contentType, encoding string, body []byte) {
 	if method != http.MethodGet || status != 200 || !isCacheableStaticPath(path) {
 		return
 	}
@@ -988,7 +991,7 @@ func putStaticCached(method, path string, status int, contentType, encoding stri
 	}
 	cp := make([]byte, len(body))
 	copy(cp, body)
-	staticAssetCache.Store(staticCacheKey(method, path), &staticCacheEntry{
+	staticAssetCache.Store(staticCacheKey(method, host, path), &staticCacheEntry{
 		status:      status,
 		contentType: contentType,
 		encoding:    encoding,
@@ -3018,7 +3021,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 2b. Serve cached static assets (skip upstream TLS) ───────────────────────
-	if ent := getStaticCached(r.Method, path); ent != nil {
+	if ent := getStaticCached(r.Method, tenantPublicHost(r, cfg), path); ent != nil {
 		serveStaticCached(w, r, ent)
 		return
 	}
@@ -3557,7 +3560,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(contentType, "application/json") {
 				bodyBytes = stripSubresourceIntegrity(bodyBytes)
 			} else if strings.Contains(contentType, "text/css") {
-				putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
+				putStaticCached(r.Method, publicHost, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
 			}
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)
@@ -3586,7 +3589,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if isCacheableStaticPath(path) && upstreamResp.StatusCode == 200 {
 		bodyBytes, err := io.ReadAll(upstreamResp.Body)
 		if err == nil {
-			putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, ce, bodyBytes)
+			putStaticCached(r.Method, publicHost, path, upstreamResp.StatusCode, contentType, ce, bodyBytes)
 			w.Header().Set("Content-Length", strconv.Itoa(len(bodyBytes)))
 			w.Header().Set("X-OCG-Cache", "MISS")
 			w.WriteHeader(upstreamResp.StatusCode)
@@ -3738,7 +3741,7 @@ func warmStaticAssets(cfg Config, cookieHeader string) {
 	var mu sync.Mutex
 	cached := 0
 	for _, p := range assets {
-		if getStaticCached(http.MethodGet, p) != nil {
+		if getStaticCached(http.MethodGet, cfg.PublicHost, p) != nil {
 			continue
 		}
 		wg.Add(1)
@@ -3762,7 +3765,7 @@ func warmStaticAssets(cfg Config, cookieHeader string) {
 			body, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
-				putStaticCached(http.MethodGet, path, 200, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), body)
+				putStaticCached(http.MethodGet, cfg.PublicHost, path, 200, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), body)
 				mu.Lock()
 				cached++
 				mu.Unlock()
