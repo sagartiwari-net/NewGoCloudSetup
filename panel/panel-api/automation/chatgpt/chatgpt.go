@@ -448,12 +448,10 @@ func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool,
 	if !hasSessionToken(cookies) {
 		return false, "no_session_token"
 	}
-	// Detect the personal (free) workspace by its _account cookie value.
-	// If present, reject so a fresh login can pick the paid workspace instead.
+	// Log the _account cookie value to identify which workspace this session is on.
 	for _, c := range cookies {
-		if c.Name == "_account" && strings.HasPrefix(c.Value, "35455bc0") {
-			log.Printf("[chatgpt] rejecting personal workspace cookie (_account=%s), forcing re-login", c.Value)
-			return false, "personal_workspace"
+		if c.Name == "_account" {
+			log.Printf("[chatgpt] probe _account=%s", c.Value)
 		}
 	}
 	agent := strings.TrimSpace(automation.UserAgent(ctx))
