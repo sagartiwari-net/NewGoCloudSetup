@@ -3571,7 +3571,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Inject our patcher script before </head> (no limit widgets)
-		injectStr := patcherScript(cfg) + buildTextReplaceInjectHTML(cfg) + unlimitedModelsScript()
+		injectStr := patcherScript(cfg) + buildTextReplaceInjectHTML(cfg) + unlimitedModelsScript() + accountMenuScript(currentUser)
 		if strings.TrimSpace(cfg.InjectCSS) != "" {
 			injectStr += "<style>" + cfg.InjectCSS + "</style>"
 			// Keep header nav hidden even after Next.js client navigations/re-renders
@@ -3589,6 +3589,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			bodyBytes = out
 		}
 
+		// The page now carries the user's name: nginx must not keep it for others.
+		w.Header().Set("X-Accel-Expires", "0")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)
