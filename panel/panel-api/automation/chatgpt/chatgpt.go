@@ -489,6 +489,11 @@ func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool,
 		// Reject sessions on the free plan — the account has a paid workspace
 		// and we want the login flow to re-run and pick that one.
 		plan := strings.ToLower(strings.TrimSpace(payload.AccountPlan.PlanType))
+		snippet := text
+		if len(snippet) > 800 {
+			snippet = snippet[:800]
+		}
+		log.Printf("[chatgpt] session body snippet: %s", snippet)
 		log.Printf("[chatgpt] session ok email=%s plan=%q bodyLen=%d", payload.User.Email, plan, len(body))
 		if plan == "free" || strings.Contains(plan, "free") {
 			log.Printf("[chatgpt] rejecting free-plan session, forcing re-login")
