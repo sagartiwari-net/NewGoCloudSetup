@@ -786,8 +786,15 @@ func answerMFA(ctx context.Context, secret, continueURL string, payload map[stri
 }
 
 // chooseWorkspace picks a workspace from the OpenAI workspace chooser page.
-// If preferKind is set (e.g. "personal"), it picks that kind; otherwise first available.
+// If the continue_url already points to an OAuth callback, skip workspace
+// selection entirely. Otherwise POST org_id to authorize/continue.
 func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string, doJSON jsonCaller, getSentinel sentinelFn) (string, error) {
+	// If continue_url already carries an OAuth callback, skip selection.
+	if strings.Contains(wsPageURL, "oauth2/auth") || strings.Contains(wsPageURL, "login_verifier=") || strings.Contains(wsPageURL, "/auth/callback") {
+		log.Printf("[chatgpt] workspace continue_url is already an OAuth callback, skipping selection")
+		return wsPageURL, nil
+	}
+
 	type ws struct {
 		ID   string
 		Kind string
@@ -820,11 +827,14 @@ func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string
 			break
 		}
 	}
+	log.Printf("[chatgpt] workspace picking id=%s kind=%s from %d options", pick.ID, pick.Kind, len(workspaces))
+
 	// Visit the workspace page first (OpenAI requires the GET before the POST).
 	doJSON(http.MethodGet, wsPageURL, nil, "", "", "https://auth.openai.com/", "")
 
-	// POST workspace selection to authorize/continue endpoint.
-	wsBody, _ := json.Marshal(map[string]string{"account_id": pick.ID})
+	// POST workspace/org selection to authorize/continue endpoint.
+	// OpenAI uses org_id (not workspace_id or account_id).
+	wsBody, _ := json.Marshal(map[string]string{"org_id": pick.ID})
 	wsSentinel := ""
 	if getSentinel != nil {
 		wsSentinel, _ = getSentinel("authorize_continue")
