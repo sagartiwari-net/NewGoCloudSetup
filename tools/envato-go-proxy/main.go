@@ -102,6 +102,7 @@ const directDialKey contextKey = "direct_dial"
 const envatoDownloadUserKey contextKey = "envato_download_user"
 const envatoChargeNameKey contextKey = "envato_charge_name"
 const envatoUserNameKey contextKey = "envato_panel_user"
+const envatoWebsiteKey contextKey = "envato_panel_website"
 
 var reverseProxy *httputil.ReverseProxy
 
@@ -1571,8 +1572,9 @@ func handleUserLimits(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]interface{}{"error": "unauthorized", "message": "session invalid"})
 			return
 		}
-		view := envatoPanelLimitView(username)
-		syncEnvatoPanelUser(username, view)
+		website := envatoSessionWebsite(r)
+		view := envatoPanelLimitView(username, website)
+		syncEnvatoPanelUser(username, website, view)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"show_limit":   view.show,
 			"username":     username,
@@ -1988,7 +1990,9 @@ func handleProxyRequest(w http.ResponseWriter, r *http.Request) {
 		if user != "" {
 			ctx = context.WithValue(ctx, envatoUserNameKey, user)
 		}
-		view := envatoPanelLimitView(user)
+		website := envatoSessionWebsite(r)
+		ctx = context.WithValue(ctx, envatoWebsiteKey, website)
+		view := envatoPanelLimitView(user, website)
 		overLimit := user != "" && view.limit >= 0 && view.used >= view.limit
 		if overLimit && (r.URL.Path == "/download.data" || strings.HasSuffix(r.URL.Path, "/download.data")) {
 			renderLimitReachedPage(w, user, view.used, view.limit)
@@ -2264,6 +2268,7 @@ func main() {
 						}
 					}
 					slug := envatoRefererSlug(referer)
+					website, _ := resp.Request.Context().Value(envatoWebsiteKey).(int)
 					dedupe := chargeName
 					if dedupe == "" {
 						dedupe = downloadIdentityKey(resp.Request)
@@ -2291,14 +2296,14 @@ func main() {
 							display = dedupe
 						}
 						if display != "" {
-							recordEnvatoDownload(user, display, dedupe)
+							recordEnvatoDownload(user, website, display, dedupe)
 						} else {
 							log.Printf("[DOWNLOAD] licensed but empty label user=%s path=%s", user, reqPath)
 						}
 					} else if !isHTML && !isJSON && !previewCDN && isChargeableEnvatoFileName(name) {
 						display := name
 						if display != "" {
-							recordEnvatoDownload(user, display, dedupe)
+							recordEnvatoDownload(user, website, display, dedupe)
 						} else {
 							log.Printf("[DOWNLOAD] no display name user=%s path=%s ct=%s", user, reqPath, ct)
 						}

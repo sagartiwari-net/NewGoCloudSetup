@@ -196,7 +196,7 @@ func creditAmountFromBody(body []byte) int {
 	return 1
 }
 
-func panelCreditStateFor(username string) (panelCreditState, error) {
+func panelCreditStateFor(username string, websiteID int) (panelCreditState, error) {
 	state := panelCreditState{resetDays: 1, limit: 10000}
 	cfg := loadConfig()
 	db, err := openPanelDB(cfg)
@@ -204,7 +204,10 @@ func panelCreditStateFor(username string) (panelCreditState, error) {
 		return state, err
 	}
 	var rawDefaults string
-	state.websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	state.websiteID = websiteID
+	if state.websiteID <= 0 {
+		state.websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	}
 	if state.websiteID <= 0 {
 		return state, fmt.Errorf("website not found")
 	}
@@ -259,11 +262,11 @@ func panelCreditStateFor(username string) (panelCreditState, error) {
 	return state, nil
 }
 
-func panelCreditsAllowAmount(username string, amount int) bool {
+func panelCreditsAllowAmount(username string, websiteID, amount int) bool {
 	if amount < 1 {
 		amount = 1
 	}
-	state, err := panelCreditStateFor(username)
+	state, err := panelCreditStateFor(username, websiteID)
 	if err != nil {
 		log.Printf("[CREDIT] check failed user=%s: %v", username, err)
 		return true
@@ -277,11 +280,11 @@ func panelCreditsAllowAmount(username string, amount int) bool {
 	return state.used+amount <= state.limit
 }
 
-func panelCreditsChargeAmount(username, path string, amount int) {
+func panelCreditsChargeAmount(username string, websiteID int, path string, amount int) {
 	if amount < 1 {
 		amount = 1
 	}
-	state, err := panelCreditStateFor(username)
+	state, err := panelCreditStateFor(username, websiteID)
 	if err != nil || state.websiteID == 0 {
 		log.Printf("[CREDIT] charge skipped user=%s: %v", username, err)
 		return
@@ -331,7 +334,10 @@ func panelAssignedShowLimit(r *http.Request, cfg Config, username string) bool {
 		return false
 	}
 	var websiteID, accountID int
-	websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	websiteID = panelSessionWebsite(r)
+	if websiteID <= 0 {
+		websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	}
 	if websiteID == 0 {
 		return false
 	}
@@ -395,7 +401,7 @@ func userLimitsAPIHandler(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "unauthorized"})
 		return
 	}
-	state, _ := panelCreditStateFor(username)
+	state, _ := panelCreditStateFor(username, panelSessionWebsite(r))
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"username":     username,
 		"credit_limit": state.limit,

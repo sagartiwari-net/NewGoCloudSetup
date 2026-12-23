@@ -27,8 +27,9 @@ type digenQuote struct {
 }
 
 type digenBill struct {
-	username string
-	quote    digenQuote
+	websiteID int
+	username  string
+	quote     digenQuote
 }
 
 func digenUpstreamPath(path string) string {
@@ -288,14 +289,18 @@ type digenCreditState struct {
 	blocked   bool
 }
 
-func digenCreditStateFor(cfg Config, username string) (digenCreditState, error) {
+// websiteID comes from the customer session. Before, every reseller was billed on PublicHost (the owner).
+func digenCreditStateFor(cfg Config, username string, websiteID int) (digenCreditState, error) {
 	state := digenCreditState{resetDays: 1, limit: digenCreditLimit}
 	db, err := openPanelDB(cfg)
 	if err != nil {
 		return state, err
 	}
-	if err := db.QueryRow(`SELECT id FROM websites WHERE domain=?`, cfg.PublicHost).Scan(&state.websiteID); err != nil {
-		return state, err
+	state.websiteID = websiteID
+	if state.websiteID <= 0 {
+		if err := db.QueryRow(`SELECT id FROM websites WHERE domain=?`, cfg.PublicHost).Scan(&state.websiteID); err != nil {
+			return state, err
+		}
 	}
 	var status, expire, periodStart string
 	var meterID, meterLimit, meterUsed, resetDays, custom int
@@ -356,11 +361,11 @@ func digenExpirePassed(raw string) bool {
 	return today.After(day)
 }
 
-func digenCreditsAllow(username string, amount int) bool {
+func digenCreditsAllow(username string, websiteID, amount int) bool {
 	if amount < 1 {
 		return true
 	}
-	state, err := digenCreditStateFor(loadConfig(), username)
+	state, err := digenCreditStateFor(loadConfig(), username, websiteID)
 	if err != nil {
 		log.Printf("[QUOTA] check failed user=%s: %v", username, err)
 		return true
@@ -378,7 +383,7 @@ func digenCharge(cfg Config, bill digenBill) {
 	if bill.username == "" {
 		return
 	}
-	state, err := digenCreditStateFor(cfg, bill.username)
+	state, err := digenCreditStateFor(cfg, bill.username, bill.websiteID)
 	if err != nil || state.websiteID == 0 {
 		log.Printf("[QUOTA] charge skipped user=%s: %v", bill.username, err)
 		return
@@ -451,7 +456,7 @@ func digenUserLimits(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"error":"unauthorized"}`)
 		return
 	}
-	state, stateErr := digenCreditStateFor(loadConfig(), user)
+	state, stateErr := digenCreditStateFor(loadConfig(), user, panelSessionWebsite(r))
 	if stateErr != nil || state.limit == 0 {
 		state.limit = digenCreditLimit
 	}

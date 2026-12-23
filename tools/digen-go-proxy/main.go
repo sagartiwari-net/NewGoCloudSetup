@@ -899,12 +899,13 @@ func main() {
 			r.ContentLength = int64(len(bodyBytes))
 			r.Header.Set("Content-Length", fmt.Sprintf("%d", len(bodyBytes)))
 			quote := digenQuoteFrom(r.URL.Path, bodyBytes)
-			if quote.credits > 0 && !digenCreditsAllow(currentUser, quote.credits) {
+			website := panelSessionWebsite(r)
+			if quote.credits > 0 && !digenCreditsAllow(currentUser, website, quote.credits) {
 				log.Printf("[QUOTA] blocked user=%s need=%d %q", currentUser, quote.credits, quote.action)
 				digenRejectLimit(w)
 				return
 			}
-			*r = *r.WithContext(context.WithValue(r.Context(), digenBillKey, digenBill{username: currentUser, quote: quote}))
+			*r = *r.WithContext(context.WithValue(r.Context(), digenBillKey, digenBill{username: currentUser, websiteID: website, quote: quote}))
 		}
 
 		reverseProxy.ServeHTTP(w, r)

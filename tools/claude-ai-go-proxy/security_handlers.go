@@ -559,7 +559,7 @@ func userLimitsAPIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if usesPanelAccountMode(cfg) {
-		state, _ := panelCreditStateFor(currentUser)
+		state, _ := panelCreditStateFor(currentUser, panelSessionWebsite(r))
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"username":     currentUser,
 			"credit_limit": state.limit,

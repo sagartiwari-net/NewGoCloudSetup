@@ -977,6 +977,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	accountUA := ""
 	accountProxy := ""
 	panelUser := ""
+	panelWebsite := 0
 	if usesPanelAccountMode(c) && !c.BypassAuth {
 		name, err := panelSessionUsername(r)
 		if err != nil {
@@ -991,6 +992,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		panelUser = name
+		panelWebsite = panelSessionWebsite(r)
 		if rejectPanelDevice(w, r, c) {
 			return
 		}
@@ -1184,7 +1186,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		billKey, billLabel, billAmount = writeHumanBill(r.Method, path, nil)
 	}
 	if usesPanelAccountMode(c) && !c.BypassAuth && panelUser != "" && billKey != "" &&
-		!panelMeterAllow(panelUser, billKey, billAmount) {
+		!panelMeterAllow(panelUser, panelWebsite, billKey, billAmount) {
 		rejectWriteHumanLimit(w, r, c, billKey, billLabel)
 		return
 	}
@@ -1250,7 +1252,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if billAmount > 0 && billKey != "" && panelUser != "" && resp.StatusCode > 0 && resp.StatusCode < 400 {
-		panelMeterCharge(panelUser, billKey, billLabel, path, billAmount)
+		panelMeterCharge(panelUser, panelWebsite, billKey, billLabel, path, billAmount)
 	}
 	body = decompress(resp.Header.Get("Content-Encoding"), body)
 	resp.Header.Del("Content-Encoding")

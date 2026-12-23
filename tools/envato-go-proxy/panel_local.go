@@ -1130,14 +1130,36 @@ func envatoAliasMeterKeys(canonical string) []string {
 	return out
 }
 
-func envatoPanelLimitView(username string) envatoLimitView {
+// envatoSessionWebsite is the website this browser session was opened on. The same username can
+// exist on several resellers, so downloads must be billed here and not by username.
+func envatoSessionWebsite(r *http.Request) int {
+	cookie, err := readSessionCookie(r)
+	if err != nil || cookie.Value == "" {
+		return 0
+	}
+	db, err := openEnvatoPanel()
+	if err != nil {
+		return 0
+	}
+	var id int
+	_ = db.QueryRow(`SELECT website_id FROM live_sessions WHERE session_token=?`, cookie.Value).Scan(&id)
+	return id
+}
+
+func envatoBillWebsite(db *sql.DB, username string, websiteID int) int {
+	if websiteID > 0 {
+		return websiteID
+	}
+	return envatoWebsiteIDForUser(db, username, loadConfig().PublicHost)
+}
+
+func envatoPanelLimitView(username string, sessionWebsite int) envatoLimitView {
 	view := envatoLimitView{show: true, limit: 10, label: "Download Limit", key: "download", resetDays: 1}
-	cfg := loadConfig()
 	db, err := openEnvatoPanel()
 	if err != nil {
 		return view
 	}
-	websiteID := envatoWebsiteIDForUser(db, username, cfg.PublicHost)
+	websiteID := envatoBillWebsite(db, username, sessionWebsite)
 	if websiteID == 0 {
 		return view
 	}
@@ -1642,7 +1664,7 @@ func envatoCleanupOrphanMeters(db *sql.DB, userID int, keepKey, keepLabel string
 // displayName is shown in the panel; dedupeKey (item:uuid or file name) prevents double-count
 // between /download.data and the CDN file follow-up.
 // Distinct items downloaded seconds apart each count — only same-item/file is deduped (60s).
-func recordEnvatoDownload(username, displayName, dedupeKey string) {
+func recordEnvatoDownload(username string, sessionWebsite int, displayName, dedupeKey string) {
 	username = strings.TrimSpace(username)
 	displayName = strings.TrimSpace(displayName)
 	dedupeKey = strings.TrimSpace(dedupeKey)
@@ -1680,11 +1702,11 @@ func recordEnvatoDownload(username, displayName, dedupeKey string) {
 	if err != nil {
 		return
 	}
-	websiteID := envatoWebsiteIDForUser(db, username, loadConfig().PublicHost)
+	websiteID := envatoBillWebsite(db, username, sessionWebsite)
 	if websiteID == 0 {
 		return
 	}
-	view := envatoPanelLimitView(username)
+	view := envatoPanelLimitView(username, websiteID)
 	if view.key == "" {
 		view.key = "download"
 	}
@@ -1695,8 +1717,9 @@ func recordEnvatoDownload(username, displayName, dedupeKey string) {
 		view.resetDays = 1
 	}
 	now := time.Now().UTC()
-	fileKey := username + "\n" + strings.ToLower(displayName)
-	dedupeMem := username + "\n" + strings.ToLower(dedupeKey)
+	keyUser := fmt.Sprintf("%d\n%s\n", websiteID, username)
+	fileKey := keyUser + strings.ToLower(displayName)
+	dedupeMem := keyUser + strings.ToLower(dedupeKey)
 
 	// Same item/file within 60s → one credit (covers license JSON + CDN file).
 	if last, ok := envatoRecentFiles[dedupeMem]; ok && time.Since(last) < 60*time.Second {
@@ -1748,16 +1771,16 @@ func recordEnvatoDownload(username, displayName, dedupeKey string) {
 	}
 	envatoRecentFiles[fileKey] = now
 	envatoRecentFiles[dedupeMem] = now
-	used := bumpEnvatoMeter(username, view)
+	used := bumpEnvatoMeter(username, websiteID, view)
 	log.Printf("[DOWNLOAD] saved user=%s file=%s dedupe=%s key=%s used=%d limit=%d", username, displayName, dedupeKey, view.key, used, view.limit)
 }
 
-func bumpEnvatoMeter(username string, view envatoLimitView) int {
+func bumpEnvatoMeter(username string, sessionWebsite int, view envatoLimitView) int {
 	db, err := openEnvatoPanel()
 	if err != nil {
 		return view.used + 1
 	}
-	websiteID := envatoWebsiteIDForUser(db, username, loadConfig().PublicHost)
+	websiteID := envatoBillWebsite(db, username, sessionWebsite)
 	if websiteID == 0 {
 		return view.used + 1
 	}
@@ -1797,7 +1820,7 @@ func bumpEnvatoMeter(username string, view envatoLimitView) int {
 	return nextUsed
 }
 
-func syncEnvatoPanelUser(username string, view envatoLimitView) {
+func syncEnvatoPanelUser(username string, sessionWebsite int, view envatoLimitView) {
 	if username == "" {
 		return
 	}
@@ -1805,7 +1828,7 @@ func syncEnvatoPanelUser(username string, view envatoLimitView) {
 	if err != nil {
 		return
 	}
-	websiteID := envatoWebsiteIDForUser(db, username, loadConfig().PublicHost)
+	websiteID := envatoBillWebsite(db, username, sessionWebsite)
 	if websiteID == 0 {
 		return
 	}

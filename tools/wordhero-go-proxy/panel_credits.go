@@ -170,7 +170,7 @@ func panelMeterFallback(key string) int {
 	return whWordsDefault
 }
 
-func panelMeterState(username, key string) (panelCreditState, error) {
+func panelMeterState(username string, websiteID int, key string) (panelCreditState, error) {
 	state := panelCreditState{resetDays: 1, limit: panelMeterFallback(key)}
 	cfg := loadConfig()
 	db, err := openPanelDB(cfg)
@@ -178,7 +178,10 @@ func panelMeterState(username, key string) (panelCreditState, error) {
 		return state, err
 	}
 	var rawDefaults string
-	state.websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	state.websiteID = websiteID
+	if state.websiteID <= 0 {
+		state.websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	}
 	if state.websiteID <= 0 {
 		return state, fmt.Errorf("website not found")
 	}
@@ -229,11 +232,11 @@ func panelMeterState(username, key string) (panelCreditState, error) {
 	return state, nil
 }
 
-func panelMeterAllow(username, key string, amount int) bool {
+func panelMeterAllow(username string, websiteID int, key string, amount int) bool {
 	if amount < 1 {
 		return true
 	}
-	state, err := panelMeterState(username, key)
+	state, err := panelMeterState(username, websiteID, key)
 	if err != nil {
 		log.Printf("[CREDIT] check failed user=%s key=%s: %v", username, key, err)
 		return true
@@ -247,11 +250,11 @@ func panelMeterAllow(username, key string, amount int) bool {
 	return state.used+amount <= state.limit
 }
 
-func panelMeterCharge(username, key, label, path string, amount int) {
+func panelMeterCharge(username string, websiteID int, key, label, path string, amount int) {
 	if amount < 1 {
 		return
 	}
-	state, err := panelMeterState(username, key)
+	state, err := panelMeterState(username, websiteID, key)
 	if err != nil || state.websiteID == 0 {
 		log.Printf("[CREDIT] charge skipped user=%s key=%s: %v", username, key, err)
 		return
@@ -301,7 +304,10 @@ func panelAssignedShowLimit(r *http.Request, cfg Config, username string) bool {
 		return false
 	}
 	var websiteID, accountID int
-	websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	websiteID = panelSessionWebsite(r)
+	if websiteID <= 0 {
+		websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	}
 	if websiteID == 0 {
 		return false
 	}
@@ -367,8 +373,8 @@ func userLimitsAPIHandler(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "unauthorized"})
 		return
 	}
-	words, _ := panelMeterState(username, whWordsKey)
-	images, _ := panelMeterState(username, whImagesKey)
+	words, _ := panelMeterState(username, panelSessionWebsite(r), whWordsKey)
+	images, _ := panelMeterState(username, panelSessionWebsite(r), whImagesKey)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"username":     username,
 		"credit_limit": words.limit,

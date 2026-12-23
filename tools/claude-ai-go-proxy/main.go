@@ -1687,7 +1687,8 @@ func main() {
 
 		if isBillableCompletion(resp.Request) && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			if user, _ := resp.Request.Context().Value(creditUserKey{}).(string); strings.TrimSpace(user) != "" {
-				panelCreditsCharge(user, resp.Request.URL.Path)
+				website, _ := resp.Request.Context().Value(creditWebsiteKey{}).(int)
+				panelCreditsCharge(user, website, resp.Request.URL.Path)
 			}
 		}
 
@@ -2417,7 +2418,8 @@ func main() {
 					return
 				}
 				if isBillableCompletion(r) {
-					r = r.WithContext(context.WithValue(r.Context(), creditUserKey{}, user))
+					ctx := context.WithValue(r.Context(), creditUserKey{}, user)
+					r = r.WithContext(context.WithValue(ctx, creditWebsiteKey{}, panelSessionWebsite(r)))
 				}
 			}
 		}

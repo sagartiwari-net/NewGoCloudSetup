@@ -205,22 +205,19 @@ func semrushSessionUser(token string) string {
 	return username
 }
 
-func semrushMeter(username string) (used, limit, websiteID int, ok bool) {
+// semrushMeter reads the limit of the website this session was opened on. The same username can
+// exist on several resellers, so the username alone must not choose the website.
+func semrushMeter(username, token string) (used, limit, websiteID int, ok bool) {
 	limit = 30
 	db, err := openSemrushPanel()
-	if err != nil || username == "" {
+	if err != nil || username == "" || token == "" {
 		return 0, limit, 0, false
 	}
-	cfg := loadConfig()
 	var raw string
 	err = db.QueryRow(`SELECT w.id, COALESCE(w.default_limits_json, '{}')
 		FROM live_sessions s
 		JOIN websites w ON w.id = s.website_id
-		WHERE s.username=? AND s.expires_at > ?
-		ORDER BY s.id DESC LIMIT 1`, username, time.Now().UTC().Format(time.RFC3339)).Scan(&websiteID, &raw)
-	if err != nil || websiteID == 0 {
-		err = db.QueryRow(`SELECT id, COALESCE(default_limits_json, '{}') FROM websites WHERE lower(trim(domain)) IN (lower(trim(?)), lower(trim(?))) LIMIT 1`, cfg.PublicHost, panelHostOnly(cfg.PublicHost)).Scan(&websiteID, &raw)
-	}
+		WHERE s.session_token=? AND s.username=? LIMIT 1`, token, username).Scan(&websiteID, &raw)
 	if err != nil || websiteID == 0 {
 		return 0, limit, 0, false
 	}
@@ -284,8 +281,9 @@ func semrushDenyOverLimit(w http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	user := semrushSessionUser(semrushSessionToken(r))
-	used, limit, _, ready := semrushMeter(user)
+	token := semrushSessionToken(r)
+	user := semrushSessionUser(token)
+	used, limit, _, ready := semrushMeter(user, token)
 	if !ready || limit < 0 || used < limit {
 		return false
 	}
@@ -320,15 +318,15 @@ func semrushRecordCredit(r *http.Request) {
 	if semrushDocument(r) {
 		window = 800 * time.Millisecond
 	}
-	if semrushDuplicateCredit(user+"\n"+hit.family+"\n"+hit.target, window) {
+	_, limit, websiteID, ready := semrushMeter(user, token)
+	if !ready || websiteID == 0 {
+		return
+	}
+	if semrushDuplicateCredit(fmt.Sprintf("%d\n%s\n", websiteID, user)+hit.family+"\n"+hit.target, window) {
 		return
 	}
 	db, err := openSemrushPanel()
 	if err != nil {
-		return
-	}
-	_, limit, websiteID, ready := semrushMeter(user)
-	if !ready || websiteID == 0 {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -370,7 +368,7 @@ func semrushUserLimits(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"show_limit":false}`))
 		return
 	}
-	used, limit, _, _ := semrushMeter(user)
+	used, limit, _, _ := semrushMeter(user, token)
 	fmt.Fprintf(w, `{"show_limit":%t,"credits_used":%d,"credits_limit":%d}`, semrushLimitVisible(user, token), used, limit)
 }
 

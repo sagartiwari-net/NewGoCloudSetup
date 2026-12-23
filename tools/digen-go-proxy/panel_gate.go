@@ -93,6 +93,23 @@ func openPanelDB(cfg Config) (*sql.DB, error) {
 	return panelDB, panelDBErr
 }
 
+// panelSessionWebsite is the website this browser session was opened on. All resellers share this
+// process and the same username can exist on several of them, so limits must use this and not the username.
+func panelSessionWebsite(r *http.Request) int {
+	cookie, err := r.Cookie("ct_session")
+	if err != nil || cookie.Value == "" {
+		return 0
+	}
+	raw, ok := panelSess.Load(cookie.Value)
+	if !ok {
+		return 0
+	}
+	sess := raw.(*panelGateSession)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.websiteID
+}
+
 func panelSessionUsername(r *http.Request) (string, error) {
 	cookie, err := r.Cookie("ct_session")
 	if err != nil || cookie.Value == "" {
