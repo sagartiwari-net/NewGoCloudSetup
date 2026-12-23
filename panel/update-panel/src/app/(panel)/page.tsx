@@ -36,6 +36,13 @@ const columns: DataColumn<LiveUser>[] = [
   { id: "expires", header: "Expires", cell: (row) => formatTime(row.expires_at), sortValue: (row) => row.expires_at },
 ]
 
+// counts only: names and details stay on the pages these open
+const attentionCards = [
+  { key: "cookies", title: "Cookies", hint: "Accounts with a failed login or no cookie", href: "/accounts" },
+  { key: "limits", title: "Limits", hint: "Users who have used up a limit", href: "/limits" },
+  { key: "expiring", title: "Expiring", hint: "Custom limits that end within 3 days", href: "/limits" },
+] as const
+
 export default function OverviewPage() {
   const { session } = useAuth()
   const { data, loading } = useResource(session?.role ?? "none", getDashboard)
@@ -70,59 +77,17 @@ export default function OverviewPage() {
       <div className="flex flex-col gap-3">
         <h2 className="text-lg font-medium">Needs attention</h2>
         <div className="grid gap-3 md:grid-cols-3">
-          <Card>
-            <CardHeader>
-              <CardTitle>Cookies</CardTitle>
-              <CardDescription>{stats ? stats.attention.cookies.count : "—"}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2">
-              {!stats || stats.attention.cookies.items.length === 0 ? (
-                <p className="text-sm text-muted-foreground">None</p>
-              ) : (
-                stats.attention.cookies.items.map((account) => (
-                  <Link key={account.id} href="/accounts" className="text-sm underline underline-offset-4">
-                    {account.name}
-                    {account.website_name ? ` · ${account.website_name}` : ""}
-                    {account.health === "no_cookie" ? " · no cookie" : account.health === "login_failed" ? " · login failed" : ""}
-                  </Link>
-                ))
-              )}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Limits</CardTitle>
-              <CardDescription>{stats ? stats.attention.limits.count : "—"}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2">
-              {!stats || stats.attention.limits.items.length === 0 ? (
-                <p className="text-sm text-muted-foreground">None</p>
-              ) : (
-                stats.attention.limits.items.map((row) => (
-                  <p key={`${row.username}-${row.tool_name}-${row.limit}`} className="text-sm">
-                    <UserLink username={row.username} /> · {row.tool_name} · {row.used} / {row.limit}
-                  </p>
-                ))
-              )}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Expiring</CardTitle>
-              <CardDescription>{stats ? stats.attention.expiring.count : "—"}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2">
-              {!stats || stats.attention.expiring.items.length === 0 ? (
-                <p className="text-sm text-muted-foreground">None</p>
-              ) : (
-                stats.attention.expiring.items.map((row) => (
-                  <p key={`${row.username}-${row.expires_on}`} className="text-sm">
-                    <UserLink username={row.username} /> · {row.tool_name} · {row.expires_on}
-                  </p>
-                ))
-              )}
-            </CardContent>
-          </Card>
+          {attentionCards.map((card) => (
+            <Link key={card.title} href={card.href} className="rounded-xl transition hover:opacity-80">
+              <Card className="h-full">
+                <CardHeader>
+                  <CardDescription>{card.title}</CardDescription>
+                  <CardTitle>{loading || !stats ? "—" : <CountUp value={stats.attention[card.key].count} />}</CardTitle>
+                  <CardDescription>{card.hint}</CardDescription>
+                </CardHeader>
+              </Card>
+            </Link>
+          ))}
         </div>
       </div>
       <Card>
