@@ -35,6 +35,7 @@ func main() {
 	go s.pollTelegramInbox()
 	go s.pollTelegramNotices()
 	go s.pollAutomation()
+	go s.pollLogoutDetection()
 	go s.pollMaintenance()
 	go s.pollRecloudPool()
 	go s.pollSemrushOfficialRanky()

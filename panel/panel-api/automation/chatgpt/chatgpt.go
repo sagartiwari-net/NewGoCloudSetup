@@ -429,6 +429,11 @@ func hitSession(ctx context.Context, client *http.Client, agent, rawURL string, 
 }
 
 // probePortalSession mirrors tools/chatgpt-go-proxy session probing: dead cookies can still refresh on paper.
+// ProbeSession checks whether the given ChatGPT cookies still represent a valid, logged-in session.
+func ProbeSession(ctx context.Context, cookies []automation.Cookie) (bool, string) {
+	return probePortalSession(ctx, cookies)
+}
+
 func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool, string) {
 	if !hasSessionToken(cookies) {
 		return false, "no_session_token"
