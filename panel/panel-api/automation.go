@@ -1264,7 +1264,7 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 	}
 	log.Printf("[automation] job %d capture %s", job.ID, automation.Where(site.Upstream))
 	tool, err := recipe.Capture(ctx, portal, site.Upstream)
-	if (err != nil && (errors.Is(err, errAutomationLoginPage) || errors.Is(err, automation.ErrLoginPage))) || len(tool) == 0 {
+	if (err != nil && (errors.Is(err, errAutomationLoginPage) || errors.Is(err, automation.ErrLoginPage) || errors.Is(err, automation.ErrCookieRejected))) || len(tool) == 0 {
 		// Storage looked fine but the tool gate bounced — refresh homepage session once, then retry.
 		log.Printf("[automation] job %d tool needs fresh homepage session", job.ID)
 		s.writeAutomationLog(job, "info", "tool login page; refreshing homepage session", secrets)
