@@ -22,7 +22,7 @@ func gzipped(s string) io.ReadCloser {
 
 func TestResponseFileReadsGzippedRouterDataAndKeepsBody(t *testing.T) {
 	resp := &http.Response{Header: http.Header{"Content-Encoding": {"gzip"}, "Content-Type": {"text/x-script"}}, Body: gzipped(testFileData)}
-	u, name := envatoResponseFile(resp)
+	u, name, _ := envatoResponseFile(resp)
 	if u == nil || name != "jaguar.jpg" {
 		t.Fatalf("got %v %q", u, name)
 	}
@@ -34,7 +34,7 @@ func TestResponseFileReadsGzippedRouterDataAndKeepsBody(t *testing.T) {
 		t.Fatalf("client body changed: %q", got)
 	}
 	for _, page := range []string{`["redirect","https://app.envato.com/sign-in"]`, `["https://elements-resized.envatousercontent.com/x.jpg?Signature=1"]`, ``} {
-		if u, _ := envatoResponseFile(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(page))}); u != nil {
+		if u, _, _ := envatoResponseFile(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(page))}); u != nil {
 			t.Fatalf("%q is not a download, got %v", page, u)
 		}
 	}
@@ -67,7 +67,7 @@ func TestRealEnvatoDownloadShape(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	body := `[{"_1":2},"data",{"_3":4,"_5":6},"downloadUrl","https://dam-assets.envatousercontent.com/EVA/v1_E10/E108B934.jpg?item_id=054acd9b&response-content-disposition=attachment%3B+filename%2A%3DUTF-8%27%27tire-tracks-utc.jpg&Expires=1&Signature=a&Key-Pair-Id=b","skipRevalidation",true]`
-	if u, name := envatoResponseFile(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}); u == nil || name != "tire-tracks-utc.jpg" {
+	if u, name, refused := envatoResponseFile(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}); u == nil || refused || name != "tire-tracks-utc.jpg" {
 		t.Fatalf("got %v %q", u, name)
 	}
 }
@@ -78,5 +78,12 @@ func TestGalleryPreviewsAreNotDownloads(t *testing.T) {
 	}
 	if _, _, ok := envatoIncomingDownload("/__domain__/elements-downloads.envatousercontent.com/a/b/files.zip"); !ok {
 		t.Fatal("a real file must count")
+	}
+}
+
+func TestRefusedDownloadIsRecognised(t *testing.T) {
+	body := `[{"_1":2},"data",{"_3":4,"_5":6,"_7":-5,"_8":9},"error","This item can't be downloaded right now","errorCode","download_unavailable","downloadUrl","skipRevalidation",true]`
+	if u, _, refused := envatoResponseFile(&http.Response{Header: http.Header{"Content-Encoding": {"gzip"}}, Body: gzipped(body)}); u != nil || !refused {
+		t.Fatalf("got %v refused=%t", u, refused)
 	}
 }

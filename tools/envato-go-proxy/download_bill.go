@@ -73,16 +73,17 @@ var envatoURLPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
 
 // envatoResponseFile finds the link to the licensed file in a licence response. The response is React Router
 // data (text/x-script) or JSON, usually gzipped, so it is searched as text. The client still gets it unchanged.
-func envatoResponseFile(resp *http.Response) (*url.URL, string) {
+// refused is Envato saying no: it answers 200 with an errorCode and without a link.
+func envatoResponseFile(resp *http.Response) (file *url.URL, name string, refused bool) {
 	if resp.Body == nil {
-		return nil, ""
+		return nil, "", false
 	}
 	var raw []byte
 	raw, resp.Body = peekEnvatoBody(resp.Body)
 	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
 		zr, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
-			return nil, ""
+			return nil, "", false
 		}
 		raw, _ = io.ReadAll(io.LimitReader(zr, 4*envatoPeekLimit))
 	}
@@ -104,10 +105,10 @@ func envatoResponseFile(resp *http.Response) (*url.URL, string) {
 			name = downloadFileName(u.Path, "")
 		}
 		if isChargeableEnvatoFileName(name) {
-			return u, name
+			return u, name, false
 		}
 	}
-	return nil, ""
+	return nil, "", strings.Contains(text, `"errorCode"`)
 }
 
 // billEnvatoLicense counts one download for a successful /download.data.
@@ -117,11 +118,15 @@ func billEnvatoLicense(resp *http.Response, user string) {
 	requestID, _ := ctx.Value(envatoRequestIDKey).(string)
 	label, _ := ctx.Value(envatoChargeNameKey).(string)
 	referer := resp.Request.Referer()
-	file, name := envatoResponseFile(resp)
+	file, name, refused := envatoResponseFile(resp)
 
 	// 202 is a redirect inside React Router data: a download when it leads to a file, otherwise a page.
 	if resp.StatusCode == http.StatusAccepted && file == nil {
 		log.Printf("[DOWNLOAD] not billed: status=202 without a file link user=%s params=%s", user, envatoParamNames(resp.Request.URL))
+		return
+	}
+	if refused {
+		log.Printf("[DOWNLOAD] not billed: Envato refused the download user=%s item=%s", user, requestID)
 		return
 	}
 	dedupe := requestID
