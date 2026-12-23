@@ -2572,6 +2572,7 @@ func (s *server) runAmzHomepage(ctx context.Context, credentialID int) error {
 func (s *server) automationLogin(ctx context.Context, recipe automation.Recipe, job automationJobRow, username, password string, secrets []string) ([]cookieJSON, error) {
 	cookies, err := recipe.Login(ctx, username, password)
 	if err != nil {
+		log.Printf("[automation] job %d login failed: %s", job.ID, scrubAutomation(err.Error(), secrets))
 		return nil, err
 	}
 	if len(cookies) == 0 {
