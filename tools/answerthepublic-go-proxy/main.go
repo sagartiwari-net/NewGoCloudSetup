@@ -4141,9 +4141,11 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Rewrite domain references
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
-		bodyBytes = rewriteBody(bodyBytes, pairs)
-		bodyBytes = rewriteGrammarlyContentHosts(bodyBytes, publicBase)
-		bodyBytes = applyTextReplacements(bodyBytes, cfg)
+		bodyBytes = rewriteATPPage(bodyBytes, func(b []byte) []byte {
+			b = rewriteBody(b, pairs)
+			b = rewriteGrammarlyContentHosts(b, publicBase)
+			return applyTextReplacements(b, cfg)
+		})
 
 		// Strip SRI — HTML attributes AND Canva bootstrap asset manifests
 		// (`"C":"sha512-..."`). Dynamic chunk loader verifies these hashes;
