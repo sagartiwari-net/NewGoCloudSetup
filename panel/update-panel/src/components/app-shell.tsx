@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { getAccountPoolAccess, getRecloudPoolAccess } from "@/lib/api/client"
+import { getAccountPoolAccess, getRecloudPoolAccess, listMyAutomation } from "@/lib/api/client"
 import { useTheme } from "next-themes"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -97,6 +97,8 @@ const nav: Array<{
     ahrefsBarOnly?: boolean
     autoPoolOnly?: boolean
     recloudPoolOnly?: boolean
+    /** Resellers whose own tools have automation */
+    myAutomationOnly?: boolean
   }>
 }> = [
   {
@@ -165,6 +167,7 @@ const nav: Array<{
   {
     label: "Automation",
     items: [
+      { href: "/my-automation", label: "Auto login", icon: CalendarClockIcon, myAutomationOnly: true },
       { href: "/automation/credentials", label: "Credentials", icon: LockKeyholeIcon, masterOnly: true },
       { href: "/automation/jobs", label: "Jobs", icon: CalendarClockIcon, masterOnly: true },
       { href: "/automation/storage", label: "Storage", icon: DatabaseIcon, masterOnly: true },
@@ -261,6 +264,15 @@ function ShellFrame({
   const [autoPoolAllowed, setAutoPoolAllowed] = useState(role === "master" || accountRole === "master")
   const [recloudPoolAllowed, setRecloudPoolAllowed] = useState(role === "master" || accountRole === "master")
 
+  const [myAutomationAllowed, setMyAutomationAllowed] = useState(false)
+
+  useEffect(() => {
+    if (role === "master") return
+    listMyAutomation()
+      .then((res) => setMyAutomationAllowed(res.items.length > 0))
+      .catch(() => setMyAutomationAllowed(false))
+  }, [role])
+
   useEffect(() => {
     if (role === "master" || accountRole === "master") {
       setAutoPoolAllowed(true)
@@ -313,6 +325,7 @@ function ShellFrame({
               if (item.ahrefsBarOnly && !barOk) return false
               if (item.autoPoolOnly && !poolOk) return false
               if (item.recloudPoolOnly && !rcpOk) return false
+              if (item.myAutomationOnly && (role === "master" || !myAutomationAllowed)) return false
               return true
             })
             if (items.length === 0) return null

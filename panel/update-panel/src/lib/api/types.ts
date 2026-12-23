@@ -139,6 +139,32 @@ export type AutomationLog = {
   message: string
 }
 
+export type MyAutomationTool = {
+  id: number
+  tool: string
+  domain: string
+  enabled: boolean
+  running: boolean
+  last_run_at: string
+  last_result: "" | "ok" | "failed"
+  last_reason: string
+  can_edit: boolean
+  lock_reason: string
+  username: string
+  has_password: boolean
+  has_totp: boolean
+  needs_email: boolean
+}
+
+export type MyAutomationLog = {
+  id: number
+  created_at: string
+  job_id: number
+  tool: string
+  level: "info" | "error"
+  message: string
+}
+
 export type AutomationWebsite = {
   id: number
   tool_id: number

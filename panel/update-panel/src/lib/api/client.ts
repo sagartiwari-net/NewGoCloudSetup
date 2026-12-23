@@ -33,6 +33,8 @@ import type {
   AutomationCredential,
   AutomationJob,
   AutomationLog,
+  MyAutomationLog,
+  MyAutomationTool,
   AutomationOptions,
   AutomationStorageDetail,
   AutomationStorageRow,
@@ -1372,6 +1374,25 @@ export type AccountPoolEvent = {
   to_email: string
   reason: string
   created_at: string
+}
+
+export function listMyAutomation() {
+  return api<{ items: MyAutomationTool[] }>("/api/my-automation")
+}
+
+export function listMyAutomationLogs(query: { page: number; pageSize: number; jobId?: number; level?: string }) {
+  return api<PageResult<MyAutomationLog>>(`/api/my-automation/logs${qs(query)}`)
+}
+
+export function saveMyAutomationLogin(
+  id: number,
+  input: { username: string; password?: string; totp_key?: string; clear_totp?: boolean },
+) {
+  return api<Ok>(`/api/my-automation/${id}/login`, { method: "POST", body: JSON.stringify(input) })
+}
+
+export function runMyAutomation(id: number) {
+  return api<Ok>(`/api/my-automation/${id}/run`, { method: "POST" })
 }
 
 export function getAccountPoolAccess() {

@@ -1,0 +1,203 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func myAutomationSeller(t *testing.T, s *server, name string, websites ...int) string {
+	t.Helper()
+	res, err := s.db.Exec(`INSERT INTO operators (username, password_hash, role, status) VALUES (?, 'x', 'reseller', 'active')`, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	for _, website := range websites {
+		if _, err := s.db.Exec(`INSERT INTO operator_websites (operator_id, website_id) VALUES (?,?)`, id, website); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO admin_sessions (token, operator_id, expires_at) VALUES (?,?,?)`, name+"-token", id, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	return name + "-token"
+}
+
+func myAutomationSite(t *testing.T, s *server, name, kind string) int {
+	t.Helper()
+	res, err := s.db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, kind) VALUES (1,?,?,'x',?)`, name, name+".example", kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	return int(id)
+}
+
+func TestMyAutomationOnlyOwnTools(t *testing.T) {
+	useAutomationRecipe(t, &scriptedRecipe{failLogin: true})
+	s, mux := openAutomationTestDB(t)
+	siteA, siteB := myAutomationSite(t, s, "tool-a", ""), myAutomationSite(t, s, "tool-b", "")
+	credA, credB := insertAutomationCredential(t, s, "old-pass-a"), insertAutomationCredential(t, s, "old-pass-b")
+	jobA, jobB := insertAutomationJob(t, s, "job a", credA, siteA, 0), insertAutomationJob(t, s, "job b", credB, siteB, 0)
+	a := myAutomationSeller(t, s, "seller-a", siteA)
+	none := myAutomationSeller(t, s, "seller-none")
+	for i, job := range []int{jobA, jobB} {
+		row, _ := s.loadAutomationJob(job)
+		s.writeAutomationLog(row, "info", fmt.Sprintf("log-of-%c", 'a'+i), nil)
+	}
+	call := func(method, path, body, token string, want int) string {
+		t.Helper()
+		rec := callAuth(t, mux, method, path, body, token)
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, want, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	call(http.MethodGet, "/api/my-automation", "", "", 401)
+	if got := call(http.MethodGet, "/api/my-automation", "", none, 200); !strings.Contains(got, `"items":[]`) {
+		t.Fatalf("a reseller without automation sees %s", got)
+	}
+	list := call(http.MethodGet, "/api/my-automation", "", a, 200)
+	if !strings.Contains(list, "tool-a") || strings.Contains(list, "tool-b") || strings.Contains(list, "old-pass") {
+		t.Fatalf("list = %s", list)
+	}
+	for _, query := range []string{"", fmt.Sprintf("?jobId=%d", jobB)} {
+		if logs := call(http.MethodGet, "/api/my-automation/logs"+query, "", a, 200); strings.Contains(logs, "log-of-b") || (query == "" && !strings.Contains(logs, "log-of-a")) {
+			t.Fatalf("logs%s = %s", query, logs)
+		}
+	}
+	// Someone else's job, and every master route, stay closed.
+	login := `{"username":"new-user","password":"new-pass"}`
+	call(http.MethodPost, fmt.Sprintf("/api/my-automation/%d/login", jobB), login, a, 404)
+	call(http.MethodPost, fmt.Sprintf("/api/my-automation/%d/run", jobB), "", a, 404)
+	for _, route := range [][2]string{
+		{"GET", "/api/automation/options"}, {"GET", "/api/automation/credentials"}, {"POST", "/api/automation/credentials"}, {"DELETE", "/api/automation/credentials?id=1"},
+		{"GET", "/api/automation/storage"}, {"GET", "/api/automation/storage/1"}, {"POST", "/api/automation/storage"},
+		{"GET", "/api/automation/jobs"}, {"POST", "/api/automation/jobs"}, {"POST", "/api/automation/jobs/bulk"}, {"POST", "/api/automation/jobs/unstick"}, {"DELETE", "/api/automation/jobs?id=1"},
+		{"GET", "/api/automation/logs"}, {"DELETE", "/api/automation/logs"},
+	} {
+		call(route[0], route[1], "", a, 403)
+	}
+	// Own login: a new account needs its password, and extra fields change nothing else.
+	call(http.MethodPost, fmt.Sprintf("/api/my-automation/%d/login", jobA), `{"username":"new-user"}`, a, 400)
+	call(http.MethodPost, fmt.Sprintf("/api/my-automation/%d/login", jobA), fmt.Sprintf(`{"username":"new-user","password":"new-pass","id":%d,"name":"hack","provider":"azad","credential_id":%d}`, credB, credB), a, 200)
+	read := func(cred int) (name, provider, username, password string) {
+		var enc string
+		if err := s.db.QueryRow(`SELECT name, provider, username, password_enc FROM automation_credentials WHERE id=?`, cred).Scan(&name, &provider, &username, &enc); err != nil {
+			t.Fatal(err)
+		}
+		password, _ = decryptAutomation(enc)
+		return
+	}
+	if n, p, u, pw := read(credA); n != "Markhor" || p != "markhor" || u != "new-user" || pw != "new-pass" {
+		t.Fatalf("own login = %s %s %s", n, p, u)
+	}
+	if _, _, u, pw := read(credB); u != "portal-user" || pw != "old-pass-b" {
+		t.Fatal("another reseller's login changed")
+	}
+	// Running: blocked while a job runs, right after a run, and when turned off.
+	set := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := fmt.Sprintf("/api/my-automation/%d/run", jobA)
+	set(`UPDATE automation_jobs SET running=1 WHERE id=?`, jobA)
+	call(http.MethodPost, run, "", a, 409)
+	call(http.MethodPost, fmt.Sprintf("/api/my-automation/%d/login", jobA), login, a, 409)
+	set(`UPDATE automation_jobs SET running=0, last_run_at=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339), jobA)
+	call(http.MethodPost, run, "", a, 429)
+	set(`UPDATE automation_jobs SET last_run_at='', enabled=0 WHERE id=?`, jobA)
+	call(http.MethodPost, run, "", a, 400)
+	set(`UPDATE automation_jobs SET enabled=1, next_run_at='2999-01-01T00:00:00Z'`)
+	call(http.MethodPost, run, "", a, 200)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var last string
+		_ = s.db.QueryRow(`SELECT last_result FROM automation_jobs WHERE id=?`, jobA).Scan(&last)
+		if last != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("run did not start the job")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var other string
+	_ = s.db.QueryRow(`SELECT last_result FROM automation_jobs WHERE id=?`, jobB).Scan(&other)
+	if other != "" {
+		t.Fatal("the run started another reseller's job")
+	}
+}
+
+func TestMyAutomationSharedLoginIsLocked(t *testing.T) {
+	for _, kind := range []string{"job", "session", "wake", "follower", "recloud"} {
+		t.Run(kind, func(t *testing.T) {
+			s, mux := openAutomationTestDB(t)
+			siteKind := ""
+			if kind == "recloud" {
+				siteKind = "recloud"
+			}
+			mine, foreign := myAutomationSite(t, s, "tool-a", siteKind), myAutomationSite(t, s, "tool-b", "")
+			cred := insertAutomationCredential(t, s, "old-pass")
+			job := insertAutomationJob(t, s, "job a", cred, mine, 0)
+			token := myAutomationSeller(t, s, "seller-a", mine)
+			exec := func(q string, args ...any) int {
+				t.Helper()
+				res, err := s.db.Exec(q, args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, _ := res.LastInsertId()
+				return int(id)
+			}
+			path := fmt.Sprintf("/api/my-automation/%d/login", job)
+			body := `{"username":"portal-user","password":"new-pass"}`
+			if kind != "recloud" {
+				if rec := callAuth(t, mux, http.MethodPost, path, body, token); rec.Code != 200 {
+					t.Fatalf("own login = %d %s", rec.Code, rec.Body.String())
+				}
+			}
+			switch kind {
+			case "job":
+				insertAutomationJob(t, s, "job b", cred, foreign, 0)
+			case "session":
+				exec(`UPDATE automation_jobs SET job_kind='session' WHERE id=?`, insertAutomationJob(t, s, "home", cred, mine, 0))
+			case "wake":
+				exec(`INSERT INTO automation_job_sites (job_id, website_id) VALUES (?,?)`, job, foreign)
+			case "follower":
+				s.ensureCookieLinks()
+				source := exec(`INSERT INTO accounts (website_id, name, cookie, status) VALUES (?,'a','','active')`, mine)
+				follower := exec(`INSERT INTO accounts (website_id, name, cookie, status) VALUES (?,'b','','active')`, foreign)
+				exec(`INSERT INTO account_cookie_links (follower_account_id, source_account_id, created_at) VALUES (?,?,'')`, follower, source)
+			}
+			if rec := callAuth(t, mux, http.MethodPost, path, body, token); rec.Code != 403 {
+				t.Fatalf("shared login = %d %s", rec.Code, rec.Body.String())
+			}
+			list := callAuth(t, mux, http.MethodGet, "/api/my-automation", "", token).Body.String()
+			if !strings.Contains(list, "tool-a") || !strings.Contains(list, `"can_edit":false`) || strings.Contains(list, "portal-user") {
+				t.Fatalf("list = %s", list)
+			}
+		})
+	}
+}
+
+func TestMyAutomationMessageHidesOtherSites(t *testing.T) {
+	for _, c := range []struct {
+		in, kind, want string
+		failed         bool
+	}{
+		{"wrote cookie to Mine; wrote cookie to Secret Site", "", "login saved to the tool", false},
+		{"could not refresh Secret Site", "", "could not refresh a linked tool", true},
+		{"login page still shown at supplier.example/login", "recloud", "login did not work, contact the admin", true},
+		{"session still valid", "", "session still valid", false},
+	} {
+		if got := myAutomationMessage(c.in, c.failed, c.kind); got != c.want {
+			t.Errorf("%q = %q", c.in, got)
+		}
+	}
+}
