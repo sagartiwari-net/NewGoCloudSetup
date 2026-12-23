@@ -96,6 +96,14 @@ func looksLikeUpstreamChallenge(text string) bool {
 // Important: bare HTTP 403 from Hetzner/WAF must NOT mark a cookie dead — only clear
 // logged-out JSON ({}/user:null) should.
 func probeChatGPTSession(cfg Config, acc ToolAccount) (bool, string) {
+	ok, reason := probeChatGPTSessionOnce(cfg, acc)
+	if !ok {
+		go signalPanelLogout(cfg, acc.ID, reason)
+	}
+	return ok, reason
+}
+
+func probeChatGPTSessionOnce(cfg Config, acc ToolAccount) (bool, string) {
 	cookie := strings.TrimSpace(parseCookieFromDB(acc.Cookie))
 	if cookie == "" {
 		return false, "empty_cookie"
@@ -154,10 +162,10 @@ func probeChatGPTSession(cfg Config, acc ToolAccount) (bool, string) {
 }
 
 func chatGPTLogoutDetected(path string, body []byte, cfg Config) (bool, string) {
-	if chatGPTLoginWallHTML(body) {
+	loggedInShell := chatGPTLoggedInHTML(body)
+	if !loggedInShell && chatGPTLoginWallHTML(body) {
 		return true, "panel_login_wall"
 	}
-	loggedInShell := chatGPTLoggedInHTML(body)
 
 	if detected, reason := detectLogout(path, body, cfg); detected {
 		// Logged-in app shell embeds login strings in JS bundles — only trust URL redirects.
@@ -246,9 +254,9 @@ func runHTMLAccountFailover(
 	out.ran = true
 	out.bodyBytes = bodyBytes
 
-	// The login screen wins over a JS bundle that merely mentions accessToken.
+	// A real JWT in the page means the session is live, even if a bundled string says "Log in or sign up".
 	loginWall := chatGPTLoginWallHTML(bodyBytes)
-	if !loginWall && chatGPTLoggedInHTML(bodyBytes) {
+	if chatGPTLoggedInHTML(bodyBytes) {
 		return out
 	}
 
@@ -262,6 +270,8 @@ func runHTMLAccountFailover(
 	// probe the account session and rotate when cookies are dead.
 	if usesPanelAccountMode(cfg) && isDocumentNavigation(r) && sessionToken != "" && activeAcc.ID > 0 {
 		ok, probeReason := probeChatGPTSession(cfg, activeAcc)
+		log.Printf("[FAILOVER] check account=%s (ID:%d) path=%s http=%d login_wall=%v jwt_in_html=%v detected=%v probe_ok=%v probe=%s html_bytes=%d",
+			activeAcc.Name, activeAcc.ID, strings.Split(path, "?")[0], upstreamResp.StatusCode, loginWall, chatGPTLoggedInHTML(bodyBytes), detected, ok, probeReason, len(bodyBytes))
 		if !ok {
 			detected = true
 			if reason == "" {
@@ -333,7 +343,8 @@ func panelLoginWallWatchScript() string {
   var started = false;
   function visibleWall() {
     var text = "";
-    try { text = (document.body && (document.body.innerText || document.body.textContent) || "").toLowerCase(); } catch (e) {}
+    // innerText only: textContent also holds this script's own strings and matched a live page that had not painted yet.
+    try { text = (document.body && document.body.innerText || "").toLowerCase(); } catch (e) {}
     if (text.indexOf("log in or sign up") !== -1) return true;
     return text.indexOf("continue with google") !== -1 && text.indexOf("continue with apple") !== -1;
   }
@@ -366,8 +377,22 @@ func panelLoginWallWatchScript() string {
       badge +
       '<p style="margin-top:18px;color:#94a3b8;font-size:13px;">' + footer + '</p></div></div>';
   }
+  var checking = false;
   function arm() {
-    if (started || !visibleWall()) return;
+    if (started || checking || !visibleWall()) return;
+    checking = true;
+    // Rotate only when the account session is really gone.
+    fetch("/api/auth/session", { credentials: "include", cache: "no-store" })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .catch(function () { return null; })
+      .then(function (data) {
+        checking = false;
+        if (data && data.accessToken) return;
+        rotate();
+      });
+  }
+  function rotate() {
+    if (started) return;
     started = true;
     var n = 0;
     try { n = parseInt(sessionStorage.getItem("tm_acct_try") || "0", 10) || 0; } catch (e) {}

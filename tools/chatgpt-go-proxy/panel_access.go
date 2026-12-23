@@ -225,6 +225,11 @@ func servePanelAccess(w http.ResponseWriter, r *http.Request, cfg Config) {
 		return
 	}
 	reqHost := panelRequestHost(r, cfg.PublicHost)
+	altHost := panelHostOnly(reqHost)
+	if panelHostIsLocal(reqHost) {
+		// Local runs save the domain with its port (127.0.0.1:5152).
+		altHost = cfg.PublicHost
+	}
 	var dbUser, productID, clientIP, expiresRaw, domain string
 	var websiteID, durationMin int
 	// Consume OTT only when website domain matches public_host or request Host.
@@ -232,7 +237,7 @@ func servePanelAccess(w http.ResponseWriter, r *http.Request, cfg Config) {
 		AND website_id IN (
 			SELECT id FROM websites WHERE lower(trim(domain)) IN (lower(trim(?)), lower(trim(?)))
 		)`,
-		token, time.Now().UTC().Format(time.RFC3339), reqHost, panelHostOnly(reqHost))
+		token, time.Now().UTC().Format(time.RFC3339), reqHost, altHost)
 	if err == nil {
 		n, _ := claim.RowsAffected()
 		if n != 1 {
@@ -468,6 +473,7 @@ func panelSwitchAccount(cfg Config, sessionToken string, currentID int, currentN
 	if db, dbErr := openPanelDB(cfg); dbErr == nil {
 		_ = db.QueryRow(`SELECT website_id FROM live_sessions WHERE session_token=?`, sessionToken).Scan(&wid)
 	}
+	go confirmPanelLogout(cfg, currentID)
 	cands, err := listActivePanelAccounts(cfg, wid, currentID)
 	if err != nil {
 		return ToolAccount{}, err

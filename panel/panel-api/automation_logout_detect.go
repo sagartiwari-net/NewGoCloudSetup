@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"log"
-	"panel-api/automation"
-	"panel-api/automation/chatgpt"
 	"strings"
 	"time"
+
+	"panel-api/automation"
+	"panel-api/automation/chatgpt"
 )
 
 const logoutCheckInterval = 2 * time.Minute
+
+// logoutProbe is swapped in tests.
+var logoutProbe = chatgpt.ProbeSession
 
 func (s *server) pollLogoutDetection() {
 	time.Sleep(10 * time.Second)
@@ -19,87 +23,92 @@ func (s *server) pollLogoutDetection() {
 	}
 }
 
+type logoutProbeResult struct {
+	ok     bool
+	reason string
+}
+
+// logoutReasonIsReal keeps network errors and WAF pages from starting a login.
+func logoutReasonIsReal(reason string) bool {
+	return strings.HasPrefix(reason, "logged_out") || reason == "email_mismatch"
+}
+
 func (s *server) checkChatGPTLogouts() {
-	rows, err := s.db.Query(`SELECT DISTINCT c.id, c.username
-		FROM automation_credentials c
-		JOIN automation_jobs j ON j.credential_id = c.id
-		WHERE c.provider = 'chatgpt' AND j.enabled = 1
-		ORDER BY c.id`)
+	rows, err := s.db.Query(`SELECT j.id, j.credential_id, j.target_website_id, j.target_account_id, COALESCE(j.job_kind, 'tool'), COALESCE(c.username, '')
+		FROM automation_jobs j JOIN automation_credentials c ON c.id = j.credential_id
+		WHERE c.provider = 'chatgpt' AND j.enabled = 1 ORDER BY j.id`)
 	if err != nil {
 		return
 	}
-	type cred struct {
-		id       int
-		username string
+	type target struct {
+		job, cred, website, account int
+		kind, username              string
 	}
-	var creds []cred
+	var targets []target
 	for rows.Next() {
-		var c cred
-		if rows.Scan(&c.id, &c.username) == nil {
-			creds = append(creds, c)
+		var t target
+		if rows.Scan(&t.job, &t.cred, &t.website, &t.account, &t.kind, &t.username) == nil {
+			targets = append(targets, t)
 		}
 	}
 	rows.Close()
 
-	for _, c := range creds {
-		stored := s.readAutomationCookies(c.id)
-		if len(stored) == 0 {
-			continue
-		}
-		if !cookieHasChatGPTSession(stored) {
-			continue
-		}
-		// Skip if any job on this credential is already running or queued.
+	probed := map[string]logoutProbeResult{}
+	for _, t := range targets {
+		// Skip while any job on this login is running or waiting.
 		var busy int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM automation_jobs WHERE credential_id=? AND enabled=1 AND (running=1 OR queued_cause<>'' OR run_requested=1)`, c.id).Scan(&busy)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM automation_jobs WHERE credential_id=? AND enabled=1 AND (running=1 OR queued_cause<>'' OR run_requested=1)`, t.cred).Scan(&busy)
 		if busy > 0 {
 			continue
 		}
-
+		cookies := s.readAutomationCookies(t.cred)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		ctx = chatgpt.WithLoginEmail(ctx, strings.TrimSpace(strings.ToLower(c.username)))
-		ok, reason := chatgpt.ProbeSession(ctx, toCookieSlice(stored))
-		cancel()
-
-		if ok {
+		key := ""
+		if t.kind != "session" {
+			if t.account <= 0 {
+				t.account = s.firstAutomationAccount(t.website)
+			}
+			// The customer uses the account cookie, so it decides. Storage is only the fallback.
+			if live := s.readAccountCookies(t.account); cookieHasChatGPTSession(live) {
+				cookies = live
+				ctx = automation.WithUserAgent(ctx, s.readAccountUserAgent(t.account))
+				key = "account:"
+			}
+		}
+		if !cookieHasChatGPTSession(cookies) {
+			cancel()
 			continue
 		}
-
-		log.Printf("[logout-detect] chatgpt credential %d (%s) logged out: %s", c.id, c.username, reason)
-		s.triggerJobsForCredential(c.id, "logout:"+reason)
+		if key == "" {
+			// A cookie pasted by hand into an account may belong to another email. Only Storage is pinned.
+			ctx = chatgpt.WithLoginEmail(ctx, t.username)
+			key = "storage:"
+		}
+		key += chatGPTSessionKey(cookies)
+		result, done := probed[key]
+		if !done {
+			result.ok, result.reason = logoutProbe(ctx, cookies)
+			probed[key] = result
+		}
+		cancel()
+		if result.ok {
+			continue
+		}
+		if !logoutReasonIsReal(result.reason) {
+			log.Printf("[logout-detect] chatgpt job %d probe inconclusive, not treated as logout", t.job)
+			continue
+		}
+		outcome := s.enqueueAutomationTrigger(t.job, t.website)
+		log.Printf("[logout-detect] chatgpt job %d account %d logged out (%s) trigger=%s", t.job, t.account, result.reason, outcome)
 	}
 }
 
-func toCookieSlice(cookies []cookieJSON) []automation.Cookie {
-	return cookies
-}
-
-func (s *server) triggerJobsForCredential(credentialID int, cause string) {
-	rows, err := s.db.Query(`SELECT id, target_website_id FROM automation_jobs WHERE credential_id=? AND enabled=1 ORDER BY CASE WHEN job_kind='session' THEN 0 ELSE 1 END, id`, credentialID)
-	if err != nil {
-		return
-	}
-	type jobTarget struct {
-		id        int
-		websiteID int
-	}
-	var jobs []jobTarget
-	for rows.Next() {
-		var j jobTarget
-		if rows.Scan(&j.id, &j.websiteID) == nil {
-			jobs = append(jobs, j)
+func chatGPTSessionKey(cookies []cookieJSON) string {
+	var b strings.Builder
+	for _, cookie := range cookies {
+		if strings.HasPrefix(strings.TrimSpace(cookie.Name), "__Secure-next-auth.session-token") {
+			b.WriteString(cookie.Name + "=" + cookie.Value + ";")
 		}
 	}
-	rows.Close()
-
-	triggered := 0
-	for _, j := range jobs {
-		result := s.enqueueAutomationTrigger(j.id, j.websiteID)
-		if result == "accepted" || result == "queued" {
-			triggered++
-		}
-	}
-	if triggered > 0 {
-		log.Printf("[logout-detect] triggered %d job(s) for credential %d", triggered, credentialID)
-	}
+	return b.String()
 }

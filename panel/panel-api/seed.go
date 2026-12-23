@@ -280,13 +280,17 @@ func ensureWriteHumanLimits(db *sql.DB) {
 	if err != nil {
 		return
 	}
-	defer rows.Close()
+	// SQLite runs on one connection, so finish reading before any UPDATE.
+	current := map[int]string{}
 	for rows.Next() {
 		var id int
 		var raw string
-		if rows.Scan(&id, &raw) != nil {
-			continue
+		if rows.Scan(&id, &raw) == nil {
+			current[id] = raw
 		}
+	}
+	rows.Close()
+	for id, raw := range current {
 		defaults := map[string]int{}
 		_ = json.Unmarshal([]byte(raw), &defaults)
 		changed := false

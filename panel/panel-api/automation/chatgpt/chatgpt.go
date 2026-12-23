@@ -21,21 +21,21 @@ import (
 )
 
 var (
-	sessionURL        = "https://chatgpt.com/api/auth/session"
-	sessionRefreshURL = "https://chatgpt.com/api/auth/session?refresh=true"
-	homeURL           = "https://chatgpt.com/"
-	csrfURL           = "https://chatgpt.com/api/auth/csrf"
-	signinURL         = "https://chatgpt.com/api/auth/signin/openai"
-	sentinelURL       = "https://sentinel.openai.com/backend-api/sentinel/req"
-	authContinueURL      = "https://auth.openai.com/api/accounts/authorize/continue"
-	authPasswordPage     = "https://auth.openai.com/log-in/password"
-	authPasswordURL      = "https://auth.openai.com/api/accounts/password/verify"
-	authMFAIssueURL      = "https://auth.openai.com/api/accounts/mfa/issue_challenge"
-	authMFAVerifyURL     = "https://auth.openai.com/api/accounts/mfa/verify"
-	authWorkspaceURL     = "https://auth.openai.com/api/accounts/workspace/select"
-	authOrganizationURL  = "https://auth.openai.com/api/accounts/organization/select"
-	httpWait          = 60 * time.Second
-	defaultUserAgent  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	sessionURL          = "https://chatgpt.com/api/auth/session"
+	sessionRefreshURL   = "https://chatgpt.com/api/auth/session?refresh=true"
+	homeURL             = "https://chatgpt.com/"
+	csrfURL             = "https://chatgpt.com/api/auth/csrf"
+	signinURL           = "https://chatgpt.com/api/auth/signin/openai"
+	sentinelURL         = "https://sentinel.openai.com/backend-api/sentinel/req"
+	authContinueURL     = "https://auth.openai.com/api/accounts/authorize/continue"
+	authPasswordPage    = "https://auth.openai.com/log-in/password"
+	authPasswordURL     = "https://auth.openai.com/api/accounts/password/verify"
+	authMFAIssueURL     = "https://auth.openai.com/api/accounts/mfa/issue_challenge"
+	authMFAVerifyURL    = "https://auth.openai.com/api/accounts/mfa/verify"
+	authWorkspaceURL    = "https://auth.openai.com/api/accounts/workspace/select"
+	authOrganizationURL = "https://auth.openai.com/api/accounts/organization/select"
+	httpWait            = 60 * time.Second
+	defaultUserAgent    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 type Recipe struct{}
@@ -90,6 +90,10 @@ func (Recipe) Check(ctx context.Context, cookies []automation.Cookie) (bool, []a
 		return false, nil, nil
 	}
 	if ok, _ := probePortalSession(ctx, updated); !ok {
+		return false, nil, nil
+	}
+	if wantsPaidWorkspace(ctx, updated) {
+		log.Printf("[chatgpt] session is live but on the free personal workspace; logging in again to look for a paid one")
 		return false, nil, nil
 	}
 	return true, updated, nil
@@ -332,6 +336,11 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 	if !hasSessionToken(out) {
 		return nil, automation.ErrCookieRejected
 	}
+	if onPersonalWorkspace(out) {
+		personalOnly.Store(strings.ToLower(email), true)
+	} else {
+		personalOnly.Delete(strings.ToLower(email))
+	}
 	return widen(out), nil
 }
 
@@ -438,27 +447,15 @@ func hitSession(ctx context.Context, client *http.Client, agent, rawURL string, 
 	return hasSessionToken(fromMap(store)), nil
 }
 
-// probePortalSession mirrors tools/chatgpt-go-proxy session probing: dead cookies can still refresh on paper.
 // ProbeSession checks whether the given ChatGPT cookies still represent a valid, logged-in session.
 func ProbeSession(ctx context.Context, cookies []automation.Cookie) (bool, string) {
 	return probePortalSession(ctx, cookies)
 }
 
+// probePortalSession mirrors tools/chatgpt-go-proxy session probing: dead cookies can still refresh on paper.
 func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool, string) {
 	if !hasSessionToken(cookies) {
 		return false, "no_session_token"
-	}
-	// The _account cookie carries the active workspace. "personal" means
-	// the free personal workspace; reject so Login re-runs and picks a
-	// non-personal (paid) workspace instead.
-	for _, c := range cookies {
-		if c.Name == "_account" {
-			if strings.EqualFold(strings.TrimSpace(c.Value), "personal") {
-				log.Printf("[chatgpt] rejecting personal workspace cookie, forcing re-login")
-				return false, "personal_workspace"
-			}
-			log.Printf("[chatgpt] probe _account=%s", c.Value)
-		}
 	}
 	agent := strings.TrimSpace(automation.UserAgent(ctx))
 	if agent == "" {
@@ -487,9 +484,6 @@ func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool,
 			User struct {
 				Email string `json:"email"`
 			} `json:"user"`
-			AccountPlan struct {
-				PlanType string `json:"plan_type"`
-			} `json:"account_plan"`
 		}
 		_ = json.Unmarshal(body, &payload)
 		if want := loginEmailFrom(ctx); want != "" {
@@ -497,28 +491,6 @@ func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool,
 			if got != "" && got != want {
 				return false, "email_mismatch"
 			}
-		}
-		// Reject sessions on the free plan — the account has a paid workspace
-		// and we want the login flow to re-run and pick that one.
-		plan := strings.ToLower(strings.TrimSpace(payload.AccountPlan.PlanType))
-		// Search for plan/account/workspace keywords in body to find the actual field.
-		for _, kw := range []string{"plan_type", "plan\":", "account_id", "workspace", "chatgpt_plan", "is_plus", "is_pro", "is_free"} {
-			if idx := strings.Index(text, kw); idx >= 0 {
-				start := idx - 20
-				if start < 0 {
-					start = 0
-				}
-				end := idx + 100
-				if end > len(text) {
-					end = len(text)
-				}
-				log.Printf("[chatgpt] body has %s: ...%s...", kw, text[start:end])
-			}
-		}
-		log.Printf("[chatgpt] session ok email=%s plan=%q bodyLen=%d", payload.User.Email, plan, len(body))
-		if plan == "free" || strings.Contains(plan, "free") {
-			log.Printf("[chatgpt] rejecting free-plan session, forcing re-login")
-			return false, "free_plan"
 		}
 		return true, "ok"
 	}
@@ -811,7 +783,13 @@ func answerMFA(ctx context.Context, secret, continueURL string, payload map[stri
 	// and let OpenAI auto-select the default workspace via redirect.
 	if res.Page.Type == "workspace" {
 		payloadRaw := make(map[string]any)
-		json.Unmarshal(rb, &struct{ Page *struct{ Payload *map[string]any `json:"payload"` } `json:"page"` }{&struct{ Payload *map[string]any `json:"payload"` }{&payloadRaw}})
+		json.Unmarshal(rb, &struct {
+			Page *struct {
+				Payload *map[string]any `json:"payload"`
+			} `json:"page"`
+		}{&struct {
+			Payload *map[string]any `json:"payload"`
+		}{&payloadRaw}})
 		wsURL, wsErr := chooseWorkspace(res.ContinueURL, payloadRaw, "", doJSON, getSentinel)
 		if wsErr != nil {
 			log.Printf("[chatgpt] workspace selection failed, following continue_url directly: %v", wsErr)

@@ -13,6 +13,9 @@ import (
 
 const automationTriggerGap = 5 * time.Minute
 
+// A failed ChatGPT login waits longer, so a wrong password or 2FA key is not retried until OpenAI locks the account.
+const chatGPTFailedTriggerGap = 15 * time.Minute
+
 var automationWakeMu sync.Mutex
 
 func automationTriggerStamp(db *sql.DB, jobID int, now string) string {
@@ -159,6 +162,13 @@ func (s *server) enqueueAutomationTrigger(jobID, websiteID int) string {
 	if automationTriggerCooling(lastTrigger, now) {
 		s.writeAutomationLog(job, "info", "logout trigger skipped, last automatic run was under 5 minutes", nil)
 		return "cooldown"
+	}
+	if job.Provider == "chatgpt" {
+		var lastResult, lastRun string
+		_ = s.db.QueryRow(`SELECT last_result, last_run_at FROM automation_jobs WHERE id=?`, jobID).Scan(&lastResult, &lastRun)
+		if ran, err := time.Parse(time.RFC3339, strings.TrimSpace(lastRun)); err == nil && lastResult == "failed" && now.Sub(ran) < chatGPTFailedTriggerGap {
+			return "failed_backoff"
+		}
 	}
 	if running == 1 || queued != "" || requested == 1 {
 		s.writeAutomationLog(job, "info", "logout trigger skipped, this job is already running or waiting", nil)

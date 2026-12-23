@@ -1128,6 +1128,16 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			s.failAutomation(job, checkErr, secrets)
 			return
 		}
+		if !valid && job.Provider == "chatgpt" {
+			// The account cookie is dead but Storage may still hold a live session: reuse it instead of a new login.
+			if saved := s.readAutomationCookies(job.CredentialID); cookieHasChatGPTSession(saved) && chatGPTSessionKey(saved) != chatGPTSessionKey(stored) {
+				secrets = append(secrets, cookieValues(saved)...)
+				if ok, fresh, err := recipe.Check(ctx, saved); err == nil && ok {
+					log.Printf("[automation] job %d account cookie dead, storage session still live", job.ID)
+					valid, updated, stored = true, fresh, saved
+				}
+			}
+		}
 		if valid {
 			if len(updated) == 0 {
 				updated = stored
