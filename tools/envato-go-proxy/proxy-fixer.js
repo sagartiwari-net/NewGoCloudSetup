@@ -199,7 +199,8 @@
       } else if (input && input.url) {
         try {
           var newUrl = mapUrl(input.url);
-          input = new Request(newUrl, input);
+          // Rebuilding a Request turns its body into a stream, which Chrome only sends over HTTP/2.
+          if (newUrl !== input.url) input = new Request(newUrl, input);
         } catch (e) {}
       }
 

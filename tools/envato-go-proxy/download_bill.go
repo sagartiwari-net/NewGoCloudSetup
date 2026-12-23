@@ -50,6 +50,12 @@ func envatoDownloadRequestID(r *http.Request) string {
 	}
 	var body []byte
 	body, r.Body = peekEnvatoBody(r.Body)
+	// Envato posts a form: itemUuid, itemType, projectName, title, thumbnailUrl.
+	if form, err := url.ParseQuery(string(body)); err == nil {
+		if id := strings.TrimSpace(form.Get("itemUuid")); id != "" {
+			return "item:" + strings.ToLower(id)
+		}
+	}
 	if r.URL.RawQuery == "" && len(body) == 0 {
 		return ""
 	}
@@ -86,7 +92,10 @@ func envatoResponseFile(resp *http.Response) (*url.URL, string) {
 		if err != nil || envatoPreviewHost(u.Host) || envatoPreviewPath(u.Path) {
 			continue
 		}
-		name := extractFilenameFromQuery(u)
+		name := filenameFromDisposition(getQueryParamCaseInsensitive(u, "response-content-disposition"))
+		if name == "" {
+			name = extractFilenameFromQuery(u)
+		}
 		signed := name != "" || getQueryParamCaseInsensitive(u, "X-Amz-Signature") != "" || getQueryParamCaseInsensitive(u, "Signature") != ""
 		if !signed {
 			continue

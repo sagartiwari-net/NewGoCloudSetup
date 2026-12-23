@@ -59,3 +59,24 @@ func TestDownloadRequestIDSeparatesItemsAndKeepsBody(t *testing.T) {
 		t.Fatal("an empty request has no id")
 	}
 }
+
+// The shape Envato really sends (values shortened).
+func TestRealEnvatoDownloadShape(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/download.data", strings.NewReader("itemUuid=054ACD9B-5fd8&itemType=photos&projectName=p&title=Tire+tracks&thumbnailUrl=https%3A%2F%2Fx%3Fs%3D1"))
+	if got := envatoDownloadRequestID(r); got != "item:054acd9b-5fd8" {
+		t.Fatalf("got %q", got)
+	}
+	body := `[{"_1":2},"data",{"_3":4,"_5":6},"downloadUrl","https://dam-assets.envatousercontent.com/EVA/v1_E10/E108B934.jpg?item_id=054acd9b&response-content-disposition=attachment%3B+filename%2A%3DUTF-8%27%27tire-tracks-utc.jpg&Expires=1&Signature=a&Key-Pair-Id=b","skipRevalidation",true]`
+	if u, name := envatoResponseFile(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}); u == nil || name != "tire-tracks-utc.jpg" {
+		t.Fatalf("got %v %q", u, name)
+	}
+}
+
+func TestGalleryPreviewsAreNotDownloads(t *testing.T) {
+	if _, _, ok := envatoIncomingDownload("/__domain__/public-assets.content-platform.envatousercontent.com/a/b/downloaded-file20261126-7-x.mp4"); ok {
+		t.Fatal("playing a preview must not count")
+	}
+	if _, _, ok := envatoIncomingDownload("/__domain__/elements-downloads.envatousercontent.com/a/b/files.zip"); !ok {
+		t.Fatal("a real file must count")
+	}
+}

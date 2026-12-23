@@ -1263,7 +1263,8 @@ func envatoPreviewPath(path string) bool {
 
 func envatoPreviewHost(host string) bool {
 	h := strings.ToLower(host)
-	return strings.Contains(h, "elements-resized") ||
+	return strings.Contains(h, "public-assets") || // gallery previews, some of them named downloaded-file….mp4
+		strings.Contains(h, "elements-resized") ||
 		strings.Contains(h, "elements-cover") ||
 		strings.Contains(h, "cover-images") ||
 		strings.Contains(h, "resized") ||
@@ -1610,7 +1611,7 @@ func envatoCleanupOrphanMeters(db *sql.DB, userID int, keepKey, keepLabel string
 	}
 	var keepRows []row
 	var dropIDs []int
-	mergedUsed := used
+	droppedUsed := 0
 	for rows.Next() {
 		var r row
 		if rows.Scan(&r.id, &r.key, &r.label, &r.used) != nil {
@@ -1618,9 +1619,6 @@ func envatoCleanupOrphanMeters(db *sql.DB, userID int, keepKey, keepLabel string
 		}
 		if r.key == keepKey {
 			keepRows = append(keepRows, r)
-			if r.used > mergedUsed {
-				mergedUsed = r.used
-			}
 			continue
 		}
 		lk := strings.ToLower(r.key)
@@ -1628,9 +1626,7 @@ func envatoCleanupOrphanMeters(db *sql.DB, userID int, keepKey, keepLabel string
 		if lk == "download" || lk == "downloads" || lk == "download_limit" || lk == "credits" ||
 			strings.Contains(ll, "download") || strings.Contains(ll, "credit") {
 			dropIDs = append(dropIDs, r.id)
-			if r.used > mergedUsed {
-				mergedUsed = r.used
-			}
+			droppedUsed = max(droppedUsed, r.used)
 		}
 	}
 	rows.Close()
@@ -1641,6 +1637,7 @@ func envatoCleanupOrphanMeters(db *sql.DB, userID int, keepKey, keepLabel string
 		keepID = keepRows[0].id
 		for _, r := range keepRows[1:] {
 			dropIDs = append(dropIDs, r.id)
+			droppedUsed = max(droppedUsed, r.used)
 		}
 	}
 	for _, id := range dropIDs {
@@ -1648,15 +1645,16 @@ func envatoCleanupOrphanMeters(db *sql.DB, userID int, keepKey, keepLabel string
 		log.Printf("[DOWNLOAD] removed duplicate/orphan meter user_id=%d id=%d", userID, id)
 	}
 	if keepID > 0 {
-		_, _ = db.Exec(`UPDATE user_meters SET used=?, "limit"=?, label=?, reset_days=? WHERE id=?`,
-			mergedUsed, limit, keepLabel, resetDays, keepID)
+		// Never write the caller's "used" here: it may be older than a download counted, or a reset made, since.
+		_, _ = db.Exec(`UPDATE user_meters SET used=GREATEST(used, ?), "limit"=?, label=?, reset_days=? WHERE id=?`,
+			droppedUsed, limit, keepLabel, resetDays, keepID)
 		return
 	}
 	var n int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM user_meters WHERE user_id=? AND "key"=?`, userID, keepKey).Scan(&n)
 	if n == 0 {
 		_, _ = db.Exec(`INSERT INTO user_meters (user_id, "key", label, reset_days, used, "limit", is_custom) VALUES (?,?,?,?,?,?,0)`,
-			userID, keepKey, keepLabel, resetDays, mergedUsed, limit)
+			userID, keepKey, keepLabel, resetDays, max(used, droppedUsed), limit)
 	}
 }
 
@@ -1814,8 +1812,9 @@ func bumpEnvatoMeter(username string, sessionWebsite int, view envatoLimitView) 
 			userID, key, label, resetDays, nextUsed, view.limit)
 		return nextUsed
 	}
-	_, _ = db.Exec(`UPDATE user_meters SET used=?, label=?, reset_days=?, "limit"=CASE WHEN is_custom=1 THEN "limit" ELSE ? END WHERE id=?`,
-		nextUsed, label, resetDays, view.limit, meterID)
+	_, _ = db.Exec(`UPDATE user_meters SET used=used+1, label=?, reset_days=?, "limit"=CASE WHEN is_custom=1 THEN "limit" ELSE ? END WHERE id=?`,
+		label, resetDays, view.limit, meterID)
+	_ = db.QueryRow(`SELECT used FROM user_meters WHERE id=?`, meterID).Scan(&nextUsed)
 	return nextUsed
 }
 
@@ -1823,6 +1822,8 @@ func syncEnvatoPanelUser(username string, sessionWebsite int, view envatoLimitVi
 	if username == "" {
 		return
 	}
+	envatoDownloadMu.Lock()
+	defer envatoDownloadMu.Unlock()
 	db, err := openEnvatoPanel()
 	if err != nil {
 		return
