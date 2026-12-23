@@ -284,10 +284,12 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 	}
 
 	// 6. Follow OAuth callback to chatgpt.com
+	log.Printf("[chatgpt] following continue_url (page_type=%s)", pwRes.Page.Type)
 	st, _, err = doJSON(http.MethodGet, pwRes.ContinueURL, nil, "", "", authPasswordPage, "")
 	if err != nil || st >= 400 {
 		return nil, fmt.Errorf("chatgpt callback failed (status=%d): %v", st, err)
 	}
+	log.Printf("[chatgpt] callback status=%d", st)
 
 	// 7. Verify /api/auth/session
 	st, b, err = doJSON(http.MethodGet, sessionURL, nil, "", "", homeURL, "")
@@ -302,6 +304,7 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 		} `json:"user"`
 	}
 	if json.Unmarshal(b, &sessPayload) != nil || (strings.TrimSpace(sessPayload.AccessToken) == "" && strings.TrimSpace(sessPayload.User.ID) == "") {
+		log.Printf("[chatgpt] session verify empty: accessToken=%v userID=%v bodyLen=%d", sessPayload.AccessToken != "", sessPayload.User.ID != "", len(b))
 		return nil, automation.ErrCookieRejected
 	}
 
