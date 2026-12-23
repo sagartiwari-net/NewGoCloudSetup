@@ -2,15 +2,48 @@
 // Leonardo's class names are hashed, so cards are found by what is on screen:
 // the "Search models" box, the icon-only heart on each card, and the tag text.
 // If nothing is recognised, nothing is hidden.
+// When the chosen model is not one of them (Auto Image on a fresh page), the
+// first Unlimited model is selected instead.
 (function () {
   if (window.__tmUnlimitedModels) return;
   window.__tmUnlimitedModels = true;
   var ATTR = 'data-tm-not-unlimited';
   var css = document.createElement('style');
-  css.textContent = '[' + ATTR + ']{display:none!important}';
+  var BUSY = 'data-tm-auto-picking';
+  css.textContent = '[' + ATTR + ']{display:none!important}[' + BUSY + ']{opacity:0!important}';
   (document.head || document.documentElement).appendChild(css);
 
   function text(el) { return (el.textContent || '').replace(/\s+/g, ' ').trim(); }
+
+  function texts(el) {
+    var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), n, out = [];
+    while ((n = w.nextNode())) if (n.nodeValue.trim()) out.push(n);
+    return out;
+  }
+
+  // Names seen on Unlimited cards, so a reload does not have to open the picker
+  // to know that the chosen model is fine. Kept for 12 hours.
+  var STORE = 'tm-unlimited-models', unlimitedCards = [], picking = false, names = {};
+  try { names = JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) {}
+  function known(name) { return names[name] > Date.now() - 12 * 3600 * 1000; }
+  function remember(name) {
+    names[name] = Date.now();
+    try { localStorage.setItem(STORE, JSON.stringify(names)); } catch (e) {}
+  }
+  function learn(tagged, others) {
+    function each(cards, fn) {
+      cards.forEach(function (c) {
+        texts(c).forEach(function (n) {
+          var t = n.nodeValue.trim();
+          if (t.length <= 40) fn(t);
+        });
+      });
+    }
+    var changed = false;
+    each(tagged, function (t) { if (!known(t)) changed = true, names[t] = Date.now(); });
+    each(others, function (t) { if (names[t]) changed = true, delete names[t]; });
+    if (changed) try { localStorage.setItem(STORE, JSON.stringify(names)); } catch (e) {}
+  }
 
   function hasTag(el) {
     var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), n;
@@ -65,6 +98,8 @@
     });
     var keep = cards.filter(hasTag);
     var hide = cards.filter(function (c) { return keep.indexOf(c) < 0; });
+    learn(keep, hide);
+    unlimitedCards = unlimitedCards.concat(keep);
     // With no tagged card yet, hide cards only: hiding their list could stop
     // the page from loading the rest.
     if (!keep.length) return hide;
@@ -98,9 +133,11 @@
 
   function run() {
     var hide = [];
+    unlimitedCards = [];
     try {
       [].forEach.call(document.querySelectorAll('input[placeholder*="Search models" i]'), function (input) {
         var panel = findPanel(input);
+        if (panel && picking) panel.el.setAttribute(BUSY, '');
         if (panel && !otherTypeActive(panel.tabs)) hide = hide.concat(collect(input, panel.el));
       });
     } catch (e) { hide = []; }
@@ -117,4 +154,101 @@
     attributeFilter: ['aria-selected', 'data-state', 'aria-pressed', 'aria-current', 'data-selected']
   });
   run();
+
+  // ── Select the first Unlimited model when a paid one is chosen ──
+  function searchBox() { return document.querySelector('input[placeholder*="Search models" i]'); }
+
+  // The sidebar button reads "Model" with the chosen model's name under it.
+  function current() {
+    var found = document.evaluate("//*[normalize-space(text())='Model']", document, null, 7, null);
+    for (var i = 0; i < found.snapshotLength; i++) {
+      var label = found.snapshotItem(i);
+      if (!label.getClientRects().length) continue;
+      for (var el = label, d = 0; el && el !== document.body && d < 5; el = el.parentElement, d++) {
+        var t = texts(el);
+        if (t.length < 2) continue;
+        if (t.length > 3 || t[0].nodeValue.trim() !== 'Model') break;
+        return { label: label, name: t[1].nodeValue.trim() };
+      }
+    }
+    return null;
+  }
+
+  // full: also send the pointer events some menus open on.
+  function press(el, full) {
+    (full ? ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'] : ['click']).forEach(function (type) {
+      var E = type.indexOf('pointer') === 0 ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new E(type, { bubbles: true, cancelable: true, composed: true, button: 0, view: window }));
+    });
+  }
+
+  function until(fn, ms) {
+    return new Promise(function (done) {
+      var end = Date.now() + ms;
+      (function look() {
+        var v = fn();
+        if (v || Date.now() > end) return done(v);
+        setTimeout(look, 50);
+      })();
+    });
+  }
+
+  function chosen(old) {
+    var c = current();
+    return c && c.name !== old ? c.name : '';
+  }
+
+  async function pick(old) {
+    for (var full = 0; full < 2 && !searchBox(); full++) {
+      var c = current();
+      if (!c) return false;
+      press(c.label, full);
+      await until(searchBox, 1500);
+    }
+    var ok = await until(function () { return unlimitedCards.length || known(old); }, 5000);
+    if (!ok) return false;
+    if (known(old)) return true;
+    var card = unlimitedCards[0], targets = [texts(card)[0].parentElement];
+    [].forEach.call(card.querySelectorAll('button,[role="button"],[role="option"],[role="radio"],input'), function (b) {
+      if (text(b) || !b.querySelector('svg,img')) targets.push(b); // never the heart
+    });
+    for (var i = 0; i < targets.length; i++) {
+      if (!targets[i].isConnected) break;
+      press(targets[i], i > 0);
+      var name = await until(function () { return chosen(old); }, 1200);
+      if (name) { remember(name); return true; }
+    }
+    return false;
+  }
+
+  async function closePicker() {
+    if (!(await until(function () { return !searchBox(); }, 400)) && current()) press(current().label);
+    if (!(await until(function () { return !searchBox(); }, 400)) && searchBox()) {
+      searchBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await until(function () { return !searchBox(); }, 400);
+    }
+  }
+
+  var fails = {}, last = '', since = 0;
+  async function check() {
+    // An open picker belongs to the user; paid models are not listed in it.
+    if (picking || document.hidden || searchBox()) return;
+    var c = current();
+    if (!c || known(c.name)) { last = ''; return; }
+    // Let the page settle first: it restores the last used model after load.
+    if (c.name !== last) { last = c.name; since = Date.now(); return; }
+    var key = location.pathname + '|' + c.name;
+    if (Date.now() - since < 700 || fails[key] >= 3) return;
+    picking = true;
+    var focus = document.activeElement;
+    try {
+      fails[key] = (await pick(c.name)) ? 0 : (fails[key] || 0) + 1;
+      await closePicker();
+    } catch (e) { fails[key] = (fails[key] || 0) + 1; }
+    picking = false;
+    last = '';
+    [].forEach.call(document.querySelectorAll('[' + BUSY + ']'), function (el) { el.removeAttribute(BUSY); });
+    if (focus && focus !== document.body && focus.isConnected && focus.focus) focus.focus();
+  }
+  setInterval(check, 350);
 })();
