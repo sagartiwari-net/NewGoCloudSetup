@@ -815,7 +815,7 @@ func chooseWorkspace(wsPageURL string, payload map[string]any, preferKind string
 	doJSON(http.MethodGet, wsPageURL, nil, "", "", "https://auth.openai.com/", "")
 
 	// POST workspace selection to authorize/continue endpoint.
-	wsBody, _ := json.Marshal(map[string]string{"workspace_id": pick.ID})
+	wsBody, _ := json.Marshal(map[string]string{"account_id": pick.ID})
 	wsSentinel := ""
 	if getSentinel != nil {
 		wsSentinel, _ = getSentinel("authorize_continue")
