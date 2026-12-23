@@ -89,7 +89,10 @@ func (Recipe) Check(ctx context.Context, cookies []automation.Cookie) (bool, []a
 	if !hasSessionToken(updated) {
 		return false, nil, nil
 	}
-	if ok, _ := probePortalSession(ctx, updated); !ok {
+	if ok, reason := probePortalSession(ctx, updated); !ok {
+		if reason == reasonTokenRevoked {
+			log.Printf("[chatgpt] the session page looks fine but ChatGPT revoked its token; logging in again")
+		}
 		return false, nil, nil
 	}
 	if wantsPaidWorkspace(ctx, updated) {
@@ -491,6 +494,9 @@ func probePortalSession(ctx context.Context, cookies []automation.Cookie) (bool,
 			if got != "" && got != want {
 				return false, "email_mismatch"
 			}
+		}
+		if tokenRevoked(ctx, client, agent, cookieHeader(store), body) {
+			return false, reasonTokenRevoked
 		}
 		return true, "ok"
 	}

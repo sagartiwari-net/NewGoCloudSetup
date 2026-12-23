@@ -137,6 +137,9 @@ func probeChatGPTSessionOnce(cfg Config, acc ToolAccount) (bool, string) {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 
 	if chatGPTSessionBodyOK(text) {
+		if accessTokenRevoked(ctx, body, cookie, ua) {
+			return false, "logged_out_token_revoked"
+		}
 		return true, "ok"
 	}
 	if looksLikeUpstreamChallenge(text) || (resp.StatusCode >= 400 && !strings.Contains(ct, "json") && strings.Contains(strings.ToLower(text), "<html")) {
