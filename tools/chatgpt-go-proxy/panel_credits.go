@@ -22,7 +22,8 @@ type panelCreditState struct {
 	blocked   bool
 }
 
-func panelCreditStateFor(username string) (panelCreditState, error) {
+// websiteID comes from the customer session. The same username can exist on several resellers.
+func panelCreditStateFor(username string, websiteID int) (panelCreditState, error) {
 	state := panelCreditState{resetDays: 1, limit: 100}
 	cfg := loadConfig()
 	db, err := openPanelDB(cfg)
@@ -30,7 +31,10 @@ func panelCreditStateFor(username string) (panelCreditState, error) {
 		return state, err
 	}
 	var rawDefaults string
-	state.websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	state.websiteID = websiteID
+	if state.websiteID <= 0 {
+		state.websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	}
 	if state.websiteID <= 0 {
 		return state, fmt.Errorf("website not found")
 	}
@@ -104,8 +108,8 @@ func creditExpirePassed(raw string) bool {
 	return today.After(day)
 }
 
-func panelCreditsAllow(username string) bool {
-	state, err := panelCreditStateFor(username)
+func panelCreditsAllow(username string, websiteID int) bool {
+	state, err := panelCreditStateFor(username, websiteID)
 	if err != nil {
 		log.Printf("[CREDIT] check failed user=%s: %v", username, err)
 		return true
@@ -119,8 +123,8 @@ func panelCreditsAllow(username string) bool {
 	return state.used < state.limit
 }
 
-func panelCreditsCharge(username, path string) {
-	state, err := panelCreditStateFor(username)
+func panelCreditsCharge(username, path string, websiteID int) {
+	state, err := panelCreditStateFor(username, websiteID)
 	if err != nil || state.websiteID == 0 {
 		log.Printf("[CREDIT] charge skipped user=%s: %v", username, err)
 		return
@@ -166,7 +170,7 @@ func rejectIfChatCreditSpent(w http.ResponseWriter, r *http.Request, cfg Config,
 	if !usesPanelAccountMode(cfg) || !isBillableChat(r, path) || strings.TrimSpace(username) == "" || username == "guest_passthrough" {
 		return false
 	}
-	if panelCreditsAllow(username) {
+	if panelCreditsAllow(username, panelSessionWebsite(r)) {
 		return false
 	}
 	log.Printf("[CREDIT] blocked user=%s path=%s", username, path)

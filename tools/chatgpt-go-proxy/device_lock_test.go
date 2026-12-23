@@ -85,17 +85,17 @@ func TestDirectVisitStillDeniedWithoutSession(t *testing.T) {
 }
 
 func TestPanelCreditDefaultAndCustom(t *testing.T) {
-	state, err := panelCreditStateFor("credit-probe-user")
+	state, err := panelCreditStateFor("credit-probe-user", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.limit != 100 {
 		t.Fatalf("default credits = %d", state.limit)
 	}
-	if !panelCreditsAllow("credit-probe-user") {
+	if !panelCreditsAllow("credit-probe-user", 0) {
 		t.Fatal("unused user was blocked")
 	}
-	panelCreditsCharge("credit-probe-user", "/backend-api/f/conversation")
+	panelCreditsCharge("credit-probe-user", "/backend-api/f/conversation", 0)
 	db, err := openPanelDB(loadConfig())
 	if err != nil {
 		t.Fatal(err)

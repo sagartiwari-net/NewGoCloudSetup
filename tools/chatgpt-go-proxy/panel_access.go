@@ -180,6 +180,22 @@ func panelLiveSessionExists(sessionToken string) bool {
 	return n > 0
 }
 
+// panelSessionWebsite is the website this browser session was opened on.
+func panelSessionWebsite(r *http.Request) int {
+	cookie, err := r.Cookie("ct_session")
+	if err != nil || cookie.Value == "" {
+		return 0
+	}
+	raw, ok := panelSess.Load(cookie.Value)
+	if !ok {
+		return 0
+	}
+	sess := raw.(*panelGateSession)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.websiteID
+}
+
 func dropPanelSessionsFor(username string, websiteID int) {
 	panelSess.Range(func(key, value any) bool {
 		sess := value.(*panelGateSession)
@@ -474,6 +490,10 @@ func panelSwitchAccount(cfg Config, sessionToken string, currentID int, currentN
 		_ = db.QueryRow(`SELECT website_id FROM live_sessions WHERE session_token=?`, sessionToken).Scan(&wid)
 	}
 	go confirmPanelLogout(cfg, currentID)
+	if wid <= 0 {
+		// Never fall back to the main website here: its accounts belong to another owner.
+		return ToolAccount{}, fmt.Errorf("session website not found")
+	}
 	cands, err := listActivePanelAccounts(cfg, wid, currentID)
 	if err != nil {
 		return ToolAccount{}, err

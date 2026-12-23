@@ -1237,7 +1237,10 @@ func panelAssignedShowLimit(r *http.Request, cfg Config, username string) bool {
 		return false
 	}
 	var websiteID, accountID int
-	websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	websiteID = panelSessionWebsite(r)
+	if websiteID == 0 {
+		websiteID = panelWebsiteIDForUser(db, cfg.PublicHost, username)
+	}
 	if websiteID == 0 {
 		return false
 	}
@@ -1300,7 +1303,7 @@ func userLimitsAPIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Local / cookie.txt mode: no MySQL — never touch nil db (was panicking and breaking UI).
 	if usesPanelAccountMode(cfg) {
-		state, err := panelCreditStateFor(currentUser)
+		state, err := panelCreditStateFor(currentUser, panelSessionWebsite(r))
 		if err != nil {
 			state.limit = 0
 		}
@@ -3781,10 +3784,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if serveConversation(w, conversationKey(r), 20*time.Second) {
+	if serveConversation(w, conversationKey(r, activeAcc.ID), 20*time.Second) {
 		return
 	}
-	cacheKey, leader, flightDone := joinConversation(r)
+	cacheKey, leader, flightDone := joinConversation(r, activeAcc.ID)
 	if !leader {
 		<-flightDone
 		if serveConversation(w, cacheKey, 2*time.Minute) {
@@ -3833,7 +3836,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		activeAcc = nextAcc
 	}
 	if usesPanelAccountMode(cfg) && isBillableChat(r, path) && upstreamResp.StatusCode >= 200 && upstreamResp.StatusCode < 300 {
-		panelCreditsCharge(currentUser, path)
+		panelCreditsCharge(currentUser, path, panelSessionWebsite(r))
 	}
 
 	// ── HTML account failover: try next DB accounts when upstream returns logout page ──
@@ -4027,11 +4030,11 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			bodyBytes = rewriteBodyWithWildcards(bodyBytes, publicScheme, publicHost, cfg)
 			if upstreamResp.StatusCode == http.StatusTooManyRequests {
-				if serveConversation(w, conversationKey(r), 2*time.Minute) {
+				if serveConversation(w, conversationKey(r, activeAcc.ID), 2*time.Minute) {
 					return
 				}
 			}
-			storeConversation(r, upstreamResp.StatusCode, bodyBytes)
+			storeConversation(r, activeAcc.ID, upstreamResp.StatusCode, bodyBytes)
 			if isRSC {
 				w.Header().Set("Content-Type", "text/x-component")
 			}

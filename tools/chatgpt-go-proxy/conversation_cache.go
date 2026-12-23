@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,9 @@ var (
 	conversationBusy  = map[string]*conversationFlight{}
 )
 
-func conversationKey(r *http.Request) string {
-	if r.Method != http.MethodGet {
+// conversationKey includes the ChatGPT account: every reseller shares this process and the same URLs.
+func conversationKey(r *http.Request, accountID int) string {
+	if r.Method != http.MethodGet || accountID <= 0 {
 		return ""
 	}
 	path := r.URL.Path
@@ -34,7 +36,7 @@ func conversationKey(r *http.Request) string {
 		if strings.Contains(path, "/stream_status") || strings.Contains(path, "/textdocs") {
 			return ""
 		}
-		return path + "?" + r.URL.RawQuery
+		return strconv.Itoa(accountID) + "|" + path + "?" + r.URL.RawQuery
 	}
 	return ""
 }
@@ -56,8 +58,8 @@ func serveConversation(w http.ResponseWriter, key string, maxAge time.Duration) 
 	return true
 }
 
-func joinConversation(r *http.Request) (key string, leader bool, done <-chan struct{}) {
-	key = conversationKey(r)
+func joinConversation(r *http.Request, accountID int) (key string, leader bool, done <-chan struct{}) {
+	key = conversationKey(r, accountID)
 	if key == "" {
 		return "", true, nil
 	}
@@ -100,8 +102,8 @@ func finishConversation(key string) {
 	}
 }
 
-func storeConversation(r *http.Request, status int, body []byte) {
-	key := conversationKey(r)
+func storeConversation(r *http.Request, accountID, status int, body []byte) {
+	key := conversationKey(r, accountID)
 	if key == "" || status != http.StatusOK || len(body) == 0 || len(body) > 2*1024*1024 {
 		return
 	}
