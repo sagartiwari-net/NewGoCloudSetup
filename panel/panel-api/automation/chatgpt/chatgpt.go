@@ -271,9 +271,13 @@ func (Recipe) Login(ctx context.Context, email, password string) ([]automation.C
 	}
 
 	// 5c. Workspace chooser: OpenAI shows this when the account belongs to multiple orgs.
-	// Pick "personal" workspace, or the first one.
+	// Pick "personal" workspace, or the first one. If selection fails, follow continue_url
+	// directly and let OpenAI auto-select via redirect.
 	if pwRes.Page.Type == "workspace" {
 		wsURL, wsErr := chooseWorkspace(pwRes.ContinueURL, pwRes.Page.Payload, "", doJSON, getSentinel)
+		if wsErr != nil {
+			log.Printf("[chatgpt] workspace selection failed, following continue_url directly: %v", wsErr)
+		}
 		if wsErr == nil && wsURL != "" {
 			pwRes.ContinueURL = wsURL
 		}
@@ -761,14 +765,16 @@ func answerMFA(ctx context.Context, secret, continueURL string, payload map[stri
 	}
 
 	// If OpenAI shows a workspace chooser after MFA, delegate to chooseWorkspace.
+	// If workspace selection fails, fall through — follow continue_url directly
+	// and let OpenAI auto-select the default workspace via redirect.
 	if res.Page.Type == "workspace" {
 		payloadRaw := make(map[string]any)
 		json.Unmarshal(rb, &struct{ Page *struct{ Payload *map[string]any `json:"payload"` } `json:"page"` }{&struct{ Payload *map[string]any `json:"payload"` }{&payloadRaw}})
 		wsURL, wsErr := chooseWorkspace(res.ContinueURL, payloadRaw, "", doJSON, getSentinel)
 		if wsErr != nil {
-			return "", wsErr
+			log.Printf("[chatgpt] workspace selection failed, following continue_url directly: %v", wsErr)
 		}
-		if wsURL != "" {
+		if wsErr == nil && wsURL != "" {
 			return wsURL, nil
 		}
 	}
