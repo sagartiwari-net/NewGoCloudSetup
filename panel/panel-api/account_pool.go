@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -710,7 +711,10 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 	defer lock.Unlock()
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	if failedID > 0 {
+	relogin, late := false, false
+	if failedID > 0 && failStatus == poolLoggedOut {
+		relogin, late = s.releaseLoggedOutPool(websiteID, failedID, failReason)
+	} else if failedID > 0 {
 		if failStatus == "" {
 			failStatus = "disabled"
 		}
@@ -728,6 +732,9 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(cookie)>0
 		ORDER BY id ASC LIMIT 1`, websiteID).
 		Scan(&cur.ID, &cur.WebsiteID, &cur.ToolName, &cur.Email, &cur.Cookie, &cur.Proxy, &cur.Status)
+	if err == nil && late {
+		return cur, nil, nil
+	}
 	if err == nil && cur.ID != failedID {
 		if failedID > 0 {
 			s.recordPoolSemrushLogout(websiteID, failedID, cur.Email, failReason, "", "")
@@ -740,11 +747,12 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='cooldown' AND cooldown_until <> '' AND cooldown_until <= ?`,
 		websiteID, now)
 
-	// Load candidate standby accounts in order.
+	// Load candidate standby accounts: those with a ready cookie first, so a
+	// captcha on somebody else's login does not hold them back.
 	rows, err := s.db.Query(`SELECT id, email, password, proxy, cookie, COALESCE(cookie_updated_at,'')
 		FROM account_pool
 		WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='standby'
-		ORDER BY id ASC`, websiteID)
+		ORDER BY CASE WHEN LENGTH(COALESCE(cookie,''))>0 THEN 0 ELSE 1 END, id ASC`, websiteID)
 	if err != nil {
 		return poolActiveAccount{}, nil, err
 	}
@@ -764,6 +772,9 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		}
 	}
 	rows.Close()
+	if relogin {
+		sort.SliceStable(cands, func(i, j int) bool { return cands[i].id == failedID && cands[j].id != failedID })
+	}
 
 	var attempts []string
 	for _, c := range cands {
@@ -786,6 +797,10 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 					// The account keeps waiting; show why on the page.
 					_, _ = s.db.Exec(`UPDATE account_pool SET last_error=? WHERE id=?`, res.Message, c.id)
 					go s.notifyPoolStatus(websiteID, "captcha_ip", c.email, "", res.Message)
+					if relogin && c.id == failedID {
+						attempts = append(attempts, c.email+" -> standby (captcha)")
+						continue // another account may have a ready cookie
+					}
 					return poolActiveAccount{}, attempts, fmt.Errorf("semrush recaptcha triggered on all available IPs (%s) — remaining standby accounts kept safe", res.Message)
 				}
 				coolUntil := ""
@@ -818,6 +833,8 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		evType := "failover"
 		if failedID == 0 {
 			evType = "activate"
+		} else if failedID == c.id {
+			evType = "relogin"
 		} else if failStatus == "standby" {
 			evType = "manual_switch"
 		}
@@ -1105,8 +1122,8 @@ func (s *server) internalPoolFailover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "website_id or host required")
 		return
 	}
-	if body.MarkStatus == "" {
-		body.MarkStatus = "disabled"
+	if body.MarkStatus == "" || body.MarkStatus == "disabled" {
+		body.MarkStatus = poolLoggedOut // the tool only sees that the session ended
 	}
 	acc, attempts, err := s.activateNextSemrushPool(wid, body.FailedAccountID, body.MarkStatus, body.Reason)
 	if err != nil {

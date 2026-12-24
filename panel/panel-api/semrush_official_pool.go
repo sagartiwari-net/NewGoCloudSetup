@@ -1135,7 +1135,7 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 	case body.SourceType == "account_pool" || body.SlotID < 0:
 		apID := -body.SlotID
 		if apID > 0 && !soft {
-			markStatus := "disabled"
+			markStatus := poolLoggedOut
 			if hourly {
 				markStatus = "cooldown"
 			}

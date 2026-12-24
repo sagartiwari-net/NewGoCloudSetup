@@ -196,32 +196,36 @@ func (s *server) recoverAccountPoolHourlyCooldown() {
 	}
 	rows.Close()
 	now := time.Now().UTC().Format(time.RFC3339)
+	// Nothing else would put a waiting account to work when the website has no
+	// active one.
+	wake := func(wid int) {
+		var active int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>0`, wid).Scan(&active)
+		if wid > 0 && active == 0 {
+			resetPoolRetry(wid)
+			go s.retryAccountPool(wid)
+		}
+	}
 	for _, it := range list {
+		var wid int
+		_ = s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=?`, it.id).Scan(&wid)
 		ok, still, reason := probeSemrushHourlyCookie(it.cookie, it.proxy)
 		if ok {
 			_, _ = s.db.Exec(`UPDATE account_pool SET status='standby', last_error='', cooldown_until='', failed_at='' WHERE id=?`, it.id)
 			log.Printf("[semrush-hourly] account_pool #%d (%s) recovered -> standby", it.id, it.email)
-			// Nothing else would put it back to work when the website has no active account.
-			var wid int
-			var active int
-			_ = s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=?`, it.id).Scan(&wid)
-			_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>0`, wid).Scan(&active)
-			if wid > 0 && active == 0 {
-				resetPoolRetry(wid)
-				go s.retryAccountPool(wid)
-			}
+			wake(wid)
 			continue
 		}
 		if still {
 			continue
 		}
 		if reason == "logged_out" || reason == "redirect_login" {
-			_, _ = s.db.Exec(`UPDATE account_pool SET status='disabled', last_error=?, cooldown_until='', failed_at=? WHERE id=?`,
-				"Cookie expired during hourly cooldown", now, it.id)
-			log.Printf("[semrush-hourly] account_pool #%d (%s) cooldown → disabled (%s)", it.id, it.email, reason)
-			var wid int
-			_ = s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=?`, it.id).Scan(&wid)
+			// The session ended while it waited: log in again with the password.
+			_, _ = s.db.Exec(`UPDATE account_pool SET status='standby', cookie='', cookie_updated_at='', last_error=?, cooldown_until='', failed_at=? WHERE id=?`,
+				"Session ended during the hourly limit, waiting for a new login", now, it.id)
+			log.Printf("[semrush-hourly] account_pool #%d (%s) cooldown → standby without cookie (%s)", it.id, it.email, reason)
 			s.recordPoolSemrushLogout(wid, it.id, "(none)", "cooldown_probe:"+reason, "", "")
+			wake(wid)
 		}
 	}
 }
