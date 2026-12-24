@@ -304,6 +304,15 @@ func (s *server) accountPoolOptions(w http.ResponseWriter, r *http.Request) {
 			websites = append(websites, map[string]any{"id": id, "name": name, "domain": domain, "tool_name": tName})
 		}
 	}
+	rows.Close()
+	for _, site := range websites {
+		list, perr := s.poolProxiesFor(op, site["id"].(int))
+		if perr != nil {
+			writeErr(w, 500, perr.Error())
+			return
+		}
+		site["proxies"] = poolProxyChoices(list)
+	}
 	resellers := []map[string]any{}
 	if op.Role == "master" {
 		if rrows, rerr := s.db.Query(`SELECT id, username FROM operators WHERE role <> 'master' ORDER BY username ASC`); rerr == nil {
@@ -419,6 +428,22 @@ func (s *server) listAccountPool(w http.ResponseWriter, r *http.Request) {
 			"cooldown_until": coolUntil, "notes": notes, "created_at": createdAt, "failed_at": failedAt,
 		})
 	}
+	rows.Close()
+	// Name the proxy of each row; its address and login stay on the server.
+	bySite := map[int][]poolProxy{}
+	for _, item := range items {
+		wid := item["website_id"].(int)
+		list, seen := bySite[wid]
+		if !seen {
+			if list, err = s.poolProxiesFor(op, wid); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+			bySite[wid] = list
+		}
+		item["proxy_id"], item["proxy_label"] = describePoolProxy(list, item["proxy"].(string))
+		delete(item, "proxy")
+	}
 	writeJSON(w, 200, map[string]any{
 		"items":     items,
 		"counts":    counts,
@@ -440,6 +465,7 @@ func (s *server) saveAccountPool(w http.ResponseWriter, r *http.Request) {
 		Email     string `json:"email"`
 		Password  string `json:"password"`
 		Proxy     string `json:"proxy"`
+		ProxyID   *int   `json:"proxy_id"`
 		Status    string `json:"status"`
 		Notes     string `json:"notes"`
 	}
@@ -461,6 +487,16 @@ func (s *server) saveAccountPool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Website not allowed")
 		return
 	}
+	if strings.TrimSpace(body.Proxy) != "" {
+		writeErr(w, 400, "Choose a proxy from the list. Refresh the page if you do not see it")
+		return
+	}
+	proxyEndpoint := ""
+	if body.ProxyID != nil {
+		if proxyEndpoint, ok = s.poolProxyEndpoint(w, op, body.WebsiteID, *body.ProxyID); !ok {
+			return
+		}
+	}
 	if body.Status == "" {
 		body.Status = "standby"
 	}
@@ -469,7 +505,7 @@ func (s *server) saveAccountPool(w http.ResponseWriter, r *http.Request) {
 		res, err := s.db.Exec(`INSERT INTO account_pool
 			(website_id, operator_id, tool_name, email, password, proxy, status, cookie, last_error, notes, created_at)
 			VALUES (?,?,?,?,?,?,?,'','',?,?)`,
-			body.WebsiteID, op.ID, body.ToolName, body.Email, body.Password, strings.TrimSpace(body.Proxy),
+			body.WebsiteID, op.ID, body.ToolName, body.Email, body.Password, proxyEndpoint,
 			body.Status, strings.TrimSpace(body.Notes), now)
 		if err != nil {
 			writeErr(w, 500, err.Error())
@@ -483,8 +519,8 @@ func (s *server) saveAccountPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	where, args := s.poolScopeWhere(op, "")
-	qArgs := append([]any{body.WebsiteID, body.ToolName, body.Email, body.Password, strings.TrimSpace(body.Proxy), body.Status, strings.TrimSpace(body.Notes), body.ID}, args...)
-	res, err := s.db.Exec(`UPDATE account_pool SET website_id=?, tool_name=?, email=?, password=?, proxy=?, status=?, notes=? WHERE id=? AND `+where, qArgs...)
+	qArgs := append([]any{body.WebsiteID, body.ToolName, body.Email, body.Password, body.ProxyID != nil, proxyEndpoint, body.Status, strings.TrimSpace(body.Notes), body.ID}, args...)
+	res, err := s.db.Exec(`UPDATE account_pool SET website_id=?, tool_name=?, email=?, password=?, proxy=CASE WHEN ? THEN ? ELSE proxy END, status=?, notes=? WHERE id=? AND `+where, qArgs...)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -506,6 +542,7 @@ func (s *server) bulkAddAccountPool(w http.ResponseWriter, r *http.Request) {
 		WebsiteID int    `json:"website_id"`
 		ToolName  string `json:"tool_name"`
 		Proxy     string `json:"proxy"`
+		ProxyID   int    `json:"proxy_id"`
 		Lines     string `json:"lines"`
 	}
 	if err := readBody(r, &body); err != nil {
@@ -523,6 +560,14 @@ func (s *server) bulkAddAccountPool(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.canAccessPoolWebsite(op, body.WebsiteID) {
 		writeErr(w, 403, "Website not allowed")
+		return
+	}
+	if strings.TrimSpace(body.Proxy) != "" {
+		writeErr(w, 400, "Choose a proxy from the list. Refresh the page if you do not see it")
+		return
+	}
+	proxyEndpoint, ok := s.poolProxyEndpoint(w, op, body.WebsiteID, body.ProxyID)
+	if !ok {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -548,7 +593,7 @@ func (s *server) bulkAddAccountPool(w http.ResponseWriter, r *http.Request) {
 		_, err := s.db.Exec(`INSERT INTO account_pool
 			(website_id, operator_id, tool_name, email, password, proxy, status, cookie, last_error, notes, created_at)
 			VALUES (?,?,?,?,?,?,'standby','','','',?)`,
-			body.WebsiteID, op.ID, body.ToolName, email, password, strings.TrimSpace(body.Proxy), now)
+			body.WebsiteID, op.ID, body.ToolName, email, password, proxyEndpoint, now)
 		if err == nil {
 			added++
 		} else {
@@ -605,7 +650,7 @@ func (s *server) testAccountPool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "HTTP auto-login test is currently supported for semrush only")
 		return
 	}
-	res, _, loginErr := s.semrushLoginWithRotation(wid, email, password, proxy)
+	res, usedProxy, loginErr := s.semrushLoginWithRotation(wid, email, password, proxy)
 	now := time.Now().UTC().Format(time.RFC3339)
 	if loginErr != nil {
 		coolUntil := ""
@@ -626,11 +671,15 @@ func (s *server) testAccountPool(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.db.Exec(`UPDATE account_pool SET cookie=?, cookie_updated_at=?, last_error='', cooldown_until='',
 		status=CASE WHEN status='active' THEN 'active' ELSE 'standby' END WHERE id=?`,
 		res.Cookie, now, id)
+	// The login tries the other saved proxies when the chosen one fails. Say so:
+	// the tool itself keeps using the chosen one.
+	chosen := normalizeProxyURL("", proxy)
 	writeJSON(w, 200, map[string]any{
-		"ok":         true,
-		"status":     "standby",
-		"user_id":    res.UserID,
-		"cookie_len": len(res.Cookie),
+		"ok":           true,
+		"proxy_failed": chosen != "" && usedProxy != chosen,
+		"status":       "standby",
+		"user_id":      res.UserID,
+		"cookie_len":   len(res.Cookie),
 	})
 }
 

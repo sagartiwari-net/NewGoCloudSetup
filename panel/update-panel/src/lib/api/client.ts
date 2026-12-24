@@ -1341,7 +1341,9 @@ export type AccountPoolItem = {
   tool_name: string
   email: string
   password: string
-  proxy: string
+  /** 0 = no proxy, -1 = a proxy that is not in this website's list */
+  proxy_id: number
+  proxy_label: string
   status: string
   has_cookie: boolean
   cookie_updated_at: string
@@ -1360,8 +1362,16 @@ export type AccountPoolListResp = {
   total: number
 }
 
+export type PoolProxyChoice = { id: number; label: string }
+
 export type AccountPoolOptionsResp = {
-  websites: { id: number; name: string; domain: string; tool_name: string }[]
+  websites: {
+    id: number
+    name: string
+    domain: string
+    tool_name: string
+    proxies: PoolProxyChoice[]
+  }[]
   resellers: { id: number; username: string }[]
   is_master: boolean
 }
@@ -1433,7 +1443,7 @@ export function saveAccountPool(body: {
   tool_name?: string
   email: string
   password: string
-  proxy?: string
+  proxy_id?: number
   notes?: string
 }) {
   return api<{ id: number; ok: boolean }>("/api/account-pool", {
@@ -1445,12 +1455,19 @@ export function saveAccountPool(body: {
 export function bulkAddAccountPool(body: {
   website_id: number
   tool_name?: string
-  proxy?: string
+  proxy_id?: number
   lines: string
 }) {
   return api<{ added: number; skipped: number }>("/api/account-pool/bulk", {
     method: "POST",
     body: JSON.stringify(body),
+  })
+}
+
+export function setAccountPoolProxy(id: number, proxyId: number) {
+  return api<{ ok: boolean }>(`/api/account-pool/${id}/proxy`, {
+    method: "POST",
+    body: JSON.stringify({ proxy_id: proxyId }),
   })
 }
 
@@ -1464,6 +1481,7 @@ export function testAccountPool(id: number) {
     status: string
     user_id?: number
     cookie_len?: number
+    proxy_failed?: boolean
     message_code?: string
     message?: string
   }>(`/api/account-pool/${id}/test`, { method: "POST" })

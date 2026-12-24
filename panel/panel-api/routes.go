@@ -1200,7 +1200,14 @@ func (s *server) saveProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "You cannot manage this item")
 		return
 	} else {
-		_, _ = s.db.Exec(`UPDATE proxies SET name=?, proxy_type=?, endpoint=?, status=? WHERE id=?`, body.Name, body.Type, endpoint, body.Status, body.ID)
+		var proxyOwner int
+		var oldType, oldEndpoint string
+		_ = s.db.QueryRow(`SELECT operator_id, proxy_type, endpoint FROM proxies WHERE id=?`, body.ID).Scan(&proxyOwner, &oldType, &oldEndpoint)
+		if _, err := s.db.Exec(`UPDATE proxies SET name=?, proxy_type=?, endpoint=?, status=? WHERE id=?`, body.Name, body.Type, endpoint, body.Status, body.ID); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		s.movePoolProxy(proxyOwner, normalizeProxyURL(oldType, oldEndpoint), endpoint)
 	}
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }

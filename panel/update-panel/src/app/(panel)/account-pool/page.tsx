@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   bulkAddAccountPool,
@@ -7,12 +8,20 @@ import {
   getAccountPoolOptions,
   listAccountPool,
   saveAccountPool,
+  setAccountPoolProxy,
   switchAccountPool,
   testAccountPool,
   type AccountPoolItem,
+  type PoolProxyChoice,
 } from "@/lib/api/client";
 
-type PoolWebsite = { id: number; name: string; domain: string; tool_name: string };
+type PoolWebsite = {
+  id: number;
+  name: string;
+  domain: string;
+  tool_name: string;
+  proxies: PoolProxyChoice[];
+};
 type ResellerOpt = { id: number; username: string };
 
 const STATUS_BADGE: Record<string, string> = {
@@ -139,7 +148,8 @@ export default function AccountPoolPage() {
   const [websiteId, setWebsiteId] = useState<string>("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [proxy, setProxy] = useState("");
+  const [proxyId, setProxyId] = useState(0);
+  const [proxyBusyId, setProxyBusyId] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkLines, setBulkLines] = useState("");
@@ -189,6 +199,29 @@ export default function AccountPoolPage() {
     load();
   }, [load]);
 
+  const rowProxies = (row: AccountPoolItem) =>
+    websites.find((w) => w.id === row.website_id)?.proxies ?? [];
+  const formProxies = websites.find((w) => String(w.id) === websiteId)?.proxies ?? [];
+
+  // Proxies differ per website, so a new website starts without one.
+  const chooseWebsite = (val: string) => {
+    if (val !== websiteId) setProxyId(0);
+    setWebsiteId(val);
+  };
+
+  const handleProxyChange = async (row: AccountPoolItem, next: number) => {
+    setProxyBusyId(row.id);
+    try {
+      await setAccountPoolProxy(row.id, next);
+      showToast(next ? "Proxy saved. Press Test Login to check it" : "Proxy removed");
+      await load();
+    } catch (err: any) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      setProxyBusyId(null);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   const copyText = async (val: string, label: string) => {
@@ -212,7 +245,7 @@ export default function AccountPoolPage() {
         website_id: wid,
         email: email.trim(),
         password,
-        proxy: proxy.trim(),
+        proxy_id: proxyId,
         notes: notes.trim(),
       });
       setEmail("");
@@ -235,7 +268,7 @@ export default function AccountPoolPage() {
     try {
       const res = await bulkAddAccountPool({
         website_id: wid,
-        proxy: proxy.trim(),
+        proxy_id: proxyId,
         lines: bulkLines,
       });
       setBulkLines("");
@@ -250,7 +283,9 @@ export default function AccountPoolPage() {
     setBusyId(id);
     try {
       const res = await testAccountPool(id);
-      if (res.ok) {
+      if (res.ok && res.proxy_failed) {
+        showToast("Login OK, but not through the chosen proxy: it did not work. Choose another one");
+      } else if (res.ok) {
         showToast(`Login OK! user_id=${res.user_id}, cookie=${res.cookie_len}B`);
       } else {
         showToast(`Failed (${res.status}): ${res.message_code || res.message}`);
@@ -356,17 +391,34 @@ export default function AccountPoolPage() {
             <SearchableWebsitePicker
               websites={websites}
               value={websiteId}
-              onChange={setWebsiteId}
+              onChange={chooseWebsite}
               placeholder="Select Auto-Pool Website..."
             />
           </div>
 
-          <input
-            value={proxy}
-            onChange={(e) => setProxy(e.target.value)}
-            placeholder="Proxy (optional)"
-            className="rounded border border-border bg-background px-2.5 py-1.5 text-sm md:col-span-3"
-          />
+          <div className="md:col-span-3">
+            <select
+              aria-label="Proxy"
+              value={String(proxyId)}
+              onChange={(e) => setProxyId(Number(e.target.value))}
+              className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-sm"
+            >
+              <option value="0">No proxy</option>
+              {formProxies.map((p) => (
+                <option key={p.id} value={String(p.id)}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            {websiteId && formProxies.length === 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                This website has no active proxy yet.{" "}
+                <Link href="/proxies" className="underline">
+                  Add one in Proxy Manager
+                </Link>
+              </p>
+            )}
+          </div>
 
           {bulkMode ? (
             <textarea
@@ -504,6 +556,7 @@ export default function AccountPoolPage() {
               <th className="px-3 py-2">Website</th>
               <th className="px-3 py-2">Email</th>
               <th className="px-3 py-2">Password</th>
+              <th className="px-3 py-2">Proxy</th>
               <th className="px-3 py-2">Status</th>
               <th className="px-3 py-2">Last Error</th>
               <th className="px-3 py-2 text-right">Actions</th>
@@ -512,13 +565,13 @@ export default function AccountPoolPage() {
           <tbody>
             {loading && items.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
+                <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
                   Loading...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
+                <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
                   {tab === "live"
                     ? "No active or standby accounts."
                     : "No blocked or failed accounts."}
@@ -555,6 +608,27 @@ export default function AccountPoolPage() {
                     </div>
                   </td>
                   <td className="px-3 py-2">
+                    <select
+                      aria-label={`Proxy for ${row.email}`}
+                      value={String(row.proxy_id)}
+                      disabled={proxyBusyId === row.id}
+                      onChange={(e) => handleProxyChange(row, Number(e.target.value))}
+                      className="w-44 rounded border border-border bg-background px-2 py-1 text-xs disabled:opacity-50"
+                    >
+                      <option value="0">No proxy</option>
+                      {row.proxy_id !== 0 && !rowProxies(row).some((p) => p.id === row.proxy_id) && (
+                        <option value={String(row.proxy_id)} disabled>
+                          {row.proxy_label}
+                        </option>
+                      )}
+                      {rowProxies(row).map((p) => (
+                        <option key={p.id} value={String(p.id)}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-3 py-2">
                     <span
                       className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${
                         STATUS_BADGE[row.status] || "border-border"
@@ -572,7 +646,7 @@ export default function AccountPoolPage() {
                         type="button"
                         disabled={busyId === row.id}
                         onClick={() => handleTest(row.id)}
-                        className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-600 hover:bg-sky-500/20 disabled:opacity-50 dark:text-sky-300"
+                        className="whitespace-nowrap rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-600 hover:bg-sky-500/20 disabled:opacity-50 dark:text-sky-300"
                       >
                         {busyId === row.id ? "Testing..." : "Test Login"}
                       </button>

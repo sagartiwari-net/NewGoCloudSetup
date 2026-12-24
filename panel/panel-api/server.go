@@ -108,6 +108,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/account-pool/bulk", s.bulkAddAccountPool)
 	mux.HandleFunc("DELETE /api/account-pool", s.deleteAccountPool)
 	mux.HandleFunc("POST /api/account-pool/{id}/test", s.testAccountPool)
+	mux.HandleFunc("POST /api/account-pool/{id}/proxy", s.setAccountPoolProxy)
 	mux.HandleFunc("POST /api/account-pool/switch", s.switchAccountPool)
 	mux.HandleFunc("GET /api/internal/pool/active", s.internalPoolActive)
 	mux.HandleFunc("POST /api/internal/pool/failover", s.internalPoolFailover)
