@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -153,10 +154,7 @@ var (
 	configModTime    time.Time
 	currentWebsiteID int  = 1
 	dbConnected      bool = false
-	cachedAPIUID     string
-	cachedAPIToken   string
-	apiCredMu        sync.RWMutex
-	defaultConfig    = Config{
+	defaultConfig         = Config{
 		UserAgent:              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
 		Port:                   "7860",
 		CookieFile:             "cookie.txt",
@@ -619,7 +617,7 @@ func switchToNextAccount(sessionToken string, currentAccID int, currentAccName, 
 
 // ── COOKIE HELPERS ────────────────────────────────────────────────────────────
 
-func captureAPICredentials(body []byte) {
+func captureAPICredentials(st accountState, body []byte) {
 	text := string(body)
 	token := ""
 	uid := ""
@@ -663,23 +661,21 @@ func captureAPICredentials(body []byte) {
 	if token == "" {
 		return
 	}
-	apiCredMu.Lock()
-	cachedAPIToken = token
-	if uid != "" {
-		cachedAPIUID = uid
-	}
-	apiCredMu.Unlock()
+	st.with(func(v *accountValues) {
+		v.apiToken = token
+		if uid != "" {
+			v.apiUID = uid
+		}
+	})
 	log.Printf("[API-AUTH] cached credentials uid=%s token_len=%d", uid, len(token))
 }
 
-func ensureAPIAuthHeaders(req *http.Request) {
+func ensureAPIAuthHeaders(st accountState, req *http.Request) {
 	if !strings.HasPrefix(req.URL.Path, "/api/v2/") && !strings.HasPrefix(req.URL.Path, "/api/v1/") {
 		return
 	}
-	apiCredMu.RLock()
-	token := cachedAPIToken
-	uid := cachedAPIUID
-	apiCredMu.RUnlock()
+	var token, uid string
+	st.with(func(v *accountValues) { token, uid = v.apiToken, v.apiUID })
 	if token == "" {
 		return
 	}
@@ -917,13 +913,6 @@ func ensureMerchInformerCsrf(upstreamReq *http.Request, cookieHeader string) {
 	upstreamReq.Header.Set("X-XSRF-TOKEN", token)
 }
 
-// Runtime overlay for cookies Canva/CF rotates via Set-Cookie (__cf_bm etc.).
-// cookie.txt alone goes stale → Cloudflare 429 "bad request".
-var (
-	localCookieMu      sync.Mutex
-	localCookieOverlay = map[string]string{}
-)
-
 // Parsed cookie.txt cache — avoid re-reading/parsing JSON on every asset request.
 var (
 	cookieFileMu     sync.Mutex
@@ -1127,14 +1116,14 @@ func mapToCookieHeader(m map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-func applyLocalCookieOverlay(base string) string {
-	localCookieMu.Lock()
-	defer localCookieMu.Unlock()
-	if len(localCookieOverlay) == 0 {
+func applyLocalCookieOverlay(st accountState, base string) string {
+	renewed := map[string]string{}
+	st.with(func(v *accountValues) { maps.Copy(renewed, v.renewed) })
+	if len(renewed) == 0 {
 		return base
 	}
 	m := cookieHeaderToMap(base)
-	for k, v := range localCookieOverlay {
+	for k, v := range renewed {
 		if v == "" {
 			continue
 		}
@@ -1150,14 +1139,17 @@ func applyLocalCookieOverlay(base string) string {
 	return mapToCookieHeader(m)
 }
 
-func absorbUpstreamSetCookies(h http.Header, statusCode int) (changed bool) {
+func absorbUpstreamSetCookies(st accountState, h http.Header, statusCode int) (changed bool) {
 	// Never absorb CF/session cookies from challenge responses (403 "Just a moment...").
 	// Those overwrite a good DigitaVision cf_clearance with unusable challenge cookies.
 	if statusCode < 200 || statusCode > 299 {
 		return false
 	}
-	localCookieMu.Lock()
-	defer localCookieMu.Unlock()
+	st.with(func(v *accountValues) { changed = v.absorb(h) })
+	return changed
+}
+
+func (v *accountValues) absorb(h http.Header) (changed bool) {
 	for _, sc := range h.Values("Set-Cookie") {
 		parts := strings.SplitN(sc, ";", 2)
 		if len(parts) == 0 {
@@ -1175,12 +1167,12 @@ func absorbUpstreamSetCookies(h http.Header, statusCode int) (changed bool) {
 		}
 		// Never clobber DigitaVision session with a strictly shorter overlay value.
 		if name == "HYPERF_SESSION_ID" || name == "merchinformer_session" || name == "cf_clearance" {
-			if prev := localCookieOverlay[name]; prev != "" && len(val) < len(prev) {
+			if prev := v.renewed[name]; prev != "" && len(val) < len(prev) {
 				continue
 			}
 		}
-		if localCookieOverlay[name] != val {
-			localCookieOverlay[name] = val
+		if v.renewed[name] != val {
+			v.renewed[name] = val
 			changed = true
 			log.Printf("[COOKIE] Absorbed Set-Cookie %s (len=%d)", name, len(val))
 		}
@@ -1428,7 +1420,7 @@ func setBrowserCourseraAuthCookies(w http.ResponseWriter, cookieHeader string) {
 	}
 }
 
-func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response, error) {
+func doUpstreamWith429Retry(st accountState, req *http.Request, cookieStr string) (*http.Response, error) {
 	// Canva media (document-image) rejects GET with any body / Content-Length.
 	// Go server Request.Body is non-nil even for GET — never forward an empty body.
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
@@ -1465,7 +1457,10 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 				req.Body = b
 			}
 			// Refresh CF cookies onto the retried request
-			req.Header.Set("Cookie", applyLocalCookieOverlay(cookieStr))
+			// Only where the account cookie was sent in the first place, never to other companies' hosts.
+			if req.Header.Get("Cookie") != "" {
+				req.Header.Set("Cookie", applyLocalCookieOverlay(st, cookieStr))
+			}
 			delay := time.Duration(attempt*attempt) * 800 * time.Millisecond
 			if lastResp != nil {
 				if ra := lastResp.Header.Get("Retry-After"); ra != "" {
@@ -1481,7 +1476,7 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 		if err != nil {
 			return nil, err
 		}
-		absorbUpstreamSetCookies(resp.Header, resp.StatusCode)
+		absorbUpstreamSetCookies(st, resp.Header, resp.StatusCode)
 		if resp.StatusCode != http.StatusTooManyRequests {
 			return resp, nil
 		}
@@ -3621,13 +3616,15 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// SellerAmp /api/v2 needs X-UID + X-API-TOKEN. Browser sometimes omits them
 	// (session hydrate race) → 401 Unauthorized toasts. Inject from cached HTML.
-	ensureAPIAuthHeaders(upstreamReq)
+	savedCookie := parseCookieFromDB(activeAcc.Cookie)
+	accState := accountStateFor(activeAcc.ID, savedCookie)
+	ensureAPIAuthHeaders(accState, upstreamReq)
 
 	// Set account cookie and user-agent.
 	// IMPORTANT: use ONLY the premium/account cookie for upstream.
 	// Merging the browser Cookie header caused "400 Request Header Or Cookie Too Large"
 	// on sas.selleramp.com nginx and broke CSRF/session → Unauthorized toasts.
-	accountCookieStr := applyLocalCookieOverlay(parseCookieFromDB(activeAcc.Cookie))
+	accountCookieStr := applyLocalCookieOverlay(accState, savedCookie)
 	upstreamReq.Header.Del("Cookie")
 	hostWithoutPort := upstreamURL.Host
 	if h, _, err := net.SplitHostPort(upstreamURL.Host); err == nil {
@@ -3736,7 +3733,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		upstreamReq.Header.Set("Referer", targetBase+"/")
 	}
 
-	upstreamResp, err := doUpstreamWith429Retry(upstreamReq, accountCookieStr)
+	upstreamResp, err := doUpstreamWith429Retry(accState, upstreamReq, accountCookieStr)
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
 		if strings.Contains(err.Error(), "proxy dial") {
@@ -3884,7 +3881,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		logUpstream(bodyBytes)
 
 		// Cache api token/uid from page payload for later /api/v2 calls
-		captureAPICredentials(bodyBytes)
+		captureAPICredentials(accState, bodyBytes)
 
 		// Rewrite domain references
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
@@ -4100,7 +4097,8 @@ func warmCFCookies(cfg Config) {
 				time.Sleep(2 * time.Minute)
 				continue
 			}
-			base := applyLocalCookieOverlay(parsed)
+			st := accountStateFor(1, parseCookieFromDB(parsed)) // the standalone account
+			base := applyLocalCookieOverlay(st, parsed)
 			home := cfg.HomePath
 			if home == "" {
 				home = "/"
@@ -4126,7 +4124,7 @@ func warmCFCookies(cfg Config) {
 				if resp.StatusCode == http.StatusForbidden {
 					log.Printf("[COOKIE] Warm-up got 403 from %s — skipping absorb", warmURL)
 				} else {
-					changed := absorbUpstreamSetCookies(resp.Header, resp.StatusCode)
+					changed := absorbUpstreamSetCookies(st, resp.Header, resp.StatusCode)
 					if changed {
 						log.Printf("[COOKIE] Warm-up refreshed CF/session cookies (status %d)", resp.StatusCode)
 					} else {
