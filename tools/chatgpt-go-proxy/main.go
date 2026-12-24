@@ -2955,13 +2955,6 @@ func buildLogoutAutomationJS(cfg Config) string {
 		string(urlPathsJSON), string(textSniffsJSON), string(htmlSniffsJSON))
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // ── LIMIT OVERLAY SCRIPT ──────────────────────────────────────────────────────
 
 func limitOverlayScript() string {
@@ -3784,10 +3777,17 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if serveConversation(w, conversationKey(r, activeAcc.ID), 20*time.Second) {
+	// A tab opened before a move still talks as the previous account.
+	pageAccount := limitedTabs.owner(r.Header.Get("Authorization"), activeAcc.ID)
+	if pageAccount != activeAcc.ID && activeAcc.ID > 0 && isBillableChat(r, path) {
+		writeAccountMoved(w)
 		return
 	}
-	cacheKey, leader, flightDone := joinConversation(r, activeAcc.ID)
+
+	if serveConversation(w, conversationKey(r, pageAccount), 20*time.Second) {
+		return
+	}
+	cacheKey, leader, flightDone := joinConversation(r, pageAccount)
 	if !leader {
 		<-flightDone
 		if serveConversation(w, cacheKey, 2*time.Minute) {
@@ -3830,10 +3830,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(path, "/backend-api/") && upstreamResp.StatusCode >= 400 {
 		log.Printf("[API] upstream %d | user=%s account=%s path=%s", upstreamResp.StatusCode, currentUser, activeAcc.Name, path)
 	}
-	if nextAcc, nextResp, switched := recoverPanelAPIAccount(cfg, r, upstreamReq, upstreamResp, activeAcc, sessionToken, currentUser, path, sendCookies); switched {
-		upstreamResp.Body.Close()
-		upstreamResp = nextResp
-		activeAcc = nextAcc
+	if moveOnUsageLimit(w, r, cfg, upstreamResp, activeAcc, sessionToken, currentUser, path) {
+		return
+	}
+	if pageAccount == activeAcc.ID {
+		if nextAcc, nextResp, switched := recoverPanelAPIAccount(cfg, r, upstreamReq, upstreamResp, activeAcc, sessionToken, currentUser, path, sendCookies); switched {
+			upstreamResp.Body.Close()
+			upstreamResp = nextResp
+			activeAcc = nextAcc
+			pageAccount = nextAcc.ID
+		}
 	}
 	if usesPanelAccountMode(cfg) && isBillableChat(r, path) && upstreamResp.StatusCode >= 200 && upstreamResp.StatusCode < 300 {
 		panelCreditsCharge(currentUser, path, panelSessionWebsite(r))
@@ -3979,7 +3985,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if !strings.EqualFold(strings.TrimSpace(cfg.PublicScheme), "http") {
 				headInject = devicePageScript() + headInject
 			}
-			headInject += limitWidgetScript(cfg)
+			headInject += limitWidgetScript(cfg) + accountMovedScript()
 			bodyInject += panelLoginWallWatchScript()
 		}
 		if !usesCookieFileMode(cfg) {
@@ -4030,11 +4036,11 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			bodyBytes = rewriteBodyWithWildcards(bodyBytes, publicScheme, publicHost, cfg)
 			if upstreamResp.StatusCode == http.StatusTooManyRequests {
-				if serveConversation(w, conversationKey(r, activeAcc.ID), 2*time.Minute) {
+				if serveConversation(w, conversationKey(r, pageAccount), 2*time.Minute) {
 					return
 				}
 			}
-			storeConversation(r, activeAcc.ID, upstreamResp.StatusCode, bodyBytes)
+			storeConversation(r, pageAccount, upstreamResp.StatusCode, bodyBytes)
 			if isRSC {
 				w.Header().Set("Content-Type", "text/x-component")
 			}

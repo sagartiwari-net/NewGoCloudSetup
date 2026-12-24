@@ -283,7 +283,7 @@ func servePanelAccess(w http.ResponseWriter, r *http.Request, cfg Config) {
 		renderAccessDeniedPage(w, cfg)
 		return
 	}
-	acc, accErr := claimPanelAccount(cfg, websiteID)
+	acc, accErr := claimPanelAccount(cfg, websiteID, username)
 	if accErr != nil {
 		log.Printf("[PANEL] no mapped account: %v", accErr)
 		renderNoActiveAccountsPage(w, cfg)
@@ -398,36 +398,16 @@ func pinPanelAccount(cfg Config, sessionToken string, acc ToolAccount, bumpFailu
 	}
 }
 
-// claimPanelAccount picks the least recently used active account with a live ChatGPT session.
+// claimPanelAccount picks the customer's account when they open the tool.
 // Dead cookies still render the SPA shell (no send button) — probe /api/auth/session first.
-func claimPanelAccount(cfg Config, websiteID ...int) (ToolAccount, error) {
-	wid := 0
-	if len(websiteID) > 0 {
-		wid = websiteID[0]
-	}
-	cands, err := listActivePanelAccounts(cfg, wid, 0)
+func claimPanelAccount(cfg Config, websiteID int, username string) (ToolAccount, error) {
+	acc, err := pickPanelAccount(cfg, websiteID, username, 0, true)
 	if err != nil {
 		return ToolAccount{}, err
 	}
-	if len(cands) == 0 {
-		return ToolAccount{}, fmt.Errorf("no active account")
-	}
-	var lastErr error
-	for _, acc := range cands {
-		ok, reason := probeChatGPTSession(cfg, acc)
-		if !ok {
-			log.Printf("[LB] skip '%s' (ID:%d) session_probe=%s", acc.Name, acc.ID, reason)
-			lastErr = fmt.Errorf("session_probe:%s", reason)
-			continue
-		}
-		pinPanelAccount(cfg, "", acc, 0, false, "", "", "")
-		log.Printf("[LB] claimed account '%s' (ID:%d) for %s (session ok)", acc.Name, acc.ID, cfg.PublicHost)
-		return acc, nil
-	}
-	if lastErr != nil {
-		return ToolAccount{}, fmt.Errorf("all ChatGPT cookies logged out (%d tried): %w", len(cands), lastErr)
-	}
-	return ToolAccount{}, fmt.Errorf("all ChatGPT cookies logged out (%d tried)", len(cands))
+	pinPanelAccount(cfg, "", acc, 0, false, "", "", "")
+	log.Printf("[LB] claimed account '%s' (ID:%d) for %s (session ok)", acc.Name, acc.ID, cfg.PublicHost)
+	return acc, nil
 }
 
 // loadPanelSessionAccount uses the account pinned on the live session.
@@ -441,7 +421,8 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var assigned, websiteID int
-	err = db.QueryRow(`SELECT assigned_account_id, website_id FROM live_sessions WHERE session_token=? AND expires_at > ?`, sessionToken, now).Scan(&assigned, &websiteID)
+	var username string
+	err = db.QueryRow(`SELECT assigned_account_id, website_id, username FROM live_sessions WHERE session_token=? AND expires_at > ?`, sessionToken, now).Scan(&assigned, &websiteID, &username)
 	if err == nil && !panelWebsiteSameTool(db, cfg.PublicHost, websiteID) {
 		panelPickMu.Unlock()
 		return ToolAccount{}, fmt.Errorf("session is for another website")
@@ -461,7 +442,7 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 	}
 
 	if assignedOK {
-		ok, reason := probeChatGPTSession(cfg, assignedAcc)
+		ok, reason := panelProbe(cfg, assignedAcc)
 		if ok {
 			return assignedAcc, nil
 		}
@@ -473,7 +454,7 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 		return ToolAccount{}, fmt.Errorf("assigned account logged out and no live alternate: %w", swErr)
 	}
 
-	acc, err := claimPanelAccount(cfg, websiteID)
+	acc, err := claimPanelAccount(cfg, websiteID, username)
 	if err != nil {
 		return ToolAccount{}, err
 	}
@@ -486,26 +467,17 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 // failure_count goes up. status stays active so the account can be used again later.
 func panelSwitchAccount(cfg Config, sessionToken string, currentID int, currentName, username, reason string) (ToolAccount, error) {
 	wid := 0
+	sessUser := ""
 	if db, dbErr := openPanelDB(cfg); dbErr == nil {
-		_ = db.QueryRow(`SELECT website_id FROM live_sessions WHERE session_token=?`, sessionToken).Scan(&wid)
+		_ = db.QueryRow(`SELECT website_id, username FROM live_sessions WHERE session_token=?`, sessionToken).Scan(&wid, &sessUser)
 	}
 	go confirmPanelLogout(cfg, currentID)
 	if wid <= 0 {
 		// Never fall back to the main website here: its accounts belong to another owner.
 		return ToolAccount{}, fmt.Errorf("session website not found")
 	}
-	cands, err := listActivePanelAccounts(cfg, wid, currentID)
-	if err != nil {
-		return ToolAccount{}, err
-	}
-	var lastErr error
-	for _, acc := range cands {
-		ok, probeReason := probeChatGPTSession(cfg, acc)
-		if !ok {
-			log.Printf("[LB] switch-skip '%s' (ID:%d) session_probe=%s", acc.Name, acc.ID, probeReason)
-			lastErr = fmt.Errorf("session_probe:%s", probeReason)
-			continue
-		}
+	acc, err := pickPanelAccount(cfg, wid, sessUser, currentID, true)
+	if err == nil {
 		record := shouldRecordFailover(currentID, reason)
 		pinPanelAccount(cfg, sessionToken, acc, currentID, record, currentName, username, reason)
 		return acc, nil
@@ -515,10 +487,7 @@ func panelSwitchAccount(cfg Config, sessionToken string, currentID int, currentN
 			tmRecordSwitchLogout(db, wid, username, currentName, "", reason)
 		}
 	}
-	if lastErr != nil {
-		return ToolAccount{}, fmt.Errorf("no other live account: %w", lastErr)
-	}
-	return ToolAccount{}, fmt.Errorf("no other active account")
+	return ToolAccount{}, fmt.Errorf("no other live account: %w", err)
 }
 
 var (

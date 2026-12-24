@@ -72,5 +72,5 @@ func confirmPanelLogout(cfg Config, accountID int) {
 	if err != nil {
 		return
 	}
-	probeChatGPTSession(cfg, acc)
+	panelProbe(cfg, acc)
 }
