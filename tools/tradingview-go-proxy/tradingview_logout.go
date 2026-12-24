@@ -130,7 +130,8 @@ func tradingViewPublicBase(cfg Config, r *http.Request, publicBase string) strin
 	if scheme == "" {
 		scheme = "https"
 	}
-	host := cfg.PublicHost
+	// A reseller's visitor stays on the reseller's domain.
+	host := tenantPublicHost(r, cfg)
 	if host == "" && r != nil {
 		host = r.Host
 	}

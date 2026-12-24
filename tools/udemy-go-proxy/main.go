@@ -985,12 +985,10 @@ type staticCacheEntry struct {
 
 var staticAssetCache sync.Map // key -> *staticCacheEntry
 
-func staticCacheKey(method, path string) string {
-	if i := strings.Index(path, "?"); i >= 0 {
-		// Keep cache-buster query (?0.999) in key so versioned assets stay correct
-		return method + " " + path
-	}
-	return method + " " + path
+// staticCacheKey includes the public host: stored scripts and styles hold the domain
+// they were rewritten for, and several resellers share this process.
+func staticCacheKey(host, method, path string) string {
+	return strings.ToLower(host) + " " + method + " " + path
 }
 
 func isCacheableStaticPath(path string) bool {
@@ -1010,18 +1008,18 @@ func isCacheableStaticPath(path string) bool {
 	return false
 }
 
-func getStaticCached(method, path string) *staticCacheEntry {
+func getStaticCached(host, method, path string) *staticCacheEntry {
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil
 	}
 	if !isCacheableStaticPath(path) {
 		return nil
 	}
-	v, ok := staticAssetCache.Load(staticCacheKey(method, path))
+	v, ok := staticAssetCache.Load(staticCacheKey(host, method, path))
 	if !ok {
 		// HEAD can reuse GET cache
 		if method == http.MethodHead {
-			v, ok = staticAssetCache.Load(staticCacheKey(http.MethodGet, path))
+			v, ok = staticAssetCache.Load(staticCacheKey(host, http.MethodGet, path))
 		}
 		if !ok {
 			return nil
@@ -1029,13 +1027,13 @@ func getStaticCached(method, path string) *staticCacheEntry {
 	}
 	ent := v.(*staticCacheEntry)
 	if time.Now().After(ent.expires) {
-		staticAssetCache.Delete(staticCacheKey(http.MethodGet, path))
+		staticAssetCache.Delete(staticCacheKey(host, http.MethodGet, path))
 		return nil
 	}
 	return ent
 }
 
-func putStaticCached(method, path string, status int, contentType, encoding string, body []byte) {
+func putStaticCached(host, method, path string, status int, contentType, encoding string, body []byte) {
 	if method != http.MethodGet || status != 200 || !isCacheableStaticPath(path) {
 		return
 	}
@@ -1060,7 +1058,7 @@ func putStaticCached(method, path string, status int, contentType, encoding stri
 	}
 	cp := make([]byte, len(body))
 	copy(cp, body)
-	staticAssetCache.Store(staticCacheKey(method, path), &staticCacheEntry{
+	staticAssetCache.Store(staticCacheKey(host, method, path), &staticCacheEntry{
 		status:      status,
 		contentType: contentType,
 		encoding:    encoding,
@@ -3117,7 +3115,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 2b. Serve cached static assets (skip upstream TLS) ───────────────────────
-	if ent := getStaticCached(r.Method, path); ent != nil {
+	if ent := getStaticCached(tenantPublicHost(r, cfg), r.Method, path); ent != nil {
 		serveStaticCached(w, r, ent)
 		return
 	}
@@ -3707,7 +3705,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			} else if strings.Contains(contentType, "text/css") {
-				putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
+				putStaticCached(tenantPublicHost(r, cfg), r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
 			}
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)
@@ -3725,7 +3723,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if patched != nil {
 				bodyBytes = patched
 			}
-			putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
+			putStaticCached(tenantPublicHost(r, cfg), r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)
 			return
@@ -3753,7 +3751,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if isCacheableStaticPath(path) && upstreamResp.StatusCode == 200 {
 		bodyBytes, err := io.ReadAll(upstreamResp.Body)
 		if err == nil {
-			putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, ce, bodyBytes)
+			putStaticCached(tenantPublicHost(r, cfg), r.Method, path, upstreamResp.StatusCode, contentType, ce, bodyBytes)
 			w.Header().Set("Content-Length", strconv.Itoa(len(bodyBytes)))
 			w.Header().Set("X-OCG-Cache", "MISS")
 			w.WriteHeader(upstreamResp.StatusCode)
@@ -3905,7 +3903,7 @@ func warmStaticAssets(cfg Config, cookieHeader string) {
 	var mu sync.Mutex
 	cached := 0
 	for _, p := range assets {
-		if getStaticCached(http.MethodGet, p) != nil {
+		if getStaticCached(cfg.PublicHost, http.MethodGet, p) != nil {
 			continue
 		}
 		wg.Add(1)
@@ -3929,7 +3927,7 @@ func warmStaticAssets(cfg Config, cookieHeader string) {
 			body, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
-				putStaticCached(http.MethodGet, path, 200, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), body)
+				putStaticCached(cfg.PublicHost, http.MethodGet, path, 200, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), body)
 				mu.Lock()
 				cached++
 				mu.Unlock()

@@ -1238,15 +1238,15 @@ func buildCourseraSessionInjectHTML(cookieHeader string) string {
 
 // buildCourseraEarlyInjectHTML must run as the first script in <head>.
 // Keeps navigations/fetch on the proxy when Coursera hardcodes www.coursera.org.
-func buildCourseraEarlyInjectHTML(cfg Config) string {
+func buildCourseraEarlyInjectHTML(cfg Config, publicHost string) string {
 	targetParsed, _ := url.Parse(cfg.TargetURL)
 	fake := "www.coursera.org"
 	if targetParsed != nil && targetParsed.Hostname() != "" {
 		fake = targetParsed.Hostname()
 	}
-	proxyHost := cfg.PublicHost
-	proxyName := cfg.PublicHost
-	if host, _, err := net.SplitHostPort(cfg.PublicHost); err == nil {
+	proxyHost := publicHost
+	proxyName := publicHost
+	if host, _, err := net.SplitHostPort(publicHost); err == nil {
 		proxyName = host
 	}
 	home := cfg.HomePath
@@ -3434,7 +3434,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		// Nested imageproxy source URLs must stay on real CDN hosts (not /extra-cdn-N)
 		if strings.Contains(upstreamURL.Path, "/api/utilities/v1/imageproxy/") {
-			publicBase := fmt.Sprintf("%s://%s", cfg.PublicScheme, cfg.PublicHost)
+			publicBase := fmt.Sprintf("%s://%s", cfg.PublicScheme, tenantPublicHost(r, cfg))
 			fixed := restoreImageProxyRequestPath(upstreamURL.Path, cfg, publicBase)
 			if fixed != upstreamURL.Path {
 				upstreamURL.Path = fixed
@@ -3867,7 +3867,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		// HttpOnly cookies stay upstream Cookie-header only.
 		setBrowserCourseraAuthCookies(w, accountCookieStr)
 		// Early inject MUST be first in <head> — catch host redirects before late patcher.
-		earlyInject := buildCourseraEarlyInjectHTML(cfg) + buildCourseraSessionInjectHTML(accountCookieStr)
+		earlyInject := buildCourseraEarlyInjectHTML(cfg, publicHost) + buildCourseraSessionInjectHTML(accountCookieStr)
 
 		// Inject our patcher script before </head> (no limit widgets)
 		injectStr := patcherScript(cfg) + buildTextReplaceInjectHTML(cfg) + timezoneNoticeScript

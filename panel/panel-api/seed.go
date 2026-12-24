@@ -625,9 +625,12 @@ func ensurePrideSeoToolsTools(db *sql.DB) {
 		{"Placeit", "Tanveer Placeit", "plct.prideseotools.com", "plct.upays.in", "pdplct", "secret_plct_prideseotools_com", `["35"]`},
 		{"QuillBot", "Tanveer QuillBot", "qllb.prideseotools.com", "qllb.upays.in", "pdqllb", "secret_qllb_prideseotools_com", `["38"]`},
 		{"SellerAmp", "Tanveer SellerAmp", "sllr.prideseotools.com", "sllr.upays.in", "pdsllr", "secret_sllr_prideseotools_com", `["44"]`},
-		// The aMember ids of these two are not known yet: the placeholder lets nobody in until Product Mapping has the real id.
+		// The aMember ids of the next five are not known yet: the placeholder lets nobody in until Product Mapping has the real id.
 		{"Sell The Trend", "Tanveer Sell The Trend", "sllt.prideseotools.com", "sllt.upays.in", "pdsllt", "secret_sllt_prideseotools_com", `["prideseotools"]`},
 		{"Ubersuggest", "Tanveer Ubersuggest", "brsg.prideseotools.com", "brsg.upays.in", "pdbrsg", "secret_brsg_prideseotools_com", `["prideseotools"]`},
+		{"Coursera", "Tanveer Coursera", "crsr.prideseotools.com", "crsr.upays.in", "pdcrsr", "secret_crsr_prideseotools_com", `["prideseotools"]`},
+		{"Udemy", "Tanveer Udemy", "udmy.prideseotools.com", "udmy.upays.in", "pdudmy", "secret_udmy_prideseotools_com", `["prideseotools"]`},
+		{"TradingView", "Tanveer TradingView", "trdv.prideseotools.com", "trdv.upays.in", "pdtrdv", "secret_trdv_prideseotools_com", `["prideseotools"]`},
 		{"SeoSite Checkup", "Tanveer SEO Site Checkup", "sstc.prideseotools.com", "sstc.upays.in", "pdsstc", "secret_sstc_prideseotools_com", `["46"]`},
 		{"Similarweb", "Tanveer Similarweb", "smlr.prideseotools.com", "smlr.upays.in", "pdsmlr", "secret_smlr_prideseotools_com", `["50"]`},
 		{"SpyFu", "Tanveer SpyFu", "spyf.prideseotools.com", "spyf.upays.in", "pdspyf", "secret_spyf_prideseotools_com", `["53"]`},

@@ -258,8 +258,12 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Tanveer Zik Analytics | `https://zknl.prideseotools.com` | `pdzknl` | 5251 | `zknl.upays.in` · product `61` |
 | Tanveer Sell The Trend | `https://sllt.prideseotools.com` | `pdsllt` | 4591 | `sllt.upays.in` · product: panel Product Mapping me asli aMember id |
 | Tanveer Ubersuggest | `https://brsg.prideseotools.com` | `pdbrsg` | 5281 | `brsg.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer Coursera | `https://crsr.prideseotools.com` | `pdcrsr` | 4701 | `crsr.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer Udemy | `https://udmy.prideseotools.com` | `pdudmy` | 4800 | `udmy.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer TradingView | `https://trdv.prideseotools.com` | `pdtrdv` | 5401 | `trdv.upays.in` · product: panel Product Mapping me asli aMember id |
 
 **One-click tools (Dec 2026):** Method A+C+D — `deploy/add-prideseotools-tools.sql` + `ensurePrideSeoToolsTools` + `deploy/add-prideseotools-tools.sh`.  
+Coursera, Udemy, TradingView: sirf seed + map. SQL nahi chalana: `build-panel.sh` + `start-panel-api.sh` website bana deta hai, phir `./deploy/add-map-host.sh <host>`.  
 Same owner ports. No new aaPanel site. Cookies are **not** copied from `upays.in` — map each Tanveer website in the panel.  
 Product ids are the numbers from Tanveer’s aMember list. ChatGPT uses `5`, same id already used by Tanveer Semrush Pro.
 
