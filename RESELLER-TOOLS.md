@@ -26,7 +26,8 @@ Ek tool = ek port. Reseller ka host usi port pe reverse-proxy hota hai; panel me
 | **C. Panel seed (auto)** | Panel API start pe rows ensure | `panel/panel-api/seed.go` (`ensureToolWalySites`, `ensureSeoGroupBuyExtraSites`, `ensureAmzPremiumSoftwareSites`, `ensureAmzPremiumExtraSellerAmp`, `ensureT4ToolzAhrefs`) |
 | **D. One-shot SQL** | Pehli baar / seed se pehle live DB | `deploy/add-seogbtools-reseller.sql`, `deploy/add-seogbtools-extra-smrs-cgpt.sql`, `deploy/add-amzpremiumsoftware-reseller.sql`, `deploy/add-amzpremium-extra-selleramp.sql`, `deploy/add-prideseotools-ahrefs.sql`, `deploy/add-prideseotools-smrspro.sql`, `deploy/add-prideseotools-tools.sql` |
 
-Nginx map (host → port) hamesha update: `deploy/nginx-host-port.map.conf` → server pe copy → `nginx -t && nginx -s reload`.
+Nginx map (host → port) hamesha update: `deploy/nginx-host-port.map.conf` mein line → push → server pe `git pull` → `./deploy/add-map-host.sh <host>`.
+Server par is map ki 4 copies hain aur nginx mein **aakhri load hui copy** chalti hai. Sirf ek copy update karne se `404 Not Found` aata hai (`https://<host>/__gt4port` par `tool_port=0`). Script har copy mein sirf wahi ek host jodti hai, baaki lines nahi chhedti.
 
 ---
 
@@ -342,18 +343,25 @@ DNS: `wh.upays.in` → `65.109.16.196`. aaPanel site → `127.0.0.1:5322`.
 | Folder | `tools/udemy-go-proxy` |
 | Overlay | `deploy/configs/udemy.config.overlay.json` |
 | Extra CDN | `*.udemycdn.com`, `frontends.udemycdn.com` |
-| Blocked | `/user/`, `/profile/`, `/setting/`, `/payment/` |
+| Access slug | `udmy` |
+| Blocked | `/user/edit-account/`, `/user/edit-profile/`, `/setting/`, `/payment/` |
 
 Reseller model: same port `4800`, alag website row + mapped account (owner cookie share mat karo). Logout detect: `/join/login`, `/join/signup`, `/logout`, API "Authentication credentials were not provided". CSRF token browser mein inject hota hai, `window.fetch` patch `X-CSRFToken` header add karta hai.
 
-Deploy:
+Naya official tool add karne ka pura order (Udemy jaisa):
 
 ```bash
-cd /www/wwwroot/gt4rents.com/_repo && git pull
-./deploy/build-one.sh udemy && ./deploy/start-tool.sh udemy
+cd /www/wwwroot/gt4rents.com/_repo && git pull origin main
+./deploy/build-one.sh udemy && ./deploy/install-systemd-tool.sh udemy   # reboot par bhi chalega
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh                  # website row: ensureUdemy in seed.go
+./deploy/add-map-host.sh udmy.upays.in                                  # nginx map, sab copies
 ```
 
-DNS: `udmy.upays.in` → `65.109.16.196`. aaPanel site → `127.0.0.1:4800`. Nginx map: `udmy.upays.in 4800`.
+Phir panel: Mapped Accounts mein cookie + user agent, Product Mapping mein asli aMember id (seed ka `udemy` sirf placeholder hai), Access se naya link.
+
+DNS, SSL aur aaPanel site: `*.upays.in` wildcard se ho jaata hai, kuch naya nahi banana. SQL se website row mat banao, seed banata hai.
+
+Reseller ko dena ho: map mein `udmy.<reseller domain>` → `4800`, panel mein tool **Udemy** ki nayi website + uska apna account, phir `./deploy/add-map-host.sh udmy.<reseller domain>`.
 
 ---
 
@@ -371,7 +379,7 @@ Baaki `ryk*` tools product `5` pe mapped rahte hain (`deploy/map-rankytools-prod
 ## Checklist — naya reseller tool add karte waqt
 
 1. `tools.json` / owner port confirm  
-2. `deploy/nginx-host-port.map.conf` mein friend host → same port  
+2. `deploy/nginx-host-port.map.conf` mein friend host → same port, phir server pe `./deploy/add-map-host.sh <host>`  
 3. DNS grey + aaPanel (Method A ya B) + SSL  
 4. Panel website row: unique `domain`, unique `access_slug`, product ids, reseller `operator_websites`  
 5. Seed ya SQL idempotent rakho (dobara run safe)  

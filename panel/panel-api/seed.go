@@ -243,7 +243,7 @@ func ensureUdemy(db *sql.DB) {
 		return
 	}
 	websiteID, _ := res.LastInsertId()
-	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "Udemy", `["1"]`)
+	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "Udemy", `["udemy"]`)
 	log.Printf("added Udemy website %d at udmy.upays.in (slug udmy)", websiteID)
 }
 
