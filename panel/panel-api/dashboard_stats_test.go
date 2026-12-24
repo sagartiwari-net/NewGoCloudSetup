@@ -58,6 +58,15 @@ func TestAttentionLists(t *testing.T) {
 	}
 	run(`INSERT INTO logout_events (website_id, account_name, reason, created_at) VALUES
 		(1,'dead','html_failover:session_probe:logged_out',?),(1,'renewed','session_expired',?),(1,'limited','hourly_report_limit',?),(2,'fine','session_expired',?)`, later, later, later, later)
+	// The site confirmed this login after the failure was reported.
+	ensureAutomationTables(db)
+	run(`INSERT INTO accounts (website_id, name, cookie, cookie_updated_at) VALUES (1,'confirmed','c',?)`, saved)
+	run(`INSERT INTO logout_events (website_id, account_name, reason, created_at) VALUES (1,'confirmed','api_auth:Forbidden',?)`, later)
+	var confirmed int
+	if err := db.QueryRow(`SELECT id FROM accounts WHERE name='confirmed'`).Scan(&confirmed); err != nil {
+		t.Fatal(err)
+	}
+	s.noteAccountSignedIn(confirmed)
 	run(`DELETE FROM user_meters`)
 	run(`DELETE FROM panel_users`)
 	run(`INSERT INTO panel_users (id, website_id, username, status, custom_limit_expire_at) VALUES (501,1,'full','active',?),(502,1,'open','active',?),(503,1,'old','active',?)`, istDay(-3), istDay(-4), istDay(1))

@@ -406,7 +406,7 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	var total int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM accounts a JOIN websites w ON w.id=a.website_id WHERE `+where, args...).Scan(&total)
 	args = append(args, size, (page-1)*size)
-	marks := s.loginFailures(op)
+	marks, confirmed := s.loginFailures(op), s.signedInAt()
 	// Cookie text stays out of the list. Edit loads one account through GET /api/accounts/{id}.
 	rows, err := s.db.Query(`SELECT a.id, a.website_id, w.name, a.name, a.user_agent_id,
 		CASE WHEN a.user_agent != '' THEN a.user_agent ELSE COALESCE(ua.user_agent, '') END,
@@ -457,7 +457,7 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 		if proxyID.Valid {
 			proxyOut = proxyID.Int64
 		}
-		health := healthOf(hasCookie == 1, cookieAt, marks[accountMarkKey(websiteID, name)])
+		health := healthOf(hasCookie == 1, max(cookieAt, confirmed[id]), marks[accountMarkKey(websiteID, name)])
 		items = append(items, map[string]any{
 			"id": id, "website_id": websiteID, "website_name": website, "name": name, "cookie": "",
 			"user_agent_id": uaOut, "user_agent": ua, "proxy_id": proxyOut, "proxy": proxy, "status": status,

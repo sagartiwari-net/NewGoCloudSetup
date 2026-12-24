@@ -203,6 +203,48 @@ func healthOf(hasCookie bool, cookieAt string, mark logoutMark) accountHealth {
 	return accountHealth{State: "login_failed", Reason: mark.reason, At: mark.at}
 }
 
+// noteAccountSignedIn remembers that the site just confirmed this account's login, for it and for the
+// accounts that share its cookie. An older failure report is then out of date.
+func (s *server) noteAccountSignedIn(accountID int) {
+	if accountID <= 0 {
+		return
+	}
+	s.ensureCookieLinks()
+	ids := []int{accountID}
+	rows, err := s.db.Query(`SELECT follower_account_id FROM account_cookie_links WHERE source_account_id=?`, accountID)
+	if err == nil {
+		for rows.Next() {
+			var id int
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, id := range ids {
+		_, _ = s.db.Exec(`DELETE FROM account_session_ok WHERE account_id=?`, id)
+		_, _ = s.db.Exec(`INSERT INTO account_session_ok (account_id, ok_at) VALUES (?,?)`, id, now)
+	}
+}
+
+func (s *server) signedInAt() map[int]string {
+	out := map[int]string{}
+	rows, err := s.db.Query(`SELECT account_id, ok_at FROM account_session_ok`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var at string
+		if rows.Scan(&id, &at) == nil {
+			out[id] = at
+		}
+	}
+	return out
+}
+
 const attentionItems = 5
 
 func (s *server) attention(op operator) map[string]any {
@@ -231,7 +273,7 @@ func (s *server) attention(op operator) map[string]any {
 	}
 	cookies, limits, expiring := &list{Items: []map[string]any{}}, &list{Items: []map[string]any{}}, &list{Items: []map[string]any{}}
 
-	marks := s.loginFailures(op)
+	marks, confirmed := s.loginFailures(op), s.signedInAt()
 	scope, args := s.scope(op, "a.website_id")
 	each("accounts", `SELECT a.id, a.website_id, a.name, w.name, a.status, COALESCE(a.cookie_updated_at,''),
 		CASE WHEN TRIM(COALESCE(a.cookie,''))='' THEN 0 ELSE 1 END
@@ -242,7 +284,7 @@ func (s *server) attention(op operator) map[string]any {
 		if err := rows.Scan(&id, &site, &name, &website, &status, &cookieAt, &has); err != nil {
 			return err
 		}
-		health := healthOf(has == 1, cookieAt, marks[accountMarkKey(site, name)])
+		health := healthOf(has == 1, max(cookieAt, confirmed[id]), marks[accountMarkKey(site, name)])
 		if health.State == "ok" && status == "logged_out" {
 			health.State = "login_failed"
 		}

@@ -92,6 +92,9 @@ func (s *server) checkChatGPTLogouts() {
 		}
 		cancel()
 		if result.ok {
+			if strings.HasPrefix(key, "account:") && result.reason == "ok" {
+				s.noteAccountSignedIn(t.account)
+			}
 			continue
 		}
 		if !logoutReasonIsReal(result.reason) {

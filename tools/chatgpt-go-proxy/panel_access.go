@@ -442,7 +442,7 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 	}
 
 	if assignedOK {
-		ok, reason := panelProbe(cfg, assignedAcc)
+		ok, reason := sessionAlive(cfg, assignedAcc)
 		if ok {
 			return assignedAcc, nil
 		}
@@ -470,6 +470,16 @@ func panelSwitchAccount(cfg Config, sessionToken string, currentID int, currentN
 	sessUser := ""
 	if db, dbErr := openPanelDB(cfg); dbErr == nil {
 		_ = db.QueryRow(`SELECT website_id, username FROM live_sessions WHERE session_token=?`, sessionToken).Scan(&wid, &sessUser)
+	}
+	if currentID > 0 && switchNeedsProof(reason) {
+		if db, dbErr := openPanelDB(cfg); dbErr == nil {
+			if acc, accErr := scanPanelAccount(db.QueryRow(panelAccountSelect+` WHERE a.id = ?`, currentID)); accErr == nil {
+				if ok, proof := sessionAliveWithin(cfg, acc, 15*time.Second); ok && proof == "ok" {
+					log.Printf("[LB] kept '%s' (ID:%d), still signed in. Hint was: %s", acc.Name, acc.ID, tmSanitizeReason(reason))
+					return ToolAccount{}, errAccountStillSignedIn
+				}
+			}
+		}
 	}
 	go confirmPanelLogout(cfg, currentID)
 	if wid <= 0 {

@@ -272,7 +272,10 @@ func runHTMLAccountFailover(
 	// Panel mode: logged-out SPA still looks "open" (composer, no send). Never serve it —
 	// probe the account session and rotate when cookies are dead.
 	if usesPanelAccountMode(cfg) && isDocumentNavigation(r) && sessionToken != "" && activeAcc.ID > 0 {
-		ok, probeReason := probeChatGPTSession(cfg, activeAcc)
+		ok, probeReason := sessionAlive(cfg, activeAcc)
+		if ok && detected {
+			ok, probeReason = sessionAliveWithin(cfg, activeAcc, 5*time.Second)
+		}
 		log.Printf("[FAILOVER] check account=%s (ID:%d) path=%s http=%d login_wall=%v jwt_in_html=%v detected=%v probe_ok=%v probe=%s html_bytes=%d",
 			activeAcc.Name, activeAcc.ID, strings.Split(path, "?")[0], upstreamResp.StatusCode, loginWall, chatGPTLoggedInHTML(bodyBytes), detected, ok, probeReason, len(bodyBytes))
 		if !ok {
@@ -280,8 +283,8 @@ func runHTMLAccountFailover(
 			if reason == "" {
 				reason = "session_probe:" + probeReason
 			}
-		} else if !detected {
-			// Live session without strong HTML markers — allow shell.
+		} else if !detected || (probeReason == "ok" && !loginWall) {
+			// ChatGPT says the account is signed in, so words like "log in" somewhere in the page mean nothing.
 			return out
 		}
 	}

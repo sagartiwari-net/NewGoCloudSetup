@@ -266,7 +266,7 @@ func pickPanelAccount(cfg Config, websiteID int, username string, excludeID int,
 		if resting[acc.ID] != "" && !restedOK {
 			continue
 		}
-		if ok, reason := panelProbe(cfg, acc); !ok {
+		if ok, reason := sessionAliveWithin(cfg, acc, 0); !ok {
 			log.Printf("[LB] skip '%s' (ID:%d) session_probe=%s", acc.Name, acc.ID, reason)
 			lastErr = fmt.Errorf("session_probe:%s", reason)
 			dead[acc.ID] = true

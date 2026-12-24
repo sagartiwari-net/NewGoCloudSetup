@@ -30,7 +30,6 @@ import (
 	"github.com/andybalholm/brotli"
 	_ "github.com/go-sql-driver/mysql"
 	utls "github.com/refraction-networking/utls"
-	"golang.org/x/net/http2"
 	"golang.org/x/net/proxy"
 	proxysec "toolsmandi.com/proxy-security"
 )
@@ -2080,44 +2079,6 @@ func dialChromeALPN(ctx context.Context, addr string, nextProtos []string) (*uTL
 	return &uTLSConn{uConn}, nil
 }
 
-type roundTripper struct {
-	h2      *http2.Transport
-	h1      *http.Transport
-	mu      sync.Mutex
-	h2cc    map[string]*http2.ClientConn
-	dialing map[string]*h2Dial
-}
-
-type h2Dial struct {
-	done chan struct{}
-	cc   *http2.ClientConn
-	err  error
-}
-
-func upstreamConnKey(ctx context.Context, addr string) string {
-	px, _ := ctx.Value(proxyContextKey).(string)
-	return addr + "\n" + strings.TrimSpace(px)
-}
-
-func (rt *roundTripper) sharedH2(key string) *http2.ClientConn {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	cc := rt.h2cc[key]
-	if cc != nil && cc.CanTakeNewRequest() {
-		return cc
-	}
-	return nil
-}
-
-func (rt *roundTripper) rememberH2(key string, cc *http2.ClientConn) {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if rt.h2cc == nil {
-		rt.h2cc = map[string]*http2.ClientConn{}
-	}
-	rt.h2cc[key] = cc
-}
-
 func primeUpstream(cfg Config) {
 	if usesPanelAccountMode(cfg) {
 		return
@@ -2142,51 +2103,9 @@ func primeUpstream(cfg Config) {
 	log.Printf("[PROXY] warmup ready %s", target.Host)
 }
 
-func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	addr := req.URL.Host
-	if !strings.Contains(addr, ":") {
-		if req.URL.Scheme == "https" {
-			addr += ":443"
-		} else {
-			addr += ":80"
-		}
-	}
-	// Probe ALPN only — do NOT call http2.Transport.NewClientConn (panics on
-	// golang.org/x/net@v0.55+ when wrap t1 is nil). Same pattern as Ahrefs.
-	conn, err := dialChrome(req.Context(), addr)
-	if err != nil {
-		return nil, err
-	}
-	proto := conn.ConnectionState().NegotiatedProtocol
-	_ = conn.Close()
-	if proto == "h2" {
-		return rt.h2.RoundTrip(req)
-	}
-	return rt.h1.RoundTrip(req)
-}
-
-func buildChromeHTTPClient() *http.Client {
-	dialTLS := func(ctx context.Context, network, addr string) (net.Conn, error) { return dialChrome(ctx, addr) }
-	h1 := &http.Transport{
-		DialTLSContext: dialTLS, MaxIdleConns: 100, MaxIdleConnsPerHost: 10,
-		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 20 * time.Second,
-		DisableCompression: false, ForceAttemptHTTP2: false,
-	}
-	h2 := &http2.Transport{
-		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-			return dialChrome(ctx, addr)
-		}, DisableCompression: false,
-	}
-	return &http.Client{
-		Transport:     &roundTripper{h2: h2, h1: h1},
-		Timeout:       0,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
 var httpClient = buildChromeHTTPClient()
 
-const proxyBuildTag = "chatgpt-v24-probe-waf"
+const proxyBuildTag = "chatgpt-v25-keepalive"
 
 // ── CLOUDFLARE BYPASS (challenge scripts break on proxy hostname) ─────────────
 

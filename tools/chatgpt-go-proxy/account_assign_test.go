@@ -141,7 +141,12 @@ func TestAccountAssignmentWithDatabase(t *testing.T) {
 	}
 	dead := map[int]bool{}
 	was := panelProbe
-	panelProbe = func(_ Config, acc ToolAccount) (bool, string) { return !dead[acc.ID], "test" }
+	panelProbe = func(_ Config, acc ToolAccount) (bool, string) {
+		if dead[acc.ID] {
+			return false, "logged_out"
+		}
+		return true, "ok"
+	}
 	defer func() { panelProbe = was }()
 
 	open := func(user string) int {
@@ -246,13 +251,24 @@ func TestAccountAssignmentWithDatabase(t *testing.T) {
 	}
 
 	// Logged out in the middle of a session.
+	events := func() (n int) {
+		_ = db.QueryRow(`SELECT COUNT(*) FROM logout_events WHERE website_id=?`, site).Scan(&n)
+		return n
+	}
+	before := events()
+	if _, err := panelSwitchAccount(cfg, "tok-u1", moved, "x", "", "api_auth:Forbidden"); err != errAccountStillSignedIn || events() != before {
+		t.Fatalf("one refused call moved a customer or was reported as a logout: %v", err)
+	}
 	dead[moved] = true
-	next, err := panelSwitchAccount(cfg, "tok-u1", moved, "x", "", "html_failover:test")
+	next, err := panelSwitchAccount(cfg, "tok-u1", moved, "x", "", "html_failover:session_probe:logged_out")
 	if err != nil || next.ID == moved {
 		t.Fatalf("no switch: %v %v", next.ID, err)
 	}
 	dead[next.ID] = true
-	if _, err := panelSwitchAccount(cfg, "tok-u1", next.ID, "x", "", "html_failover:test"); err == nil {
+	if _, err := panelSwitchAccount(cfg, "tok-u1", next.ID, "x", "", "html_failover:session_probe:logged_out"); err == nil {
 		t.Fatal("a dead account was handed out")
+	}
+	if events() <= before {
+		t.Fatal("a real logout was not reported")
 	}
 }

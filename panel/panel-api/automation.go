@@ -245,6 +245,10 @@ func ensureAutomationTables(db *sql.DB) {
 			website_id INTEGER NOT NULL,
 			PRIMARY KEY (job_id, website_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS account_session_ok (
+			account_id INTEGER NOT NULL PRIMARY KEY,
+			ok_at VARCHAR(40) NOT NULL DEFAULT ''
+		)`,
 		`CREATE TABLE IF NOT EXISTS automation_signals (
 			id INTEGER PRIMARY KEY,
 			website_id INTEGER NOT NULL,
