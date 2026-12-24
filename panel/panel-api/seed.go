@@ -217,6 +217,36 @@ func ensureWordHero(db *sql.DB) {
 	log.Printf("added WordHero website %d at wh.upays.in (slug wh)", websiteID)
 }
 
+// Existing panel databases are not re-seeded. Insert Udemy once so the
+// Access tool list can open udmy.upays.in.
+func ensureUdemy(db *sql.DB) {
+	var n int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM websites WHERE name='Udemy' OR domain IN ('udmy.upays.in', '127.0.0.1:4800')`).Scan(&n)
+	if n > 0 {
+		return
+	}
+	var toolID int64
+	err := db.QueryRow(`SELECT id FROM tools WHERE name=?`, "Udemy").Scan(&toolID)
+	if err != nil {
+		res, insErr := db.Exec(`INSERT INTO tools (name, category) VALUES (?,?)`, "Udemy", "Learning")
+		if insErr != nil {
+			log.Printf("udemy tool: %v", insErr)
+			return
+		}
+		toolID, _ = res.LastInsertId()
+	}
+	defaults, _ := json.Marshal(map[string]int{})
+	res, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+		VALUES (?,?,?,?,30,?,1,?)`, toolID, "Udemy", "udmy.upays.in", "secret_udemy", string(defaults), "udmy")
+	if err != nil {
+		log.Printf("udemy website: %v", err)
+		return
+	}
+	websiteID, _ := res.LastInsertId()
+	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "Udemy", `["1"]`)
+	log.Printf("added Udemy website %d at udmy.upays.in (slug udmy)", websiteID)
+}
+
 // Existing panel databases are not re-seeded. Insert Pictory once so the
 // Access tool list can open pctr.upays.in.
 func ensurePictory(db *sql.DB) {
