@@ -2578,8 +2578,18 @@ func patcherScript(cfg Config) string {
         if (EXTRA[ci][0].indexOf('chunk-composing.') !== -1) { CHUNK_COMPOSE = EXTRA[ci][1]; break; }
     }
 
+    // The same addresses are looked at again every second, so the answer is kept.
+    var patched = new Map();
     function patchURL(u) {
         if (typeof u !== 'string') return u;
+        var known = patched.get(u);
+        if (known !== undefined) return known;
+        var out = patchNewURL(u);
+        if (patched.size > 5000) patched.clear();
+        if (u.length < 2000) patched.set(u, out);
+        return out;
+    }
+    function patchNewURL(u) {
         // Strip accidental wrapping quotes (broken relative URLs)
         if (u.length > 1 && ((u.charAt(0) === '"' && u.charAt(u.length-1) === '"') || (u.charAt(0) === "'" && u.charAt(u.length-1) === "'"))) {
             u = u.substring(1, u.length-1);
@@ -2628,7 +2638,7 @@ func patcherScript(cfg Config) string {
     }
 
     rewriteLinks();
-    setInterval(rewriteLinks, 200);
+    setInterval(rewriteLinks, 1000);
 
     // Keep navigations / window.open on the proxy (JS hardcodes https://www.coursera.org)
     function fixNavUrl(u) { return patchURL(u); }
@@ -2811,112 +2821,6 @@ func patcherScript(cfg Config) string {
                 return sb(url, data);
             };
         }
-    } catch (e) {}
-
-    // Hide reconnect banner text node if WS briefly flaps (primary fix is HTTP/1.1 WS)
-    try {
-        var style = document.createElement('style');
-        style.textContent = [
-            '[class*="Reconnect"], [class*="reconnect"], [data-testid*="reconnect" i]',
-            '{ display: none !important; visibility: hidden !important; }'
-        ].join(' ');
-        (document.head || document.documentElement).appendChild(style);
-        var hideReconnect = function() {
-            try {
-                var nodes = document.querySelectorAll('div,span,section,aside');
-                for (var i = 0; i < nodes.length && i < 400; i++) {
-                    var t = nodes[i].childNodes && nodes[i].childNodes.length <= 3 ? (nodes[i].textContent || '') : '';
-                    if (/Trying to reconnect/i.test(t) && t.length < 160) {
-                        nodes[i].style.setProperty('display', 'none', 'important');
-                    }
-                }
-            } catch (e) {}
-        };
-        setInterval(hideReconnect, 2000);
-    } catch (e) {}
-
-    // Hide ONLY the profile/account popover (Accounts + Teams + Log out + Your account).
-    // Broader match + always re-hide (React often resets display after our first pass).
-    try {
-        var accHideStyle = document.createElement('style');
-        accHideStyle.id = 'ocg-hide-account-menu-css';
-        accHideStyle.textContent = [
-            '[data-ocg-hide-account-menu="1"] {',
-            '  display: none !important; visibility: hidden !important;',
-            '  opacity: 0 !important; pointer-events: none !important;',
-            '  width: 0 !important; height: 0 !important; overflow: hidden !important;',
-            '}'
-        ].join('');
-        (document.head || document.documentElement).appendChild(accHideStyle);
-
-        function textLooksLikeAccountMenu(t) {
-            t = String(t || '');
-            if (t.length < 40 || t.length > 8000) return false;
-            if (!/Your account/i.test(t)) return false;
-            if (!/Log out/i.test(t)) return false;
-            if (!/Accounts/i.test(t)) return false;
-            // Pricing OR Settings makes this the account popover, not File/Share menus
-            return /Plans and pricing|Settings/i.test(t);
-        }
-        function markAndNuke(el) {
-            if (!el || el.nodeType !== 1) return;
-            el.setAttribute('data-ocg-hide-account-menu', '1');
-            el.style.setProperty('display', 'none', 'important');
-            el.style.setProperty('visibility', 'hidden', 'important');
-            el.style.setProperty('opacity', '0', 'important');
-            el.style.setProperty('pointer-events', 'none', 'important');
-            try { el.remove(); } catch (e) {
-                try { if (el.parentNode) el.parentNode.removeChild(el); } catch (e2) {}
-            }
-        }
-        function hideAccountProfileMenu() {
-            try {
-                // iLovePDF: avatar / account dropdown only (keep "more" products menu)
-                document.querySelectorAll('.nav-actions li.nav-has-dropdown[data-account="true"]').forEach(function(el) {
-                    el.style.setProperty('display', 'none', 'important');
-                    el.style.setProperty('visibility', 'hidden', 'important');
-                    el.style.setProperty('pointer-events', 'none', 'important');
-                });
-                // 1) Prefer ul[role=menu] with account-settings link
-                var menus = document.querySelectorAll('ul[role="menu"]');
-                for (var i = 0; i < menus.length; i++) {
-                    var ul = menus[i];
-                    if (!ul.querySelector('a[href*="/settings/account"]')) continue;
-                    if (!textLooksLikeAccountMenu(ul.textContent)) continue;
-                    var node = ul, target = ul;
-                    for (var d = 0; d < 10 && node; d++) {
-                        var st = window.getComputedStyle(node);
-                        if (st && (st.position === 'fixed' || st.position === 'absolute')) {
-                            target = node;
-                            if (st.position === 'fixed') break;
-                        }
-                        node = node.parentElement;
-                    }
-                    markAndNuke(target);
-                }
-                // 2) Fallback: any fixed portal whose text is clearly this menu
-                var all = document.querySelectorAll('div');
-                for (var j = 0; j < all.length; j++) {
-                    var div = all[j];
-                    if (div.getAttribute('data-ocg-hide-account-menu') === '1') continue;
-                    var cs = window.getComputedStyle(div);
-                    if (!cs || cs.position !== 'fixed') continue;
-                    if (!div.querySelector('a[href*="/settings/account"]')) continue;
-                    if (!textLooksLikeAccountMenu(div.textContent)) continue;
-                    markAndNuke(div);
-                }
-            } catch (e) {}
-        }
-        hideAccountProfileMenu();
-        new MutationObserver(function() { hideAccountProfileMenu(); })
-            .observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-        setInterval(hideAccountProfileMenu, 250);
-        // Close immediately if user opens avatar menu
-        document.addEventListener('click', function() {
-            setTimeout(hideAccountProfileMenu, 0);
-            setTimeout(hideAccountProfileMenu, 50);
-            setTimeout(hideAccountProfileMenu, 150);
-        }, true);
     } catch (e) {}
 
     // Patch .src / .href property setters (webpack sets these, not setAttribute)
@@ -3365,6 +3269,12 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isTagManagerRequest(r) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		return
+	}
+
 	// ── 2b. Serve cached static assets (skip upstream TLS) ───────────────────────
 	staticKey := staticRequestKey(r, tenantPublicHost(r, cfg), cfg)
 	if ent := getStaticCached(r.Method, staticKey); ent != nil {
@@ -3733,7 +3643,13 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		upstreamReq.Header.Set("Referer", targetBase+"/")
 	}
 
-	upstreamResp, err := doUpstreamWith429Retry(accState, upstreamReq, accountCookieStr)
+	askedAt := time.Now()
+	upstreamResp, err := fetchUpstream(accState, upstreamReq, accountCookieStr, activeAcc.Proxy)
+	status := 0
+	if upstreamResp != nil {
+		status = upstreamResp.StatusCode
+	}
+	noteSlowUpstream(r, status, askedAt, activeAcc.Proxy != "")
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
 		if strings.Contains(err.Error(), "proxy dial") {
@@ -3958,8 +3874,6 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		injectStr += `<style>#authenticated-info-menu,button[data-e2e="header-profile"],.css-xr6jag:has(button[data-e2e="header-profile"]){display:none!important;visibility:hidden!important;pointer-events:none!important}</style>`
 		if strings.TrimSpace(cfg.InjectCSS) != "" {
 			injectStr += "<style>" + cfg.InjectCSS + "</style>"
-			// Keep header nav hidden even after Next.js client navigations/re-renders
-			injectStr += `<script>(function(){function hideSasNav(){document.querySelectorAll('a[href*="/r/sas/advanced-search"],a[href*="/sas/history"]').forEach(function(a){var ul=a.closest("ul");if(ul)ul.style.setProperty("display","none","important");});}hideSasNav();new MutationObserver(hideSasNav).observe(document.documentElement,{childList:true,subtree:true});})();</script>`
 		}
 		// Early scripts MUST run first (hostname spoof + session hydrate).
 		if earlyInject != "" {
@@ -4064,6 +3978,12 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if cl := upstreamResp.Header.Get("Content-Length"); cl != "" {
 		w.Header().Set("Content-Length", cl)
+	}
+	if isMediaType(contentType) {
+		w.Header().Set("X-Accel-Buffering", "no") // straight to the player, not through a file in nginx
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Del("Pragma")
+		w.Header().Del("Expires")
 	}
 	w.WriteHeader(upstreamResp.StatusCode)
 	io.Copy(w, upstreamResp.Body)

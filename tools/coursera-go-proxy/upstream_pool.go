@@ -60,8 +60,9 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func buildChromeHTTPClient() *http.Client {
 	return &http.Client{
-		Transport:     &roundTripper{dial: dialChromeHTTP1},
-		Timeout:       120 * time.Second,
+		Transport: &roundTripper{dial: dialChromeHTTP1},
+		// No Timeout here: it also covers the body, and cut off every video after two minutes.
+		// Waiting for an answer is limited by ResponseHeaderTimeout.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
