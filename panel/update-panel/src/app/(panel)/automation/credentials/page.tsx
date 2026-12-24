@@ -265,7 +265,9 @@ function CredentialForm({
             id="credential-provider"
             value={form.watch("provider")}
             onValueChange={(value) => form.setValue("provider", value, { shouldValidate: true })}
-            items={providers.map((item) => ({ label: item.label, value: item.id }))}
+            items={providers
+              .filter((item) => item.id !== "sellthetrend" || credential?.provider === "sellthetrend")
+              .map((item) => ({ label: item.label, value: item.id }))}
             placeholder="Choose a provider"
             invalid={Boolean(errors.provider)}
           />
@@ -283,7 +285,7 @@ function CredentialForm({
             <FieldDescription>Leave this blank. Paste the saved Ahrefs cookie on the Storage page.</FieldDescription>
           ) : provider === "sellthetrend" ? (
             <FieldDescription>
-              Leave this blank. Their login page has a reCAPTCHA, so the password is never used. Sign in once in your browser with Remember me ticked, then paste the cookie in the mapped account.
+              Leave this blank. Their login page has a reCAPTCHA, so the password is never used. Sign in once in your browser with Remember me ticked, then paste the cookie and that same browser&apos;s user agent in the mapped account.
             </FieldDescription>
           ) : provider === "chatgpt" ? (
             <FieldDescription>

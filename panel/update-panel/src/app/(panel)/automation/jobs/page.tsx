@@ -39,6 +39,9 @@ import { useListPage } from "@/lib/page-size"
 // these providers have no separate homepage job
 const TOOL_ONLY = new Set(["ahrefs", "chatgpt", "zikaanalytics", "erank", "sellthetrend"])
 
+// These keep an account's own cookie alive, so there is no login to choose.
+const COOKIE_ONLY = new Set(["sellthetrend"])
+
 function websiteLabel(website: Pick<AutomationWebsite, "name" | "domain">) {
   const domain = website.domain.trim()
   if (!domain || domain.toLowerCase() === website.name.trim().toLowerCase()) return website.name
@@ -50,7 +53,7 @@ function jobSchema(websites: AutomationWebsite[]) {
     .object({
       name: z.string().trim().min(1, "Enter a name"),
       provider: z.string().min(1, "Choose a provider"),
-      credential_id: z.string().min(1, "Choose a credential"),
+      credential_id: z.string(),
       target_website_id: z.string(),
       target_account_id: z.string(),
       job_kind: z.enum(["tool", "session"]),
@@ -64,11 +67,14 @@ function jobSchema(websites: AutomationWebsite[]) {
       wake_website_ids: z.array(z.string()),
     })
     .superRefine((value, ctx) => {
+      if (value.credential_id === "" && !COOKIE_ONLY.has(value.provider)) {
+        ctx.addIssue({ code: "custom", path: ["credential_id"], message: "Choose a credential" })
+      }
       if (value.job_kind !== "session" && value.target_website_id === "") {
         ctx.addIssue({ code: "custom", path: ["target_website_id"], message: "Choose a website" })
       }
       const website = websites.find((item) => String(item.id) === value.target_website_id)
-      if (value.job_kind !== "session" && website && website.kind !== "recloud" && value.target_account_id === "") {
+      if (value.job_kind !== "session" && website && website.kind !== "recloud" && value.target_account_id === "" && !COOKIE_ONLY.has(value.provider)) {
         ctx.addIssue({ code: "custom", path: ["target_account_id"], message: "Choose an account" })
       }
     })
@@ -524,12 +530,13 @@ function JobForm({
                 form.setValue("interval_minutes", 5, { shouldValidate: true })
               }
               if (value === "sellthetrend" && !job) {
-                form.setValue("interval_minutes", 15, { shouldValidate: true })
+                form.setValue("interval_minutes", 10, { shouldValidate: true })
               }
               const still = options.credentials.find(
                 (item) => String(item.id) === form.getValues("credential_id") && item.provider === value,
               )
               if (!still) form.setValue("credential_id", "")
+              if (form.getValues("target_account_id") === "0") form.setValue("target_account_id", "")
             }}
             items={options.providers.map((item) => ({ label: item.label, value: item.id }))}
             placeholder="Choose a provider"
@@ -537,6 +544,7 @@ function JobForm({
           />
           <FieldError errors={[errors.provider]} />
         </Field>
+        {COOKIE_ONLY.has(provider) ? null : (
         <Field data-invalid={Boolean(errors.credential_id) || undefined}>
           <FieldLabel htmlFor="job-credential">Credential</FieldLabel>
           <ChoiceSelect
@@ -559,6 +567,7 @@ function JobForm({
             </FieldDescription>
           ) : null}
         </Field>
+        )}
         <Field>
           <FieldLabel htmlFor="job-kind">Job</FieldLabel>
           <ChoiceSelect
@@ -580,7 +589,7 @@ function JobForm({
               : provider === "chatgpt"
                 ? "Reads the cookie from Storage or the linked account, refreshes it on chatgpt.com every few minutes, and writes it back to that same account only."
                 : provider === "sellthetrend"
-                  ? "Opens the dashboard with the account's cookie so the session stays alive, and saves the renewed cookie on that same account."
+                  ? "No email or password needed. Each run opens the dashboard with the account's current cookie, user agent, and proxy, then saves the renewed cookie on that same account."
                   : "Homepage only keeps the portal login. A tool job uses that cookie and writes one tool."}
           </FieldDescription>
         </Field>
@@ -607,12 +616,20 @@ function JobForm({
             <FieldLabel htmlFor="job-account">Account</FieldLabel>
             <ChoiceSelect
               id="job-account"
-              value={form.watch("target_account_id")}
+              value={form.watch("target_account_id") || (COOKIE_ONLY.has(provider) ? "0" : "")}
               onValueChange={(value) => form.setValue("target_account_id", value, { shouldValidate: true })}
-              items={(website?.accounts ?? []).map((item) => ({ label: item.name, value: String(item.id) }))}
+              items={[
+                ...(COOKIE_ONLY.has(provider) ? [{ label: "Automatic", value: "0" }] : []),
+                ...(website?.accounts ?? []).map((item) => ({ label: item.name, value: String(item.id) })),
+              ]}
               placeholder="Choose an account"
               invalid={Boolean(errors.target_account_id)}
             />
+            {COOKIE_ONLY.has(provider) ? (
+              <FieldDescription>
+                Automatic uses the account of this website whose cookie was saved last. For several accounts at once, add one job per account.
+              </FieldDescription>
+            ) : null}
             <FieldError errors={[errors.target_account_id]} />
           </Field>
         ) : null}

@@ -23,6 +23,19 @@ func UserAgent(ctx context.Context) string {
 	return strings.TrimSpace(value)
 }
 
+type proxyKey struct{}
+
+// WithProxy carries the proxy the account's customers go through, so the site sees one address.
+func WithProxy(ctx context.Context, proxy *url.URL) context.Context {
+	return context.WithValue(ctx, proxyKey{}, proxy)
+}
+
+// Proxy is nil when the account has none.
+func Proxy(ctx context.Context) *url.URL {
+	proxy, _ := ctx.Value(proxyKey{}).(*url.URL)
+	return proxy
+}
+
 // Cookie is the Chrome-export shape the recloud proxies already accept.
 type Cookie struct {
 	Domain         string   `json:"domain"`

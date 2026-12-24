@@ -1089,13 +1089,41 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			return
 		}
 	}
-	if (job.Provider == "chatgpt" || job.Provider == "sellthetrend") && job.Kind != "session" {
+	if job.Provider == "chatgpt" && job.Kind != "session" {
 		if accountID <= 0 {
 			accountID = s.firstAutomationAccount(site.ID)
 		}
 		userAgent = s.readAccountUserAgent(accountID)
 	}
+	if cookieOnlyProvider(job.Provider) {
+		if accountID = s.cookieOnlyAccount(job); accountID <= 0 {
+			s.failAutomation(job, errNoCookieAccount, secrets)
+			return
+		}
+		userAgent = s.readAccountUserAgent(accountID)
+	}
+	if job.Provider == "sellthetrend" && userAgent == "" {
+		// The cookie must travel with the user agent of the browser it came from, never with a made-up one.
+		s.failAutomation(job, automation.ErrUserAgent, secrets)
+		return
+	}
 	ctx = automation.WithUserAgent(ctx, userAgent)
+	accountCookie := ""
+	var cookiePrint [32]byte
+	if cookieOnlyProvider(job.Provider) {
+		proxy, set := s.readAccountProxy(accountID)
+		if set && proxy == nil {
+			s.failAutomation(job, errAccountProxy, secrets)
+			return
+		}
+		ctx = automation.WithProxy(ctx, proxy)
+		secrets = append(secrets, proxySecrets(proxy)...)
+		accountCookie = s.accountCookieText(accountID)
+		cookiePrint = cookieFingerprint(accountCookie, userAgent, proxyText(proxy))
+		if s.waitingForCookie(job, cookiePrint) {
+			return
+		}
+	}
 	if job.Provider == "chatgpt" {
 		ctx = chatgpt.WithLoginEmail(ctx, username)
 		var totpEnc string
@@ -1120,11 +1148,9 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			stored = fromAccount
 		}
 	}
-	if job.Provider == "sellthetrend" {
-		// Customers use the account cookie, and a fresh one is pasted there.
-		if fromAccount := s.readAccountCookies(accountID); sellthetrend.HasSession(fromAccount) {
-			stored = fromAccount
-		}
+	if cookieOnlyProvider(job.Provider) {
+		// Only the account cookie counts: customers use it and a fresh one is pasted there.
+		stored = parseStoredCookies(accountCookie)
 	}
 	secrets = append(secrets, cookieValues(stored)...)
 	log.Printf("[automation] job %d stored cookies %d [%s]", job.ID, len(stored), automation.Names(stored))
@@ -1158,7 +1184,11 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 			s.writeAutomationLog(job, "info", "session still valid", secrets)
 			log.Printf("[automation] job %d session still valid", job.ID)
 			portal = updated
+			signedOut.Delete(job.ID)
 		} else if portal, err = s.loginForAutomationJob(ctx, recipe, job, username, password, secrets); err != nil {
+			if cookieOnlyProvider(job.Provider) {
+				signedOut.Store(job.ID, cookiePrint)
+			}
 			s.failAutomation(job, err, append(secrets, cookieValues(portal)...))
 			return
 		} else {
@@ -1322,6 +1352,11 @@ func (s *server) runAutomationJob(ctx context.Context, id int) {
 		}
 		message = "updated " + strconv.Itoa(poolUpdated) + " recloud pool slot(s)"
 	} else {
+		if cookieOnlyProvider(job.Provider) && s.accountCookieText(accountID) != accountCookie {
+			s.writeAutomationLog(job, "info", errCookieChanged.Error(), nil)
+			s.finishAutomation(job, "ok", errCookieChanged.Error())
+			return
+		}
 		accountID, err = s.writeAutomationAccountCookie(site, accountID, raw)
 		if err != nil {
 			s.failAutomation(job, errAutomationLoginPage, append(secrets, raw))
@@ -3345,14 +3380,17 @@ func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Use 0 to turn the timer off, or 5 to 1440 minutes")
 		return
 	}
-	var credProvider string
-	if err := s.db.QueryRow(`SELECT provider FROM automation_credentials WHERE id=?`, body.CredentialID).Scan(&credProvider); err != nil {
-		writeErr(w, 400, "Choose a credential")
-		return
-	}
-	if credProvider != body.Provider {
-		writeErr(w, 400, "Credential provider does not match the job")
-		return
+	makeCredential := cookieOnlyProvider(body.Provider) && body.CredentialID <= 0
+	if !makeCredential {
+		var credProvider string
+		if err := s.db.QueryRow(`SELECT provider FROM automation_credentials WHERE id=?`, body.CredentialID).Scan(&credProvider); err != nil {
+			writeErr(w, 400, "Choose a credential")
+			return
+		}
+		if credProvider != body.Provider {
+			writeErr(w, 400, "Credential provider does not match the job")
+			return
+		}
 	}
 	body.JobKind = strings.TrimSpace(body.JobKind)
 	if body.JobKind != "session" {
@@ -3377,7 +3415,7 @@ func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.JobKind == "session" || site.Kind == "recloud" || site.Kind == "recloud_pool" {
 		body.TargetAccountID = 0
-	} else {
+	} else if !cookieOnlyProvider(body.Provider) || body.TargetAccountID > 0 {
 		var accountWebsite int
 		if err := s.db.QueryRow(`SELECT website_id FROM accounts WHERE id=?`, body.TargetAccountID).Scan(&accountWebsite); err != nil || accountWebsite != site.ID {
 			writeErr(w, 400, "Choose an account")
@@ -3388,8 +3426,25 @@ func (s *server) saveAutomationJob(w http.ResponseWriter, r *http.Request) {
 	if body.Enabled {
 		enabled = 1
 	}
+	if cookieOnlyProvider(body.Provider) {
+		// Two jobs on one account would overwrite each other's renewed cookie. Account 0 is "automatic", one per website.
+		var other string
+		if s.db.QueryRow(`SELECT name FROM automation_jobs WHERE provider=? AND target_website_id=? AND target_account_id=? AND id<>? LIMIT 1`,
+			body.Provider, body.TargetWebsiteID, body.TargetAccountID, body.ID).Scan(&other) == nil {
+			writeErr(w, 400, "This account already has a job: "+other)
+			return
+		}
+	}
 	now := time.Now().UTC()
 	stamp := now.Format(time.RFC3339)
+	if makeCredential {
+		id, err := s.createCookieOnlyCredential(body.Name, body.Provider, stamp)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		body.CredentialID = id
+	}
 	if body.ID == 0 {
 		next := now.Add(time.Duration(body.IntervalMinutes) * time.Minute).Format(time.RFC3339)
 		if body.JobKind == "session" {
@@ -3510,8 +3565,11 @@ func (s *server) deleteAutomationJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Choose a job")
 		return
 	}
+	var credentialID int
+	_ = s.db.QueryRow(`SELECT credential_id FROM automation_jobs WHERE id=?`, id).Scan(&credentialID)
 	_, _ = s.db.Exec(`DELETE FROM automation_job_sites WHERE job_id=?`, id)
 	_, _ = s.db.Exec(`DELETE FROM automation_jobs WHERE id=?`, id)
+	s.dropCookieOnlyCredential(credentialID)
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 

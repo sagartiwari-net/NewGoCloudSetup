@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -59,6 +60,26 @@ func TestCheckRenewsTheSession(t *testing.T) {
 	}
 }
 
+func TestCookiePastedFromAChat(t *testing.T) {
+	site(t, false)
+	link := "[www.sellthetrend.com](https://www.sellthetrend.com)"
+	pasted := []automation.Cookie{{Name: sessionCookie, Value: "live", Domain: link}, {Name: "remember_web_abc", Value: "good", Domain: link}}
+	for _, cookies := range [][]automation.Cookie{pasted, WithoutSession(pasted)} {
+		ok, got, err := Recipe{}.Check(context.Background(), cookies)
+		if !ok || err != nil || value(got, sessionCookie) != "renewed" {
+			t.Fatalf("ok=%v err=%v", ok, err)
+		}
+		for _, cookie := range got {
+			if strings.Contains(cookie.Domain, "(") {
+				t.Fatalf("domain %q was not cleaned", cookie.Domain)
+			}
+		}
+	}
+	if len(WithoutSession(pasted)) != 1 {
+		t.Fatal("only Remember me should be left")
+	}
+}
+
 func TestCheckTellsSignedOutFromTrouble(t *testing.T) {
 	dead := []automation.Cookie{{Name: sessionCookie, Value: "old"}}
 	site(t, false)
@@ -75,5 +96,24 @@ func TestLoginNeverSendsThePassword(t *testing.T) {
 	_, err := Recipe{}.Login(context.Background(), "user@example.com", "secret")
 	if err == nil || !strings.Contains(err.Error(), "Remember me") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestCheckGoesThroughTheAccountProxy(t *testing.T) {
+	site(t, false)
+	used := 0
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		used++
+		if r.Header.Get("User-Agent") != "Browser A" {
+			t.Errorf("user agent %q", r.Header.Get("User-Agent"))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxy.Close()
+	address, _ := url.Parse(proxy.URL)
+	origin = "http://site.invalid"
+	ctx := automation.WithProxy(automation.WithUserAgent(context.Background(), "Browser A"), address)
+	if ok, _, err := (Recipe{}).Check(ctx, []automation.Cookie{{Name: sessionCookie, Value: "live"}}); !ok || err != nil || used != 1 {
+		t.Fatalf("ok=%v err=%v used=%d", ok, err, used)
 	}
 }

@@ -26,7 +26,13 @@ const (
 var (
 	origin = "https://www.sellthetrend.com"
 	client = &http.Client{
-		Timeout:       30 * time.Second,
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               func(req *http.Request) (*url.URL, error) { return automation.Proxy(req.Context()), nil },
+			TLSHandshakeTimeout: 15 * time.Second,
+			ForceAttemptHTTP2:   true,
+			IdleConnTimeout:     time.Minute,
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
@@ -108,7 +114,7 @@ func header(cookies []automation.Cookie) string {
 	var kept []automation.Cookie
 	for _, cookie := range cookies {
 		cookie.Name = strings.TrimSpace(cookie.Name)
-		domain := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cookie.Domain)), ".")
+		domain := strings.TrimPrefix(strings.ToLower(plainDomain(cookie.Domain)), ".")
 		if cookie.Name == "" || cookie.Value == "" || (domain != "" && domain != "sellthetrend.com" && domain != "www.sellthetrend.com") {
 			continue
 		}
@@ -126,6 +132,26 @@ func header(cookies []automation.Cookie) string {
 		parts = append(parts, cookie.Name+"="+cookie.Value)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// plainDomain undoes a chat app turning the domain into a link: "[www.x.com](https://www.x.com)".
+func plainDomain(domain string) string {
+	domain = strings.TrimSpace(domain)
+	if text, _, link := strings.Cut(domain, "]("); link {
+		return strings.TrimPrefix(text, "[")
+	}
+	return domain
+}
+
+// WithoutSession drops the short-lived cookies, as if the session had ended. What is left is Remember me.
+func WithoutSession(cookies []automation.Cookie) []automation.Cookie {
+	var out []automation.Cookie
+	for _, cookie := range cookies {
+		if name := strings.TrimSpace(cookie.Name); name != sessionCookie && name != "PHPSESSID" && name != "XSRF-TOKEN" {
+			out = append(out, cookie)
+		}
+	}
+	return out
 }
 
 // merge puts the cookies the site just set in place of the old ones and keeps the rest.
@@ -157,6 +183,7 @@ func merge(stored []automation.Cookie, fresh []*http.Cookie) []automation.Cookie
 	out := make([]automation.Cookie, 0, len(stored)+len(added))
 	for _, cookie := range stored {
 		if !replaced[strings.TrimSpace(cookie.Name)] {
+			cookie.Domain = plainDomain(cookie.Domain)
 			out = append(out, cookie)
 		}
 	}
