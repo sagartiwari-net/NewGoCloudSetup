@@ -13,11 +13,16 @@ import (
 
 func scopedGet(t *testing.T, url, proxy string, acc ToolAccount) *http.Response {
 	t.Helper()
+	return visitorGet(t, url, proxy, "visitor", acc)
+}
+
+func visitorGet(t *testing.T, url, proxy, session string, acc ToolAccount) *http.Response {
+	t.Helper()
 	ctx := context.WithValue(context.Background(), proxyContextKey, proxy)
 	base := quillbotAccountCookie(acc.Cookie)
 	cookie := base
 	if acc.ID != 0 {
-		scope := newCookieScope(acc, base)
+		scope := newCookieScope(acc, session, base)
 		cookie = applyLocalCookieOverlay(scope, base)
 		ctx = withCookieScope(ctx, scope)
 	}
@@ -140,5 +145,37 @@ func TestHiddenFrameDoesNotReload(t *testing.T) {
 	writeQuillbotBlankFrame(rec)
 	if strings.Contains(rec.Body.String(), "<script") {
 		t.Fatal("blank frame must not run anything")
+	}
+}
+
+func TestPassStaysWithItsVisitorAndEndsOnSave(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Got", r.Header.Get("Cookie"))
+		if v := r.URL.Query().Get("set"); v != "" {
+			w.Header().Set("Set-Cookie", "cf_clearance="+v+"; Path=/")
+		}
+	}))
+	defer srv.Close()
+	acc := ToolAccount{ID: 905, Cookie: "sid=e", CookieSavedAt: "1"}
+	visitorGet(t, srv.URL+"?set=one", "", "s1", acc)
+	if got := visitorGet(t, srv.URL, "", "s1", acc).Header.Get("X-Got"); !strings.Contains(got, "cf_clearance=one") {
+		t.Fatalf("visitor lost their own pass: %q", got)
+	}
+	if got := visitorGet(t, srv.URL, "", "s2", acc).Header.Get("X-Got"); got != "sid=e" {
+		t.Fatalf("another visitor got the pass: %q", got)
+	}
+	acc.CookieSavedAt = "2"
+	if got := visitorGet(t, srv.URL, "", "s1", acc).Header.Get("X-Got"); got != "sid=e" {
+		t.Fatalf("old pass survived a save in the panel: %q", got)
+	}
+	localCookieMu.Lock()
+	defer localCookieMu.Unlock()
+	owner := cookieOwner{905, "s1"}
+	if _, ok := localCookieOverlay[owner]; !ok {
+		t.Fatal("expected a remembered visitor")
+	}
+	dropIdleCookies(time.Now().Add(4 * time.Hour))
+	if _, ok := localCookieOverlay[owner]; ok {
+		t.Fatal("idle visitor was not forgotten")
 	}
 }

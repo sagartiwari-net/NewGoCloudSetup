@@ -519,6 +519,8 @@ type ToolAccount struct {
 	UserAgent string
 	Proxy     string
 	ShowLimit bool
+	// CookieSavedAt changes when the login is saved again in the panel.
+	CookieSavedAt string
 }
 
 func selectActiveAccount() (ToolAccount, error) {
@@ -775,13 +777,14 @@ func dedupeCookieHeader(header string) string {
 // cookie.txt alone goes stale → Cloudflare 429 "bad request".
 var (
 	localCookieMu      sync.Mutex
-	localCookieOverlay = map[int]scopedCookies{}
+	localCookieOverlay = map[cookieOwner]scopedCookies{}
 )
 
-// scopedCookies are the rotated cookies of one account in one scope state.
+// scopedCookies are the rotated cookies of one visitor in one scope state.
 type scopedCookies struct {
 	state  string
 	values map[string]string
+	usedAt time.Time
 }
 
 var absorbCookieNames = map[string]bool{
@@ -824,10 +827,12 @@ func mapToCookieHeader(m map[string]string) string {
 func applyLocalCookieOverlay(scope cookieScope, base string) string {
 	localCookieMu.Lock()
 	defer localCookieMu.Unlock()
-	saved := localCookieOverlay[scope.accountID]
+	saved := localCookieOverlay[scope.owner]
 	if saved.state != scope.state || len(saved.values) == 0 {
 		return base
 	}
+	saved.usedAt = time.Now()
+	localCookieOverlay[scope.owner] = saved
 	m := cookieHeaderToMap(base)
 	for k, v := range saved.values {
 		if v != "" {
@@ -840,7 +845,7 @@ func applyLocalCookieOverlay(scope cookieScope, base string) string {
 func absorbUpstreamSetCookies(scope cookieScope, h http.Header) (changed bool) {
 	localCookieMu.Lock()
 	defer localCookieMu.Unlock()
-	saved := localCookieOverlay[scope.accountID]
+	saved := localCookieOverlay[scope.owner]
 	if saved.state != scope.state || saved.values == nil {
 		saved = scopedCookies{state: scope.state, values: map[string]string{}}
 	}
@@ -862,11 +867,13 @@ func absorbUpstreamSetCookies(scope cookieScope, h http.Header) (changed bool) {
 		if saved.values[name] != val {
 			saved.values[name] = val
 			changed = true
-			log.Printf("[COOKIE] Absorbed Set-Cookie %s (len=%d) account=%d", name, len(val), scope.accountID)
+			log.Printf("[COOKIE] Absorbed Set-Cookie %s (len=%d) account=%d", name, len(val), scope.owner.accountID)
 		}
 	}
 	if changed {
-		localCookieOverlay[scope.accountID] = saved
+		saved.usedAt = time.Now()
+		localCookieOverlay[scope.owner] = saved
+		dropIdleCookies(saved.usedAt)
 	}
 	return changed
 }
@@ -2989,7 +2996,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	accountCookieStr := ""
 	if !staticFast {
 		baseCookie := quillbotAccountCookie(activeAcc.Cookie)
-		scope := newCookieScope(activeAcc, baseCookie)
+		scope := newCookieScope(activeAcc, sessionToken, baseCookie)
 		accountCookieStr = applyLocalCookieOverlay(scope, baseCookie)
 		upstreamReq = upstreamReq.WithContext(withCookieScope(upstreamReq.Context(), scope))
 	}
@@ -3547,7 +3554,7 @@ func warmCFCookies(cfg Config) {
 				continue
 			}
 			fileCookie := parseCookieFromDB(raw)
-			scope := newCookieScope(ToolAccount{ID: 1, UserAgent: cfg.UserAgent}, fileCookie)
+			scope := newCookieScope(ToolAccount{ID: 1, UserAgent: cfg.UserAgent}, "warmup", fileCookie)
 			base := applyLocalCookieOverlay(scope, fileCookie)
 			req, err := http.NewRequest("GET", strings.TrimRight(cfg.TargetURL, "/")+"/", nil)
 			if err != nil {

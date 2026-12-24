@@ -350,7 +350,7 @@ func servePanelAccess(w http.ResponseWriter, r *http.Request, cfg Config) {
 const panelAccountSelect = `SELECT a.id, a.name, a.cookie,
 	CASE WHEN a.user_agent != '' THEN a.user_agent ELSE COALESCE(ua.user_agent, '') END,
 	CASE WHEN TRIM(COALESCE(p.endpoint, '')) != '' THEN p.endpoint ELSE a.proxy END,
-	a.show_limit
+	a.show_limit, COALESCE(a.cookie_updated_at, '')
 	FROM accounts a
 	JOIN websites w ON w.id = a.website_id
 	LEFT JOIN user_agents ua ON ua.id = a.user_agent_id
@@ -473,7 +473,7 @@ func loadPanelSessionAccount(cfg Config, sessionToken string) (ToolAccount, erro
 func scanPanelAccount(row *sql.Row) (ToolAccount, error) {
 	var acc ToolAccount
 	var showLimit int
-	if err := row.Scan(&acc.ID, &acc.Name, &acc.Cookie, &acc.UserAgent, &acc.Proxy, &showLimit); err != nil {
+	if err := row.Scan(&acc.ID, &acc.Name, &acc.Cookie, &acc.UserAgent, &acc.Proxy, &showLimit, &acc.CookieSavedAt); err != nil {
 		return ToolAccount{}, err
 	}
 	acc.ShowLimit = showLimit == 1

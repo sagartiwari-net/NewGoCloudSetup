@@ -12,25 +12,39 @@ import (
 )
 
 // Cloudflare ties __cf_bm and cf_clearance to the address and browser they
-// were issued for. Every account therefore keeps its own copy. Sharing one
-// copy sends account A's cookie from account B's address, and Cloudflare
-// answers that with its check page.
-type cookieScope struct {
+// were issued for. Every visitor of every account therefore keeps their own
+// copy, as a browser would. With one copy per account, a pass refused for one
+// visitor was sent for everybody else too.
+type cookieOwner struct {
 	accountID int
-	state     string
+	session   string
+}
+
+type cookieScope struct {
+	owner cookieOwner
+	state string
 }
 
 const cookieScopeKey contextKey = "cookie_scope"
 
-// newCookieScope changes when the account's address, browser or saved
-// Cloudflare cookies change, so a cookie pasted in the panel always wins over
-// what was remembered for the previous one.
-func newCookieScope(acc ToolAccount, baseCookie string) cookieScope {
+// newCookieScope changes when the account's address, browser or saved login
+// changes, so saving the account in the panel always wins over what was
+// remembered for the previous one.
+func newCookieScope(acc ToolAccount, session, baseCookie string) cookieScope {
 	saved := cookieHeaderToMap(baseCookie)
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		strings.TrimSpace(acc.Proxy), acc.UserAgent, saved["cf_clearance"], saved["__cf_bm"],
+		strings.TrimSpace(acc.Proxy), acc.UserAgent, saved["cf_clearance"], saved["__cf_bm"], acc.CookieSavedAt,
 	}, "\x00")))
-	return cookieScope{accountID: acc.ID, state: hex.EncodeToString(sum[:8])}
+	return cookieScope{owner: cookieOwner{acc.ID, session}, state: hex.EncodeToString(sum[:8])}
+}
+
+// dropIdleCookies forgets visitors who have been away. localCookieMu is held.
+func dropIdleCookies(now time.Time) {
+	for owner, saved := range localCookieOverlay {
+		if now.Sub(saved.usedAt) > 3*time.Hour {
+			delete(localCookieOverlay, owner)
+		}
+	}
 }
 
 func withCookieScope(ctx context.Context, scope cookieScope) context.Context {
