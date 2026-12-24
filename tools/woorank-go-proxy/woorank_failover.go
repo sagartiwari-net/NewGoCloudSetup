@@ -1,17 +1,25 @@
 package main
 
 import (
+	"bytes"
 	"html"
 	"log"
 	"net/http"
-	"strings"
 )
 
-func woorankLoggedOutHTML(body []byte) bool {
-	if len(body) == 0 {
-		return false
+// woorankLoggedOutHTML reports the page WooRank sends without a valid login.
+// The text "You are not authorized to access this page" proves nothing: every
+// WooRank page, logged in or not, carries it in its list of translations.
+func woorankLoggedOutHTML(status int, body []byte) bool {
+	switch status {
+	case http.StatusUnauthorized:
+		return true
+	case http.StatusForbidden:
+		return bytes.Contains(body, []byte("session auth error")) ||
+			bytes.Contains(body, []byte(`__INITIAL_STATE__ = {"user":{},`)) ||
+			bytes.Contains(body, []byte(`__INITIAL_STATE__ = {"user":null,`))
 	}
-	return strings.Contains(strings.ToLower(string(body)), "you are not authorized to access this page")
+	return false
 }
 
 const woorankSwitchRetryScript = `<script>
@@ -84,7 +92,7 @@ func woorankLoginWallWatchScript() string {
   var started = false;
   function wall() {
     var text = "";
-    try { text = (document.body && (document.body.innerText || document.body.textContent) || "").toLowerCase(); } catch (e) {}
+    try { text = (document.body && document.body.innerText || "").toLowerCase(); } catch (e) {}
     return text.indexOf("you are not authorized to access this page") !== -1;
   }
   function arm() {

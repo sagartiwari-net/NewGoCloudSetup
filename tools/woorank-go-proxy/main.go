@@ -3468,7 +3468,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		logUpstream(bodyBytes)
 
-		if usesPanelAccountMode(cfg) && isDocumentNavigation(r) && sessionToken != "" && activeAcc.ID > 0 && woorankLoggedOutHTML(bodyBytes) {
+		if usesPanelAccountMode(cfg) && isDocumentNavigation(r) && sessionToken != "" && activeAcc.ID > 0 && woorankLoggedOutHTML(upstreamResp.StatusCode, bodyBytes) {
 			serveWoorankLogoutSwitch(w, cfg, sessionToken, currentUser, activeAcc)
 			return
 		}
