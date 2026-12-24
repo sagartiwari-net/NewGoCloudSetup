@@ -53,8 +53,17 @@ sleep 2
 
 answer="$(curl -sk --max-time 5 --resolve "${HOST}:443:127.0.0.1" "https://${HOST}/__gt4port" || true)"
 echo "Old maps: ${BACKUPS}"
+# Some sites (*.prideseotools.com) have no /__gt4port block, so the tool itself answers.
+# Then the site must give the same status as the tool asked directly. An unmapped host gives 404.
+via_site="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "${HOST}:443:127.0.0.1" "https://${HOST}/__gt4port" || true)"
+direct="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "Host: ${HOST}" -H "X-Forwarded-Proto: https" "http://127.0.0.1:${PORT}/__gt4port" || true)"
 if grep -q "tool_port=${PORT}\b" <<<"${answer}"; then
   echo "OK: ${HOST} -> ${PORT}"
+elif ! grep -q "tool_port=" <<<"${answer}" && [[ "${via_site}" == "${direct}" && "${direct}" != "000" && "${direct}" != "404" ]]; then
+  echo "OK: ${HOST} -> ${PORT} (tool answered ${direct})"
+elif [[ "${direct}" == "000" ]]; then
+  echo "TOOL NOT RUNNING on port ${PORT}: the map is fine, build and start the tool."
+  exit 1
 else
   echo "NOT ROUTING YET: ${answer:0:200}"
   echo "Files that define the map, in load order (last one wins):"
