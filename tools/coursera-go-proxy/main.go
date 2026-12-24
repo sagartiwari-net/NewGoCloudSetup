@@ -1046,14 +1046,24 @@ func serveStaticCached(w http.ResponseWriter, r *http.Request, ent *staticCacheE
 	if ent.contentType != "" {
 		w.Header().Set("Content-Type", ent.contentType)
 	}
-	if ent.encoding != "" {
-		w.Header().Set("Content-Encoding", ent.encoding)
+	if isScriptPath(r.URL.Path) {
+		w.Header().Set("Cache-Control", scriptBrowserCache)
+	}
+	body, encoding := ent.body, ent.encoding
+	if encoding == "gzip" && !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if plain, err := gunzipBytes(body); err == nil {
+			body, encoding = plain, ""
+		}
+	}
+	if encoding != "" {
+		w.Header().Set("Content-Encoding", encoding)
+		w.Header().Add("Vary", "Accept-Encoding")
 	}
 	w.Header().Set("X-OCG-Cache", "HIT")
-	w.Header().Set("Content-Length", strconv.Itoa(len(ent.body)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(ent.status)
 	if r.Method != http.MethodHead {
-		w.Write(ent.body)
+		w.Write(body)
 	}
 }
 
@@ -2208,35 +2218,6 @@ func dialChromeALPN(ctx context.Context, addr string, nextProtos []string) (*uTL
 	return &uTLSConn{uConn}, nil
 }
 
-type roundTripper struct {
-	h1 *http.Transport
-}
-
-func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if px, ok := req.Context().Value(proxyContextKey).(string); ok && strings.TrimSpace(px) != "" {
-		if rt.h1 != nil {
-			rt.h1.CloseIdleConnections()
-		}
-	}
-	return rt.h1.RoundTrip(req)
-}
-
-func buildChromeHTTPClient() *http.Client {
-	// Force ALPN http/1.1 — h2 ClientHello triggers CF "Just a moment..." on artboard.
-	dialTLS := func(ctx context.Context, network, addr string) (net.Conn, error) { return dialChromeHTTP1(ctx, addr) }
-	h1 := &http.Transport{
-		DialTLSContext: dialTLS, MaxIdleConns: 200, MaxIdleConnsPerHost: 32,
-		IdleConnTimeout: 120 * time.Second, TLSHandshakeTimeout: 15 * time.Second,
-		DisableCompression: false, ForceAttemptHTTP2: false,
-		ResponseHeaderTimeout: 60 * time.Second,
-	}
-	return &http.Client{
-		Transport:     &roundTripper{h1: h1},
-		Timeout:       120 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
 var httpClient = buildChromeHTTPClient()
 
 // ── URL REWRITING HELPERS ─────────────────────────────────────────────────────
@@ -2300,7 +2281,9 @@ func fixCourseraImageProxyURLs(body []byte, cfg Config, publicBase string) []byt
 	}
 	s := string(body)
 	publicBase = strings.TrimRight(publicBase, "/")
-	for i, extra := range cfg.ExtraCDNDomains {
+	// Highest number first: "/extra-cdn-1" is also the start of "/extra-cdn-10".
+	for i := len(cfg.ExtraCDNDomains) - 1; i >= 0; i-- {
+		extra := cfg.ExtraCDNDomains[i]
 		host := strings.TrimPrefix(strings.TrimPrefix(extra, "https://"), "http://")
 		host = strings.Split(host, "/")[0]
 		if host == "" {
@@ -2343,7 +2326,9 @@ func restoreImageProxyRequestPath(path string, cfg Config, publicBase string) st
 	head := path[:idx+len(marker)]
 	tail := path[idx+len(marker):]
 	publicBase = strings.TrimRight(publicBase, "/")
-	for i, extra := range cfg.ExtraCDNDomains {
+	// Highest number first: "/extra-cdn-1" is also the start of "/extra-cdn-10".
+	for i := len(cfg.ExtraCDNDomains) - 1; i >= 0; i-- {
+		extra := cfg.ExtraCDNDomains[i]
 		host := strings.TrimPrefix(strings.TrimPrefix(extra, "https://"), "http://")
 		host = strings.Split(host, "/")[0]
 		if host == "" {
@@ -3386,7 +3371,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 2b. Serve cached static assets (skip upstream TLS) ───────────────────────
-	if ent := getStaticCached(r.Method, path); ent != nil {
+	staticKey := staticRequestKey(r, tenantPublicHost(r, cfg), cfg)
+	if ent := getStaticCached(r.Method, staticKey); ent != nil {
 		serveStaticCached(w, r, ent)
 		return
 	}
@@ -4025,7 +4011,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(contentType, "application/json") {
 				bodyBytes = stripSubresourceIntegrity(bodyBytes)
 			} else if strings.Contains(contentType, "text/css") {
-				putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
+				putStaticCached(r.Method, staticKey, upstreamResp.StatusCode, contentType, "", bodyBytes)
 			}
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)
@@ -4042,15 +4028,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			bodyBytes = scrubCourseraEnvJS(bodyBytes)
 			bodyBytes = applyTextReplacements(bodyBytes, cfg)
 			w.Header().Del("Content-Encoding")
-			// Never long-cache scrubbed JS — stale hostname-baseURL copies break APIs.
-			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-			w.Header().Set("Pragma", "no-cache")
-			w.Header().Set("Expires", "0")
 			if contentType != "" {
 				w.Header().Set("Content-Type", contentType)
 			}
-			w.WriteHeader(upstreamResp.StatusCode)
-			w.Write(bodyBytes)
+			writeScript(w, r, staticKey, contentType, bodyBytes)
 			return
 		}
 	}
@@ -4076,7 +4057,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if isCacheableStaticPath(path) && upstreamResp.StatusCode == 200 {
 		bodyBytes, err := io.ReadAll(upstreamResp.Body)
 		if err == nil {
-			putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, ce, bodyBytes)
+			putStaticCached(r.Method, staticKey, upstreamResp.StatusCode, contentType, ce, bodyBytes)
 			w.Header().Set("Content-Length", strconv.Itoa(len(bodyBytes)))
 			w.Header().Set("X-OCG-Cache", "MISS")
 			w.WriteHeader(upstreamResp.StatusCode)

@@ -116,6 +116,7 @@ func startCDNCacheSweep() {
 		for {
 			time.Sleep(30 * time.Minute)
 			sweepCDNCache()
+			sweepStaticMemory()
 		}
 	}()
 }
