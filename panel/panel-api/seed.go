@@ -247,6 +247,36 @@ func ensureUdemy(db *sql.DB) {
 	log.Printf("added Udemy website %d at udmy.upays.in (slug udmy)", websiteID)
 }
 
+// Existing panel databases are not re-seeded. Insert TradingView once so the
+// Access tool list can open trdv.upays.in.
+func ensureTradingView(db *sql.DB) {
+	var n int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM websites WHERE name='TradingView' OR domain IN ('trdv.upays.in', '127.0.0.1:5401')`).Scan(&n)
+	if n > 0 {
+		return
+	}
+	var toolID int64
+	err := db.QueryRow(`SELECT id FROM tools WHERE name=?`, "TradingView").Scan(&toolID)
+	if err != nil {
+		res, insErr := db.Exec(`INSERT INTO tools (name, category) VALUES (?,?)`, "TradingView", "Trading")
+		if insErr != nil {
+			log.Printf("tradingview tool: %v", insErr)
+			return
+		}
+		toolID, _ = res.LastInsertId()
+	}
+	defaults, _ := json.Marshal(map[string]int{})
+	res, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+		VALUES (?,?,?,?,30,?,1,?)`, toolID, "TradingView", "trdv.upays.in", "secret_tradingview", string(defaults), "trdv")
+	if err != nil {
+		log.Printf("tradingview website: %v", err)
+		return
+	}
+	websiteID, _ := res.LastInsertId()
+	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "TradingView", `["tradingview"]`)
+	log.Printf("added TradingView website %d at trdv.upays.in (slug trdv)", websiteID)
+}
+
 // Existing panel databases are not re-seeded. Insert Pictory once so the
 // Access tool list can open pctr.upays.in.
 func ensurePictory(db *sql.DB) {

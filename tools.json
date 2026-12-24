@@ -1018,6 +1018,13 @@
       "subdomain": "udemy",
       "port": 4800,
       "fqdn": "udmy.upays.in"
+    },
+    {
+      "tool": "tradingview",
+      "folder": "tradingview-go-proxy",
+      "subdomain": "tradingview",
+      "port": 5401,
+      "fqdn": "trdv.upays.in"
     }
   ]
 }

@@ -365,6 +365,41 @@ Reseller ko dena ho: map mein `udmy.<reseller domain>` → `4800`, panel mein to
 
 ---
 
+## TradingView (owner)
+
+| Field | Value |
+|-------|--------|
+| Tool | TradingView |
+| Public host | `trdv.upays.in` (keyword **trdv**) |
+| Port | `5401` |
+| Upstream | `https://www.tradingview.com` (API hosts `/ext-host/<host>/` se) |
+| Home | `/chart/` |
+| Login cookie | Chrome cookie array (`sessionid` aur `sessionid_sign` dono zaroori) + usi browser ka user agent |
+| Folder | `tools/tradingview-go-proxy` |
+| Overlay | `deploy/configs/tradingview.config.overlay.json` |
+| Access slug | `trdv` |
+| Blocked | account, settings, billing, pricing, support, refer, publish, logout, broker trading |
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo && git pull origin main
+./deploy/build-one.sh tradingview && ./deploy/install-systemd-tool.sh tradingview
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh                  # website row: ensureTradingView in seed.go
+./deploy/add-map-host.sh trdv.upays.in                                  # nginx map, sab copies
+```
+
+Phir panel: Mapped Accounts mein cookie + user agent, Product Mapping mein asli aMember id (seed ka `tradingview` sirf placeholder hai), Access se naya link.
+
+Dhyan rahe:
+
+- Price WebSocket se aata hai, isliye nginx mein `Upgrade` / `Connection $connection_upgrade` headers zaroori hain (wildcard template mein hain).
+- TradingView khud ginta hai ki account kitni jagah khula hai. Zyada users ke liye zyada accounts jodo.
+- Ek account ke sab users ko wahi layouts, drawings, watchlist aur alerts dikhte hain, aur koi bhi unhe badal ya delete kar sakta hai. Account sirf apne paas ka ho.
+- NSE ka real-time data tab milega jab account owner asli TradingView par exchange agreement bharega.
+
+Reseller ko dena ho: map mein `trdv.<reseller domain>` → `5401`, panel mein tool **TradingView** ki nayi website + uska apna account, phir `./deploy/add-map-host.sh trdv.<reseller domain>`.
+
+---
+
 ## RankyTools (owner) — ChatGPT offline
 
 | Tool | Host | Port | Status |
