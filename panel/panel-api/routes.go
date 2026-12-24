@@ -1208,6 +1208,7 @@ func (s *server) saveProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		s.movePoolProxy(op, normalizeProxyURL(oldType, oldEndpoint), endpoint)
 	}
+	resetPoolRetry(0) // a new or changed proxy is worth a new try
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 

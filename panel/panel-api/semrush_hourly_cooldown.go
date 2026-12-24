@@ -201,6 +201,15 @@ func (s *server) recoverAccountPoolHourlyCooldown() {
 		if ok {
 			_, _ = s.db.Exec(`UPDATE account_pool SET status='standby', last_error='', cooldown_until='', failed_at='' WHERE id=?`, it.id)
 			log.Printf("[semrush-hourly] account_pool #%d (%s) recovered -> standby", it.id, it.email)
+			// Nothing else would put it back to work when the website has no active account.
+			var wid int
+			var active int
+			_ = s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=?`, it.id).Scan(&wid)
+			_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>0`, wid).Scan(&active)
+			if wid > 0 && active == 0 {
+				resetPoolRetry(wid)
+				go s.retryAccountPool(wid)
+			}
 			continue
 		}
 		if still {

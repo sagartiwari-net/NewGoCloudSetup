@@ -337,7 +337,7 @@ export default function AccountPoolPage() {
         <div>
           <h1 className="text-2xl font-semibold">Auto-Pool Accounts</h1>
           <p className="text-sm text-muted-foreground">
-            Website-isolated auto-failover pool. Blocked/failed accounts move to the Failed tab and auto-delete after 48 hours.
+            Website-isolated auto-failover pool. Disabled or wrong-password accounts are deleted after 48 hours. Other login errors are tried again automatically.
           </p>
         </div>
         {toast && (

@@ -138,8 +138,8 @@ func (s *server) setAccountPoolProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := strconv.Atoi(r.PathValue("id"))
 	where, args := s.poolScopeWhere(op, "")
-	var found int
-	if s.db.QueryRow(`SELECT id FROM account_pool WHERE id=? AND `+where, append([]any{id}, args...)...).Scan(&found) != nil {
+	var websiteID int
+	if s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=? AND `+where, append([]any{id}, args...)...).Scan(&websiteID) != nil {
 		writeErr(w, 404, "Account not found")
 		return
 	}
@@ -151,6 +151,7 @@ func (s *server) setAccountPoolProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	resetPoolRetry(websiteID)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

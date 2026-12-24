@@ -89,6 +89,9 @@ func (s *server) listRotationProxies(websiteID int, accountProxy string) []strin
 	return out
 }
 
+// semrushLogin is replaced in tests.
+var semrushLogin = semrushHTTPLogin
+
 var semrushLoginSem = make(chan struct{}, 3)
 
 // semrushLoginWithRotation tries each non-cooled-down proxy (HTTP/HTTPS/SOCKS5) in order.
@@ -113,7 +116,7 @@ func (s *server) semrushLoginWithRotation(websiteID int, email, password, accoun
 			continue
 		}
 		triedAny = true
-		res, err := semrushHTTPLogin(email, password, p)
+		res, err := semrushLogin(email, password, p)
 		if err == nil {
 			return res, p, nil
 		}
@@ -780,6 +783,8 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 			if lerr != nil {
 				// If all IPs hit recaptcha, STOP looping immediately so we don't burn remaining good standby accounts!
 				if strings.Contains(strings.ToLower(res.Message), "recaptcha") || strings.Contains(strings.ToLower(res.Message), "captcha") || strings.Contains(strings.ToLower(res.Message), "all login proxies") {
+					// The account keeps waiting; show why on the page.
+					_, _ = s.db.Exec(`UPDATE account_pool SET last_error=? WHERE id=?`, res.Message, c.id)
 					go s.notifyPoolStatus(websiteID, "captcha_ip", c.email, "", res.Message)
 					return poolActiveAccount{}, attempts, fmt.Errorf("semrush recaptcha triggered on all available IPs (%s) — remaining standby accounts kept safe", res.Message)
 				}
@@ -894,6 +899,13 @@ func (s *server) prewarmNextStandby(websiteID int) {
 }
 
 func (s *server) notifyPoolStatus(websiteID int, evType, fromEmail, toEmail, reason string) {
+	switch evType {
+	case "failover", "activate", "manual_switch":
+	default:
+		if poolRetryQuiet(websiteID) {
+			return
+		}
+	}
 	var standbyCount, activeCount, wastedCount, totalCount int
 	_ = s.db.QueryRow(`SELECT
 		COALESCE(SUM(CASE WHEN status='standby' THEN 1 ELSE 0 END), 0),

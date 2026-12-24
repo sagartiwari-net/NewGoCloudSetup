@@ -40,6 +40,7 @@ func main() {
 	go s.pollRecloudPool()
 	go s.pollSemrushOfficialRanky()
 	go s.pollSemrushHourlyCooldown()
+	go s.pollAccountPoolRetry()
 	go s.pollUnknownHostReports()
 	log.Printf("panel api on http://%s", addr)
 	log.Fatal(http.ListenAndServe(addr, s.withCORS(mux)))
