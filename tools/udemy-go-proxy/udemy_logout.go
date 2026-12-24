@@ -199,7 +199,7 @@ func serveUdemyLogout(w http.ResponseWriter, r *http.Request, cfg Config, acc To
 		return
 	}
 	if strings.HasSuffix(loc, "/__tm_contact_admin") {
-			writeLightCard(w, http.StatusOK, lightCard{
+		writeLightCard(w, http.StatusOK, lightCard{
 			Title:   "Contact admin",
 			Heading: "Contact admin",
 			Message: "Tools is temporarily unavailable. Please try again in a few minutes.",

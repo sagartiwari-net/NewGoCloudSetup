@@ -869,16 +869,17 @@ func buildUdemySessionInjectHTML(cookieHeader string) string {
   try {
     var _tf = window.fetch;
     window.fetch = function(inp, init) {
+      var same = false;
+      try { same = new URL(typeof inp === 'string' ? inp : (inp.url || inp), location.href).origin === location.origin; } catch(e) {}
+      // An extra header on a CDN request forces a preflight that the video CDN answers with 403.
+      if (!same) return _tf.call(this, inp, init);
       if (init && typeof init === 'object') {
+        var csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
         if (!init.headers) init.headers = {};
-        if (init.headers instanceof Headers) {
-          if (!init.headers.has('X-CSRFToken')) {
-            var csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
-            if (csrf) init.headers.set('X-CSRFToken', csrf);
-          }
-        } else if (typeof init.headers === 'object' && !init.headers['X-CSRFToken']) {
-          var csrf2 = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
-          if (csrf2) init.headers['X-CSRFToken'] = csrf2;
+        if (csrf && init.headers instanceof Headers) {
+          if (!init.headers.has('X-CSRFToken')) init.headers.set('X-CSRFToken', csrf);
+        } else if (csrf && typeof init.headers === 'object' && !init.headers['X-CSRFToken']) {
+          init.headers['X-CSRFToken'] = csrf;
         }
       }
       return _tf.call(this, inp, init).then(function(res){
@@ -2072,6 +2073,14 @@ func rewriteBody(body []byte, pairs [][2]string) []byte {
 		body = bytes.ReplaceAll(body, []byte(pair[0]), []byte(pair[1]))
 	}
 	return body
+}
+
+var udemyDiscountNotice = regexp.MustCompile(`\{[^{}]*not eligible for this discount[^{}]*\},?`)
+
+// removeUdemyDiscountNotice drops the "not eligible for this discount" popup, which
+// Udemy sends inside the page as one entry of the uiMessages list.
+func removeUdemyDiscountNotice(body []byte) []byte {
+	return udemyDiscountNotice.ReplaceAll(body, nil)
 }
 
 // stripUdemyNoCorsFetch removes Udemy's GET mode:"no-cors" so fetch
@@ -3616,6 +3625,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 		bodyBytes = rewriteBody(bodyBytes, pairs)
 		bodyBytes = applyTextReplacements(bodyBytes, cfg)
+		bodyBytes = removeUdemyDiscountNotice(bodyBytes)
 
 		// Strip SRI — HTML attributes AND Canva bootstrap asset manifests
 		// (`"C":"sha512-..."`). Dynamic chunk loader verifies these hashes;
