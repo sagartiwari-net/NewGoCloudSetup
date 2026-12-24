@@ -63,6 +63,12 @@ func tradingViewUpstream(escapedPath string) (host, path string, ok bool) {
 	return host, "/" + path, true
 }
 
+// isTradingViewOffers matches the list of renewal and discount offers. They are for
+// the account owner, so customers get an empty list and no "Wait, don't go" popup.
+func isTradingViewOffers(path string) bool {
+	return strings.TrimSuffix(path, "/") == "/api/v1/offers"
+}
+
 func isWebSocketRequest(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
@@ -102,6 +108,12 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			tradingViewJSON(w, http.StatusUnauthorized, "unauthorized", "Please log in via the member area.")
 		}
+		return
+	}
+	if isTradingViewOffers(path) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, "{}")
 		return
 	}
 	if path == "/__tm_contact_admin" {

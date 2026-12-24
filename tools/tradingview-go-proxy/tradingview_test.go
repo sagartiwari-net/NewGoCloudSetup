@@ -87,3 +87,11 @@ func TestHTMLHidesSmsEmail(t *testing.T) {
 		t.Errorf("sms_email left in page: %s", got)
 	}
 }
+
+func TestOffersAreEmptied(t *testing.T) {
+	for path, want := range map[string]bool{"/api/v1/offers/": true, "/api/v1/offers": true, "/api/v1/symbols_list/": false, "/chart/": false} {
+		if isTradingViewOffers(path) != want {
+			t.Errorf("%s: want %v", path, want)
+		}
+	}
+}
