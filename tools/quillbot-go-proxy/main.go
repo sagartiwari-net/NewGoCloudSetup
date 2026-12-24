@@ -29,7 +29,6 @@ import (
 	"github.com/andybalholm/brotli"
 	_ "github.com/go-sql-driver/mysql"
 	utls "github.com/refraction-networking/utls"
-	"golang.org/x/net/http2"
 	"golang.org/x/net/proxy"
 )
 
@@ -776,8 +775,14 @@ func dedupeCookieHeader(header string) string {
 // cookie.txt alone goes stale → Cloudflare 429 "bad request".
 var (
 	localCookieMu      sync.Mutex
-	localCookieOverlay = map[string]string{}
+	localCookieOverlay = map[int]scopedCookies{}
 )
+
+// scopedCookies are the rotated cookies of one account in one scope state.
+type scopedCookies struct {
+	state  string
+	values map[string]string
+}
 
 var absorbCookieNames = map[string]bool{
 	"__cf_bm": true, "cf_clearance": true, "ASI": true, "CID": true,
@@ -816,14 +821,15 @@ func mapToCookieHeader(m map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-func applyLocalCookieOverlay(base string) string {
+func applyLocalCookieOverlay(scope cookieScope, base string) string {
 	localCookieMu.Lock()
 	defer localCookieMu.Unlock()
-	if len(localCookieOverlay) == 0 {
+	saved := localCookieOverlay[scope.accountID]
+	if saved.state != scope.state || len(saved.values) == 0 {
 		return base
 	}
 	m := cookieHeaderToMap(base)
-	for k, v := range localCookieOverlay {
+	for k, v := range saved.values {
 		if v != "" {
 			m[k] = v
 		}
@@ -831,9 +837,13 @@ func applyLocalCookieOverlay(base string) string {
 	return mapToCookieHeader(m)
 }
 
-func absorbUpstreamSetCookies(h http.Header) (changed bool) {
+func absorbUpstreamSetCookies(scope cookieScope, h http.Header) (changed bool) {
 	localCookieMu.Lock()
 	defer localCookieMu.Unlock()
+	saved := localCookieOverlay[scope.accountID]
+	if saved.state != scope.state || saved.values == nil {
+		saved = scopedCookies{state: scope.state, values: map[string]string{}}
+	}
 	for _, sc := range h.Values("Set-Cookie") {
 		parts := strings.SplitN(sc, ";", 2)
 		if len(parts) == 0 {
@@ -849,11 +859,14 @@ func absorbUpstreamSetCookies(h http.Header) (changed bool) {
 		if !absorbCookieNames[name] || val == "" || strings.EqualFold(val, "deleted") {
 			continue
 		}
-		if localCookieOverlay[name] != val {
-			localCookieOverlay[name] = val
+		if saved.values[name] != val {
+			saved.values[name] = val
 			changed = true
-			log.Printf("[COOKIE] Absorbed Set-Cookie %s (len=%d)", name, len(val))
+			log.Printf("[COOKIE] Absorbed Set-Cookie %s (len=%d) account=%d", name, len(val), scope.accountID)
 		}
+	}
+	if changed {
+		localCookieOverlay[scope.accountID] = saved
 	}
 	return changed
 }
@@ -884,6 +897,7 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 		req.ContentLength = int64(len(bodyBytes))
 	}
 
+	scope, hasScope := cookieScopeFrom(req.Context())
 	var lastResp *http.Response
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -895,7 +909,9 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 				req.Body = b
 			}
 			// Refresh CF cookies onto the retried request
-			req.Header.Set("Cookie", applyLocalCookieOverlay(cookieStr))
+			if hasScope && req.Header.Get("Cookie") != "" {
+				req.Header.Set("Cookie", applyLocalCookieOverlay(scope, cookieStr))
+			}
 			delay := time.Duration(attempt*attempt) * 800 * time.Millisecond
 			if lastResp != nil {
 				if ra := lastResp.Header.Get("Retry-After"); ra != "" {
@@ -913,10 +929,11 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 		}
 		// A Cloudflare challenge rotates __cf_bm. Saving that cookie
 		// makes the next real page load fail the clearance check.
-		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusForbidden {
-			absorbUpstreamSetCookies(resp.Header)
+		if hasScope && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusForbidden {
+			absorbUpstreamSetCookies(scope, resp.Header)
 		}
-		if resp.StatusCode != http.StatusTooManyRequests {
+		// Asking again right after a challenge only extends it.
+		if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Cf-Mitigated") != "" {
 			return resp, nil
 		}
 		lastResp = resp
@@ -1095,14 +1112,6 @@ func cloudflareChallenge(status int, h http.Header, body []byte) bool {
 	return bytes.Contains(b, []byte("just a moment")) ||
 		bytes.Contains(b, []byte("cf-browser-verification")) ||
 		bytes.Contains(b, []byte("performing security verification"))
-}
-
-func writeQuillbotRetryPage(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Retry-After", "4")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="4"><title>Loading</title></head><body style="font-family:sans-serif;background:#f7faf7;color:#14221b;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0"><p>Loading Quillbot…</p><script>setTimeout(function(){location.reload()},4000)</script></body></html>`))
 }
 
 func stripSensitiveCookies(cookieHeader string, cfg Config) string {
@@ -1830,20 +1839,6 @@ func dialChromeALPN(ctx context.Context, addr string, nextProtos []string) (*uTL
 	return &uTLSConn{uConn}, nil
 }
 
-type roundTripper struct {
-	h2 *http2.Transport
-	h1 *http.Transport
-}
-
-func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if px, ok := req.Context().Value(proxyContextKey).(string); ok && strings.TrimSpace(px) != "" {
-		if rt.h1 != nil {
-			rt.h1.CloseIdleConnections()
-		}
-	}
-	return rt.h1.RoundTrip(req)
-}
-
 func buildChromeHTTPClient() *http.Client {
 	// Force ALPN http/1.1 only. Offering h2 and then reading the reply as
 	// HTTP/1 makes Cloudflare return HTTP/2 frames, which Go reports as
@@ -1851,14 +1846,16 @@ func buildChromeHTTPClient() *http.Client {
 	dialTLS := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return dialChromeHTTP1(ctx, addr)
 	}
-	h1 := &http.Transport{
-		DialTLSContext: dialTLS, MaxIdleConns: 200, MaxIdleConnsPerHost: 32,
-		IdleConnTimeout: 120 * time.Second, TLSHandshakeTimeout: 15 * time.Second,
-		DisableCompression: false, ForceAttemptHTTP2: false,
-		ResponseHeaderTimeout: 60 * time.Second,
+	build := func() *http.Transport {
+		return &http.Transport{
+			DialTLSContext: dialTLS, MaxIdleConns: 200, MaxIdleConnsPerHost: 32,
+			IdleConnTimeout: 120 * time.Second, TLSHandshakeTimeout: 15 * time.Second,
+			DisableCompression: false, ForceAttemptHTTP2: false,
+			ResponseHeaderTimeout: 60 * time.Second,
+		}
 	}
 	return &http.Client{
-		Transport:     &roundTripper{h1: h1},
+		Transport:     &roundTripper{build: build},
 		Timeout:       120 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -2991,7 +2988,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// on sas.selleramp.com nginx and broke CSRF/session → Unauthorized toasts.
 	accountCookieStr := ""
 	if !staticFast {
-		accountCookieStr = applyLocalCookieOverlay(parseCookieFromDB(activeAcc.Cookie))
+		baseCookie := quillbotAccountCookie(activeAcc.Cookie)
+		scope := newCookieScope(activeAcc, baseCookie)
+		accountCookieStr = applyLocalCookieOverlay(scope, baseCookie)
+		upstreamReq = upstreamReq.WithContext(withCookieScope(upstreamReq.Context(), scope))
 	}
 	upstreamReq.Header.Del("Cookie")
 	hostWithoutPort := upstreamURL.Host
@@ -3363,6 +3363,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		logUpstream(bodyBytes)
 		if cloudflareChallenge(upstreamResp.StatusCode, upstreamResp.Header, bodyBytes) && isDocumentNavigation(r) {
+			log.Printf("[CF] challenge status=%d path=%s host=%s account=%d proxy=%v clearance=%v cf_bm=%v",
+				upstreamResp.StatusCode, path, r.Host, activeAcc.ID, activeAcc.Proxy != "",
+				cookieHeaderToMap(accountCookieStr)["cf_clearance"] != "", cookieHeaderToMap(accountCookieStr)["__cf_bm"] != "")
 			writeQuillbotRetryPage(w)
 			return
 		}
@@ -3533,7 +3536,9 @@ func warmCFCookies(cfg Config) {
 				time.Sleep(5 * time.Minute)
 				continue
 			}
-			base := applyLocalCookieOverlay(parseCookieFromDB(raw))
+			fileCookie := parseCookieFromDB(raw)
+			scope := newCookieScope(ToolAccount{ID: 1, UserAgent: cfg.UserAgent}, fileCookie)
+			base := applyLocalCookieOverlay(scope, fileCookie)
 			req, err := http.NewRequest("GET", strings.TrimRight(cfg.TargetURL, "/")+"/", nil)
 			if err != nil {
 				time.Sleep(2 * time.Minute)
@@ -3549,7 +3554,7 @@ func warmCFCookies(cfg Config) {
 			if err != nil {
 				log.Printf("[COOKIE] Warm-up failed: %v", err)
 			} else {
-				changed := absorbUpstreamSetCookies(resp.Header)
+				changed := absorbUpstreamSetCookies(scope, resp.Header)
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 				if changed {
