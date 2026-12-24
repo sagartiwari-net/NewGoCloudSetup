@@ -3214,6 +3214,11 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if quillbotFrameRequest(r) && frameChecks.paused(activeAcc.ID, path) {
+		writeQuillbotBlankFrame(w)
+		return
+	}
+
 	upstreamResp, err := doUpstreamWith429Retry(upstreamReq, accountCookieStr)
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
@@ -3366,6 +3371,11 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[CF] challenge status=%d path=%s host=%s account=%d proxy=%v clearance=%v cf_bm=%v",
 				upstreamResp.StatusCode, path, r.Host, activeAcc.ID, activeAcc.Proxy != "",
 				cookieHeaderToMap(accountCookieStr)["cf_clearance"] != "", cookieHeaderToMap(accountCookieStr)["__cf_bm"] != "")
+			if quillbotFrameRequest(r) {
+				frameChecks.pause(activeAcc.ID, path)
+				writeQuillbotBlankFrame(w)
+				return
+			}
 			writeQuillbotRetryPage(w)
 			return
 		}

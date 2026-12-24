@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Cloudflare ties __cf_bm and cf_clearance to the address and browser they
@@ -98,6 +99,55 @@ func (rt *roundTripper) pool(proxy string) *http.Transport {
 func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	proxy, _ := req.Context().Value(proxyContextKey).(string)
 	return rt.pool(strings.TrimSpace(proxy)).RoundTrip(req)
+}
+
+// quillbotFrameRequest reports a page Quillbot opens inside its own page, such
+// as the browser extension check. The person never sees it.
+func quillbotFrameRequest(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Dest") == "iframe" || strings.TrimSuffix(r.URL.Path, "/") == "/extension-verify"
+}
+
+const framePause = 10 * time.Minute
+
+type frameKey struct {
+	accountID int
+	path      string
+}
+
+// framePauses remembers hidden pages Cloudflare just refused, so they are not
+// requested again on every page load.
+type framePauses struct {
+	mu    sync.Mutex
+	until map[frameKey]time.Time
+}
+
+var frameChecks = &framePauses{until: map[frameKey]time.Time{}}
+
+func (f *framePauses) pause(accountID int, path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	for k, t := range f.until {
+		if now.After(t) {
+			delete(f.until, k)
+		}
+	}
+	f.until[frameKey{accountID, path}] = now.Add(framePause)
+}
+
+func (f *framePauses) paused(accountID int, path string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return time.Now().Before(f.until[frameKey{accountID, path}])
+}
+
+// writeQuillbotBlankFrame answers a hidden page without a reload. The retry
+// page would reload in the background and use up the visible page's tries.
+func writeQuillbotBlankFrame(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("<!doctype html><title></title>"))
 }
 
 // writeQuillbotRetryPage waits longer after every try and stops after five.

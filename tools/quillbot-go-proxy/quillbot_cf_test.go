@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func scopedGet(t *testing.T, url, proxy string, acc ToolAccount) *http.Response {
@@ -109,5 +110,35 @@ func TestRetryPageSlowsDownAndStops(t *testing.T) {
 	body := rec.Body.String()
 	if strings.Contains(body, "http-equiv") || rec.Header().Get("Retry-After") != "" || !strings.Contains(body, "Try again") {
 		t.Fatal("retry page must not reload on a fixed timer")
+	}
+}
+
+func TestHiddenFrameDoesNotReload(t *testing.T) {
+	req := httptest.NewRequest("GET", "/extension-verify", nil)
+	if !quillbotFrameRequest(req) {
+		t.Fatal("extension check is a hidden page")
+	}
+	page := httptest.NewRequest("GET", "/docs/new", nil)
+	page.Header.Set("Sec-Fetch-Dest", "document")
+	if quillbotFrameRequest(page) {
+		t.Fatal("a normal page must keep the retry page")
+	}
+	page.Header.Set("Sec-Fetch-Dest", "iframe")
+	if !quillbotFrameRequest(page) {
+		t.Fatal("iframe not recognised")
+	}
+	f := &framePauses{until: map[frameKey]time.Time{}}
+	f.pause(1, "/extension-verify")
+	if !f.paused(1, "/extension-verify") || f.paused(2, "/extension-verify") || f.paused(1, "/") {
+		t.Fatal("pause must cover only this account and page")
+	}
+	f.until[frameKey{1, "/extension-verify"}] = time.Now().Add(-time.Second)
+	if f.paused(1, "/extension-verify") {
+		t.Fatal("pause must end")
+	}
+	rec := httptest.NewRecorder()
+	writeQuillbotBlankFrame(rec)
+	if strings.Contains(rec.Body.String(), "<script") {
+		t.Fatal("blank frame must not run anything")
 	}
 }
