@@ -1341,7 +1341,7 @@ export type AccountPoolItem = {
   tool_name: string
   email: string
   password: string
-  /** 0 = no proxy, -1 = a proxy that is not in this website's list */
+  /** 0 = no proxy, -1 = a proxy that is not in this operator's list */
   proxy_id: number
   proxy_label: string
   status: string
@@ -1362,7 +1362,8 @@ export type AccountPoolListResp = {
   total: number
 }
 
-export type PoolProxyChoice = { id: number; label: string }
+/** owner is the reseller it belongs to; only the master gets it */
+export type PoolProxyChoice = { id: number; label: string; owner: string }
 
 export type AccountPoolOptionsResp = {
   websites: {
@@ -1370,8 +1371,8 @@ export type AccountPoolOptionsResp = {
     name: string
     domain: string
     tool_name: string
-    proxies: PoolProxyChoice[]
   }[]
+  proxies: PoolProxyChoice[]
   resellers: { id: number; username: string }[]
   is_master: boolean
 }

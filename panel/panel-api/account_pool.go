@@ -305,13 +305,10 @@ func (s *server) accountPoolOptions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows.Close()
-	for _, site := range websites {
-		list, perr := s.poolProxiesFor(op, site["id"].(int))
-		if perr != nil {
-			writeErr(w, 500, perr.Error())
-			return
-		}
-		site["proxies"] = poolProxyChoices(list)
+	proxies, err := s.poolProxiesFor(op)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
 	resellers := []map[string]any{}
 	if op.Role == "master" {
@@ -326,7 +323,7 @@ func (s *server) accountPoolOptions(w http.ResponseWriter, r *http.Request) {
 			rrows.Close()
 		}
 	}
-	writeJSON(w, 200, map[string]any{"websites": websites, "resellers": resellers, "is_master": op.Role == "master"})
+	writeJSON(w, 200, map[string]any{"websites": websites, "proxies": poolProxyChoices(proxies), "resellers": resellers, "is_master": op.Role == "master"})
 }
 
 func (s *server) listAccountPool(w http.ResponseWriter, r *http.Request) {
@@ -430,17 +427,12 @@ func (s *server) listAccountPool(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	// Name the proxy of each row; its address and login stay on the server.
-	bySite := map[int][]poolProxy{}
+	list, err := s.poolProxiesFor(op)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	for _, item := range items {
-		wid := item["website_id"].(int)
-		list, seen := bySite[wid]
-		if !seen {
-			if list, err = s.poolProxiesFor(op, wid); err != nil {
-				writeErr(w, 500, err.Error())
-				return
-			}
-			bySite[wid] = list
-		}
 		item["proxy_id"], item["proxy_label"] = describePoolProxy(list, item["proxy"].(string))
 		delete(item, "proxy")
 	}
@@ -493,7 +485,7 @@ func (s *server) saveAccountPool(w http.ResponseWriter, r *http.Request) {
 	}
 	proxyEndpoint := ""
 	if body.ProxyID != nil {
-		if proxyEndpoint, ok = s.poolProxyEndpoint(w, op, body.WebsiteID, *body.ProxyID); !ok {
+		if proxyEndpoint, ok = s.poolProxyEndpoint(w, op, *body.ProxyID); !ok {
 			return
 		}
 	}
@@ -566,7 +558,7 @@ func (s *server) bulkAddAccountPool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Choose a proxy from the list. Refresh the page if you do not see it")
 		return
 	}
-	proxyEndpoint, ok := s.poolProxyEndpoint(w, op, body.WebsiteID, body.ProxyID)
+	proxyEndpoint, ok := s.poolProxyEndpoint(w, op, body.ProxyID)
 	if !ok {
 		return
 	}

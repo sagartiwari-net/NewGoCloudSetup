@@ -74,9 +74,11 @@ func TestPoolProxyOnlyFromTheOwner(t *testing.T) {
 	}
 	call(http.MethodPost, "/api/account-pool", add(siteA, pOff), a, 400)
 	call(http.MethodPost, "/api/account-pool", fmt.Sprintf(`{"website_id":%d,"tool_name":"other","email":"x","password":"y","proxy":"1.2.3.4:80"}`, siteA), a, 400)
-	// The master is held to the website's owner too.
-	call(http.MethodPost, "/api/account-pool", add(siteA, pOwn), "boss-token", 403)
-	call(http.MethodPost, "/api/account-pool", add(siteOwn, pA), "boss-token", 403)
+	// The master sees and may use everybody's, with the reseller's name on it.
+	shows(call("GET", "/api/account-pool/options", "", "boss-token", 200), []string{"proxy-a", "proxy-b", "proxy-own", `"owner":"seller-a"`}, []string{"proxy-off"})
+	call(http.MethodPost, "/api/account-pool", add(siteB, pOwn), "boss-token", 200)
+	// The reseller is not told which proxy the master put there.
+	shows(call("GET", "/api/account-pool", "", b, 200), []string{`"proxy_id":-1`}, []string{"proxy-own", "10.0.0.4"})
 	call(http.MethodPost, "/api/account-pool", add(siteOwn, pOwn), "boss-token", 200)
 
 	call(http.MethodPost, "/api/account-pool", add(siteA, 0), a, 200)

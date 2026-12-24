@@ -20,8 +20,11 @@ type PoolWebsite = {
   name: string;
   domain: string;
   tool_name: string;
-  proxies: PoolProxyChoice[];
 };
+
+function proxyText(p: PoolProxyChoice) {
+  return p.owner ? `${p.owner}: ${p.label}` : p.label;
+}
 type ResellerOpt = { id: number; username: string };
 
 const STATUS_BADGE: Record<string, string> = {
@@ -130,6 +133,7 @@ export default function AccountPoolPage() {
   const [tab, setTab] = useState<"live" | "failed">("live");
   const [items, setItems] = useState<AccountPoolItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [proxies, setProxies] = useState<PoolProxyChoice[]>([]);
   const [websites, setWebsites] = useState<PoolWebsite[]>([]);
   const [resellers, setResellers] = useState<ResellerOpt[]>([]);
   const [isMaster, setIsMaster] = useState(false);
@@ -165,6 +169,7 @@ export default function AccountPoolPage() {
     getAccountPoolOptions()
       .then((res) => {
         setWebsites(res.websites || []);
+        setProxies(res.proxies || []);
         setResellers(res.resellers || []);
         setIsMaster(!!res.is_master);
         if (res.websites && res.websites.length > 0 && !websiteId) {
@@ -198,16 +203,6 @@ export default function AccountPoolPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  const rowProxies = (row: AccountPoolItem) =>
-    websites.find((w) => w.id === row.website_id)?.proxies ?? [];
-  const formProxies = websites.find((w) => String(w.id) === websiteId)?.proxies ?? [];
-
-  // Proxies differ per website, so a new website starts without one.
-  const chooseWebsite = (val: string) => {
-    if (val !== websiteId) setProxyId(0);
-    setWebsiteId(val);
-  };
 
   const handleProxyChange = async (row: AccountPoolItem, next: number) => {
     setProxyBusyId(row.id);
@@ -391,7 +386,7 @@ export default function AccountPoolPage() {
             <SearchableWebsitePicker
               websites={websites}
               value={websiteId}
-              onChange={chooseWebsite}
+              onChange={setWebsiteId}
               placeholder="Select Auto-Pool Website..."
             />
           </div>
@@ -404,15 +399,15 @@ export default function AccountPoolPage() {
               className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-sm"
             >
               <option value="0">No proxy</option>
-              {formProxies.map((p) => (
+              {proxies.map((p) => (
                 <option key={p.id} value={String(p.id)}>
-                  {p.label}
+                  {proxyText(p)}
                 </option>
               ))}
             </select>
-            {websiteId && formProxies.length === 0 && (
+            {websiteId && proxies.length === 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
-                This website has no active proxy yet.{" "}
+                You have no active proxy yet.{" "}
                 <Link href="/proxies" className="underline">
                   Add one in Proxy Manager
                 </Link>
@@ -616,14 +611,14 @@ export default function AccountPoolPage() {
                       className="w-44 rounded border border-border bg-background px-2 py-1 text-xs disabled:opacity-50"
                     >
                       <option value="0">No proxy</option>
-                      {row.proxy_id !== 0 && !rowProxies(row).some((p) => p.id === row.proxy_id) && (
+                      {row.proxy_id !== 0 && !proxies.some((p) => p.id === row.proxy_id) && (
                         <option value={String(row.proxy_id)} disabled>
                           {row.proxy_label}
                         </option>
                       )}
-                      {rowProxies(row).map((p) => (
+                      {proxies.map((p) => (
                         <option key={p.id} value={String(p.id)}>
-                          {p.label}
+                          {proxyText(p)}
                         </option>
                       ))}
                     </select>

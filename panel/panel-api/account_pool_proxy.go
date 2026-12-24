@@ -13,6 +13,7 @@ type poolProxy struct {
 	Name     string
 	Endpoint string // normalized URL, login included: never sent to the page
 	Active   bool
+	Owner    string // the reseller it belongs to; only filled for the master
 }
 
 // label is what the page shows: the name and the host, without the login.
@@ -33,29 +34,16 @@ func (p poolProxy) label() string {
 	return name + " (" + host + ")"
 }
 
-// poolProxiesFor lists the proxies that op may give an account of this website.
-// A reseller only ever gets the proxies they added. The master gets the
-// proxies of whoever owns the website, so one reseller's proxy never ends up
-// on another one's site.
-func (s *server) poolProxiesFor(op operator, websiteID int) ([]poolProxy, error) {
-	const cols = `SELECT p.id, p.name, p.proxy_type, p.endpoint, p.status FROM proxies p WHERE `
+// poolProxiesFor lists the proxies that op may give an account: a reseller only
+// the ones they added, the master everybody's.
+func (s *server) poolProxiesFor(op operator) ([]poolProxy, error) {
+	const cols = `SELECT p.id, p.name, p.proxy_type, p.endpoint, p.status, COALESCE(o.username,'')
+		FROM proxies p LEFT JOIN operators o ON o.id=p.operator_id AND LOWER(o.role)<>'master' WHERE `
 	where, args := `p.operator_id=?`, []any{op.ID}
 	if op.Role == "master" {
-		var sellers int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM operator_websites ow JOIN operators o ON o.id=ow.operator_id
-			WHERE ow.website_id=? AND LOWER(o.role)<>'master'`, websiteID).Scan(&sellers); err != nil {
-			return nil, err
-		}
-		if sellers > 0 {
-			where = `p.operator_id IN (SELECT ow.operator_id FROM operator_websites ow JOIN operators o ON o.id=ow.operator_id
-				WHERE ow.website_id=? AND LOWER(o.role)<>'master')`
-			args = []any{websiteID}
-		} else {
-			where = `(p.operator_id=0 OR p.operator_id IN (SELECT id FROM operators WHERE LOWER(role)='master'))`
-			args = nil
-		}
+		where, args = `1=1`, nil
 	}
-	rows, err := s.db.Query(cols+where+` ORDER BY p.id ASC`, args...)
+	rows, err := s.db.Query(cols+where+` ORDER BY COALESCE(o.username,'') ASC, p.id ASC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +52,11 @@ func (s *server) poolProxiesFor(op operator, websiteID int) ([]poolProxy, error)
 	for rows.Next() {
 		var p poolProxy
 		var kind, endpoint, status string
-		if err := rows.Scan(&p.ID, &p.Name, &kind, &endpoint, &status); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &kind, &endpoint, &status, &p.Owner); err != nil {
 			return nil, err
+		}
+		if op.Role != "master" {
+			p.Owner = ""
 		}
 		p.Endpoint = normalizeProxyURL(kind, endpoint)
 		p.Active = strings.EqualFold(strings.TrimSpace(status), "active")
@@ -78,11 +69,11 @@ func (s *server) poolProxiesFor(op operator, websiteID int) ([]poolProxy, error)
 
 // poolProxyEndpoint turns a chosen proxy id into its endpoint. 0 means none.
 // On a refusal it writes the error itself.
-func (s *server) poolProxyEndpoint(w http.ResponseWriter, op operator, websiteID, proxyID int) (string, bool) {
+func (s *server) poolProxyEndpoint(w http.ResponseWriter, op operator, proxyID int) (string, bool) {
 	if proxyID == 0 {
 		return "", true
 	}
-	list, err := s.poolProxiesFor(op, websiteID)
+	list, err := s.poolProxiesFor(op)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return "", false
@@ -97,7 +88,7 @@ func (s *server) poolProxyEndpoint(w http.ResponseWriter, op operator, websiteID
 		}
 		return p.Endpoint, true
 	}
-	writeErr(w, 403, "This proxy does not belong to this website's owner")
+	writeErr(w, 403, "You can only use proxies you added yourself")
 	return "", false
 }
 
@@ -105,7 +96,7 @@ func poolProxyChoices(list []poolProxy) []map[string]any {
 	out := []map[string]any{}
 	for _, p := range list {
 		if p.Active {
-			out = append(out, map[string]any{"id": p.ID, "label": p.label()})
+			out = append(out, map[string]any{"id": p.ID, "label": p.label(), "owner": p.Owner})
 		}
 	}
 	return out
@@ -147,12 +138,12 @@ func (s *server) setAccountPoolProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := strconv.Atoi(r.PathValue("id"))
 	where, args := s.poolScopeWhere(op, "")
-	var websiteID int
-	if s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=? AND `+where, append([]any{id}, args...)...).Scan(&websiteID) != nil {
+	var found int
+	if s.db.QueryRow(`SELECT id FROM account_pool WHERE id=? AND `+where, append([]any{id}, args...)...).Scan(&found) != nil {
 		writeErr(w, 404, "Account not found")
 		return
 	}
-	endpoint, ok := s.poolProxyEndpoint(w, op, websiteID, *body.ProxyID)
+	endpoint, ok := s.poolProxyEndpoint(w, op, *body.ProxyID)
 	if !ok {
 		return
 	}
@@ -164,17 +155,11 @@ func (s *server) setAccountPoolProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 // movePoolProxy keeps Auto-Pool accounts on a proxy whose address was edited in
-// Proxy Manager. Only websites of that proxy's owner are touched.
-func (s *server) movePoolProxy(ownerID int, oldEndpoint, newEndpoint string) {
+// Proxy Manager. A reseller's edit only reaches their own websites.
+func (s *server) movePoolProxy(op operator, oldEndpoint, newEndpoint string) {
 	if oldEndpoint == "" || newEndpoint == "" || oldEndpoint == newEndpoint {
 		return
 	}
-	sellers := `SELECT ow.website_id FROM operator_websites ow JOIN operators o ON o.id=ow.operator_id WHERE LOWER(o.role)<>'master'`
-	var role string
-	_ = s.db.QueryRow(`SELECT LOWER(role) FROM operators WHERE id=?`, ownerID).Scan(&role)
-	if ownerID == 0 || role == "master" {
-		_, _ = s.db.Exec(`UPDATE account_pool SET proxy=? WHERE proxy=? AND website_id NOT IN (`+sellers+`)`, newEndpoint, oldEndpoint)
-		return
-	}
-	_, _ = s.db.Exec(`UPDATE account_pool SET proxy=? WHERE proxy=? AND website_id IN (`+sellers+` AND o.id=?)`, newEndpoint, oldEndpoint, ownerID)
+	where, args := s.poolScopeWhere(op, "")
+	_, _ = s.db.Exec(`UPDATE account_pool SET proxy=? WHERE proxy=? AND `+where, append([]any{newEndpoint, oldEndpoint}, args...)...)
 }
