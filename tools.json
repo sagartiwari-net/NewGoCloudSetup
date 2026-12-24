@@ -1011,6 +1011,13 @@
       "subdomain": "ryksw",
       "port": 6510,
       "fqdn": "ryksw.upays.in"
+    },
+    {
+      "tool": "udemy",
+      "folder": "udemy-go-proxy",
+      "subdomain": "udemy",
+      "port": 4800,
+      "fqdn": "udmy.upays.in"
     }
   ]
 }

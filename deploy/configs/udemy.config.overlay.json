@@ -1,0 +1,29 @@
+{
+  "port": "4800",
+  "public_host": "udmy.upays.in",
+  "public_scheme": "http",
+  "panel_db": "/www/wwwroot/gt4rents.com/panel/data/panel.db",
+  "local_test_mode": false,
+  "bypass_auth": false,
+  "target_url": "https://www.udemy.com",
+  "cdn_url": "https://www.udemy.com",
+  "tool_name": "Udemy",
+  "home_path": "/home/my-courses/",
+  "cookie_domain_suffix": "udemy.com",
+  "extra_cdn_domains": [
+    "https://img-c.udemycdn.com",
+    "https://img-b.udemycdn.com",
+    "https://img-a.udemycdn.com",
+    "https://www.udemycdn.com",
+    "https://mp4-c.udemycdn.com",
+    "https://mp4-b.udemycdn.com",
+    "https://mp4-a.udemycdn.com",
+    "https://frontends.udemycdn.com",
+    "https://gtm.udemy.com"
+  ],
+  "blocked_paths": ["/user/edit-account/", "/user/edit-profile/", "/setting/"],
+  "blocked_prefixes": ["/user/edit-account/", "/user/edit-profile/", "/setting/", "/payment/"],
+  "sensitive_cookies": ["access_token"],
+  "disable_export_tracking": true,
+  "inject_css": "[data-purpose='user-dropdown'] { display: none !important; } [data-purpose='header-notification'] { display: none !important; }"
+}

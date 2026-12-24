@@ -329,6 +329,34 @@ DNS: `wh.upays.in` → `65.109.16.196`. aaPanel site → `127.0.0.1:5322`.
 
 ---
 
+## Udemy (owner)
+
+| Field | Value |
+|-------|--------|
+| Tool | Udemy |
+| Public host | `udmy.upays.in` (keyword **udmy**) |
+| Port | `4800` |
+| Upstream | `https://www.udemy.com` |
+| Home | `/home/my-courses/` |
+| Login cookie | Chrome cookie array (`csrftoken`, `client_id`, `access_token`) |
+| Folder | `tools/udemy-go-proxy` |
+| Overlay | `deploy/configs/udemy.config.overlay.json` |
+| Extra CDN | `*.udemycdn.com`, `frontends.udemycdn.com` |
+| Blocked | `/user/`, `/profile/`, `/setting/`, `/payment/` |
+
+Reseller model: same port `4800`, alag website row + mapped account (owner cookie share mat karo). Logout detect: `/join/login`, `/join/signup`, `/logout`, API "Authentication credentials were not provided". CSRF token browser mein inject hota hai, `window.fetch` patch `X-CSRFToken` header add karta hai.
+
+Deploy:
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo && git pull
+./deploy/build-one.sh udemy && ./deploy/start-tool.sh udemy
+```
+
+DNS: `udmy.upays.in` → `65.109.16.196`. aaPanel site → `127.0.0.1:4800`. Nginx map: `udmy.upays.in 4800`.
+
+---
+
 ## RankyTools (owner) — ChatGPT offline
 
 | Tool | Host | Port | Status |
