@@ -3752,6 +3752,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if moveOnUsageLimit(w, r, cfg, upstreamResp, activeAcc, sessionToken, currentUser, path) {
 		return
 	}
+	noteUsageAnswer(w, r, cfg, upstreamResp, activeAcc, pageAccount, sessionToken, currentUser, path)
 	if pageAccount == activeAcc.ID {
 		if nextAcc, nextResp, switched := recoverPanelAPIAccount(cfg, r, upstreamReq, upstreamResp, activeAcc, sessionToken, currentUser, path, sendCookies); switched {
 			upstreamResp.Body.Close()
