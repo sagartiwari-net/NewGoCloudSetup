@@ -135,7 +135,7 @@ func TestMyAutomationOnlyOwnTools(t *testing.T) {
 }
 
 func TestMyAutomationSharedLoginIsLocked(t *testing.T) {
-	for _, kind := range []string{"job", "session", "wake", "follower", "recloud"} {
+	for _, kind := range []string{"job", "session", "recloud"} {
 		t.Run(kind, func(t *testing.T) {
 			s, mux := openAutomationTestDB(t)
 			siteKind := ""
@@ -167,13 +167,6 @@ func TestMyAutomationSharedLoginIsLocked(t *testing.T) {
 				insertAutomationJob(t, s, "job b", cred, foreign, 0)
 			case "session":
 				exec(`UPDATE automation_jobs SET job_kind='session' WHERE id=?`, insertAutomationJob(t, s, "home", cred, mine, 0))
-			case "wake":
-				exec(`INSERT INTO automation_job_sites (job_id, website_id) VALUES (?,?)`, job, foreign)
-			case "follower":
-				s.ensureCookieLinks()
-				source := exec(`INSERT INTO accounts (website_id, name, cookie, status) VALUES (?,'a','','active')`, mine)
-				follower := exec(`INSERT INTO accounts (website_id, name, cookie, status) VALUES (?,'b','','active')`, foreign)
-				exec(`INSERT INTO account_cookie_links (follower_account_id, source_account_id, created_at) VALUES (?,?,'')`, follower, source)
 			}
 			if rec := callAuth(t, mux, http.MethodPost, path, body, token); rec.Code != 403 {
 				t.Fatalf("shared login = %d %s", rec.Code, rec.Body.String())
@@ -183,6 +176,51 @@ func TestMyAutomationSharedLoginIsLocked(t *testing.T) {
 				t.Fatalf("list = %s", list)
 			}
 		})
+	}
+}
+
+// Websites pooled behind the reseller's tool keep following it, unseen, when the login changes.
+func TestMyAutomationPoolFollowsNewLogin(t *testing.T) {
+	s, mux := openAutomationTestDB(t)
+	s.ensureCookieLinks()
+	exec := func(q string, args ...any) int {
+		t.Helper()
+		res, err := s.db.Exec(q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return int(id)
+	}
+	mine, pooled := myAutomationSite(t, s, "tool-a", ""), myAutomationSite(t, s, "pool-only", "")
+	source := exec(`INSERT INTO accounts (website_id, name, cookie, status) VALUES (?,'a','old','active')`, mine)
+	follower := exec(`INSERT INTO accounts (website_id, name, cookie, status) VALUES (?,'pool-only-account','old','active')`, pooled)
+	exec(`INSERT INTO account_cookie_links (follower_account_id, source_account_id, created_at) VALUES (?,?,'')`, follower, source)
+	job := insertAutomationJob(t, s, "job a", insertAutomationCredential(t, s, "old-pass"), mine, source)
+	exec(`INSERT INTO automation_job_sites (job_id, website_id) VALUES (?,?)`, job, pooled)
+	token := myAutomationSeller(t, s, "seller-a", mine)
+
+	rec := callAuth(t, mux, http.MethodPost, fmt.Sprintf("/api/my-automation/%d/login", job), `{"username":"new-user","password":"new-pass"}`, token)
+	if rec.Code != 200 {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := s.writeAutomationAccountCookie(automationSite{ID: mine}, source, "new"); err != nil {
+		t.Fatal(err)
+	}
+	s.shareCookieFrom(source)
+	var cookie string
+	if err := s.db.QueryRow(`SELECT cookie FROM accounts WHERE id=?`, follower).Scan(&cookie); err != nil || cookie != "new" {
+		t.Fatalf("pooled account has cookie %q, %v", cookie, err)
+	}
+	for _, path := range []string{"/api/my-automation", "/api/my-automation/logs", "/api/accounts", "/api/websites"} {
+		if body := callAuth(t, mux, http.MethodGet, path, "", token).Body.String(); strings.Contains(body, "pool-only") {
+			t.Errorf("%s shows the pool: %s", path, body)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if rec := callAuth(t, mux, method, "/api/cookie-links", "{}", token); rec.Code != 403 {
+			t.Errorf("%s cookie links = %d", method, rec.Code)
+		}
 	}
 }
 

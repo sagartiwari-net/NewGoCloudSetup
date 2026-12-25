@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
 
 import { ChoiceSelect } from "@/components/choice-select"
@@ -139,6 +140,10 @@ export default function MyAutomationPage() {
         row.can_edit ? (
           <Button variant="outline" size="sm" disabled={row.running} onClick={() => setEditing(row)}>
             Update login
+          </Button>
+        ) : row.cookie_only ? (
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/accounts" />}>
+            Update cookie
           </Button>
         ) : (
           "—"

@@ -150,6 +150,7 @@ export type MyAutomationTool = {
   last_reason: string
   can_edit: boolean
   lock_reason: string
+  cookie_only: boolean
   username: string
   has_password: boolean
   has_totp: boolean

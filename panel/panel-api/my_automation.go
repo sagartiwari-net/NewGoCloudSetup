@@ -15,6 +15,8 @@ import (
 
 const myAutomationRunGap = time.Minute
 
+const myAutomationCookie = "This tool has no password login. Update its cookie in Mapped Accounts."
+
 type myAutomationJob struct {
 	ID, CredentialID, WebsiteID           int
 	Enabled, Running, Queued              bool
@@ -60,34 +62,25 @@ func (s *server) myAutomationJobs(op operator, jobID int) ([]myAutomationJob, er
 }
 
 // myAutomationLock says why this operator may not change the login of a job ("" = allowed).
-// A login can serve several jobs and its cookie can be copied to other websites, so every
-// website it reaches must belong to the operator.
+// Websites the admin pooled behind this tool (cookie links, extra websites of the job) do not lock it:
+// they keep following and get the new cookie, and the operator is never told about them.
+// A login that another job uses is locked, or every reseller on it could change it for the rest.
 func (s *server) myAutomationLock(op operator, job myAutomationJob) string {
 	const managed = "This login is managed by the admin."
 	if job.CredentialID <= 0 || job.Kind != "" {
 		return managed
 	}
 	if job.Provider == "ahrefs" || job.Provider == "sellthetrend" {
-		return "This tool has no password login. Update its cookie in Mapped Accounts."
+		return myAutomationCookie
 	}
 	if op.Role == "master" {
 		return ""
 	}
-	s.ensureCookieLinks()
-	mine := `(SELECT website_id FROM operator_websites WHERE operator_id=?)`
-	for _, query := range []string{
-		`SELECT COUNT(*) FROM automation_jobs j LEFT JOIN websites w ON w.id=j.target_website_id
-			WHERE j.credential_id=? AND (COALESCE(j.job_kind,'tool')='session' OR w.id IS NULL OR COALESCE(w.kind,'')<>'' OR j.target_website_id NOT IN ` + mine + `)`,
-		`SELECT COUNT(*) FROM automation_job_sites x JOIN automation_jobs j ON j.id=x.job_id
-			WHERE j.credential_id=? AND x.website_id NOT IN ` + mine,
-		`SELECT COUNT(*) FROM account_cookie_links l JOIN accounts a ON a.id=l.source_account_id
-			JOIN automation_jobs j ON j.target_website_id=a.website_id JOIN accounts f ON f.id=l.follower_account_id
-			WHERE j.credential_id=? AND f.website_id NOT IN ` + mine,
-	} {
-		var n int
-		if err := s.db.QueryRow(query, job.CredentialID, op.ID).Scan(&n); err != nil || n > 0 {
-			return managed
-		}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM automation_jobs j LEFT JOIN websites w ON w.id=j.target_website_id
+		WHERE j.credential_id=? AND (COALESCE(j.job_kind,'tool')='session' OR w.id IS NULL OR COALESCE(w.kind,'')<>''
+			OR j.target_website_id NOT IN (SELECT website_id FROM operator_websites WHERE operator_id=?))`, job.CredentialID, op.ID).Scan(&n); err != nil || n > 0 {
+		return managed
 	}
 	return ""
 }
@@ -126,7 +119,7 @@ func (s *server) listMyAutomation(w http.ResponseWriter, r *http.Request) {
 			"enabled": job.Enabled, "running": job.Running || job.Queued,
 			"last_run_at": job.LastRun, "last_result": job.LastResult,
 			"last_reason": myAutomationMessage(job.Reason, job.LastResult == "failed", job.Kind),
-			"can_edit":    lock == "", "lock_reason": lock,
+			"can_edit":    lock == "", "lock_reason": lock, "cookie_only": lock == myAutomationCookie,
 			"username": "", "has_password": false, "has_totp": false, "needs_email": false,
 		}
 		if lock == "" {
