@@ -56,6 +56,19 @@ func tenantPublicHost(r *http.Request, cfg Config) string {
 	fallback := strings.TrimSpace(cfg.PublicHost)
 	candidate := panelRequestHost(r, cfg.PublicHost)
 	if candidate != "" && !panelHostIsLocal(candidate) {
+		// Local-dev: when the browser request hits a non-80/443 port
+		// (e.g. http://eht.localhost:6611), keep that port so CSS/JS
+		// rewrites stay reachable. Nginx strips the port in production,
+		// so this is a no-op there.
+		if r != nil {
+			raw := strings.TrimSpace(r.Host)
+			if xh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xh != "" {
+				raw = strings.TrimSpace(strings.Split(xh, ",")[0])
+			}
+			if _, port, err := net.SplitHostPort(raw); err == nil && port != "" && port != "80" && port != "443" {
+				return candidate + ":" + port
+			}
+		}
 		return candidate
 	}
 	return fallback

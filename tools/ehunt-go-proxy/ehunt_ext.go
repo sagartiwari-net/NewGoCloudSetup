@@ -312,9 +312,11 @@ func patchEHuntAllowList(body []byte) []byte {
 	if len(body) == 0 {
 		return body
 	}
+	// The snippet appears twice in the SSR'd HTML (once per Nuxt pass);
+	// replace every occurrence or the second one still redirects.
 	needle := []byte(`var _0x2 = window[a + b][c + d];`)
 	patched := []byte(`var _0x2 = "localhost";`)
-	return bytesReplaceOnce(body, needle, patched)
+	return bytes.ReplaceAll(body, needle, patched)
 }
 
 func bytesReplaceOnce(body, old, new []byte) []byte {

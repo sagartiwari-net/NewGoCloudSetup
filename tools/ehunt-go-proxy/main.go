@@ -593,7 +593,16 @@ func heliumUpstreamNeedsCookie(host string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	return strings.HasSuffix(host, "helium10.com") || strings.HasSuffix(host, "pacvue.com")
+	if strings.HasSuffix(host, "helium10.com") || strings.HasSuffix(host, "pacvue.com") {
+		return true
+	}
+	// EHunt: SPA calls /api/* on ehunt.ai and api.ehunt.ai with session
+	// cookies (ZFSESSID, token JWT, sbox-guid, SERVERID). Without them
+	// every API returns {"code":10001,"msg":"No Valid Token"}.
+	if strings.HasSuffix(host, "ehunt.ai") || strings.HasSuffix(host, "etsyhunt.com") || strings.HasSuffix(host, "zingfront.com") {
+		return true
+	}
+	return false
 }
 
 // remapPacvueCustomerAPIToMembers rewrites h10api.pacvue.com/customer-api/api/v1/... to
@@ -2864,6 +2873,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 			bodyBytes = rewriteBody(bodyBytes, pairs)
 			bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
+			// EHunt JS chunks embed the same anti-mirror redirect snippet
+			// as the SSR HTML. Patch it here too, else SPA route changes
+			// bounce the tab to ehunt.ai seconds after load.
+			bodyBytes = patchEHuntAllowList(bodyBytes)
 			if canBrowserCache {
 				storeCDNCache(r, upstreamResp.StatusCode, contentType, bodyBytes)
 			}

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -84,7 +85,16 @@ func (s *server) openAccess(w http.ResponseWriter, r *http.Request) {
 	if scheme != "https" {
 		scheme = "http"
 	}
-	openURL := scheme + "://" + publicToolHost(domain) + "/access?token=" + url.QueryEscape(token)
+	host := publicToolHost(domain)
+	// Local-dev only: when PANEL_LOCAL_TOOL_PORT_<website_id> is set, append
+	// that port so the Access link reaches a tool running on 127.0.0.1:PORT
+	// without going through nginx. Production doesn't set these env vars.
+	if p := strings.TrimSpace(os.Getenv(fmt.Sprintf("PANEL_LOCAL_TOOL_PORT_%d", body.WebsiteID))); p != "" {
+		if !strings.Contains(host, ":") {
+			host = host + ":" + p
+		}
+	}
+	openURL := scheme + "://" + host + "/access?token=" + url.QueryEscape(token)
 	writeJSON(w, 200, map[string]any{
 		"allowed":    true,
 		"open_url":   openURL,
