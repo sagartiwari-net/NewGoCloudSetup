@@ -23,6 +23,15 @@ func TestTenantPublicHostKeepsOwnerHost(t *testing.T) {
 	}
 }
 
+func TestTenantPublicHostKeepsTanveerEHuntHost(t *testing.T) {
+	cfg := Config{PublicHost: "eht.upays.in"}
+	req := httptestRequest("eht.prideseotools.com")
+	got := tenantPublicHost(req, cfg)
+	if got != "eht.prideseotools.com" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func httptestRequest(host string) *http.Request {
 	req, _ := http.NewRequest(http.MethodGet, "https://"+host+"/dashboard", nil)
 	req.Host = host

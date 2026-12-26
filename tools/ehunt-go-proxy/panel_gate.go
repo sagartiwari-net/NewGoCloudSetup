@@ -118,6 +118,14 @@ func panelSessionUsername(r *http.Request) (string, error) {
 		panelSess.Delete(cookie.Value)
 		return "", fmt.Errorf("session expired")
 	}
+	sess.mu.Lock()
+	websiteID := sess.websiteID
+	sess.mu.Unlock()
+	if !panelSessionMatchesHost(websiteID, reqHost) {
+		panelSess.Delete(cookie.Value)
+		log.Printf("[PANEL] session host mismatch user=%s host=%s website_id=%d", username, reqHost, websiteID)
+		return "", fmt.Errorf("session is for another website")
+	}
 	if tracked && !fresh {
 		okLive := panelLiveSessionExists(cookie.Value, reqHost)
 		sess.mu.Lock()
@@ -132,6 +140,22 @@ func panelSessionUsername(r *http.Request) (string, error) {
 	}
 	extendPanelSession(cookie.Value, sess)
 	return username, nil
+}
+
+func panelSessionMatchesHost(websiteID int, reqHost string) bool {
+	if websiteID <= 0 {
+		return false
+	}
+	cfg := loadConfig()
+	db, err := openPanelDB(cfg)
+	if err != nil {
+		return false
+	}
+	var domain string
+	if err := db.QueryRow(`SELECT domain FROM websites WHERE id = ?`, websiteID).Scan(&domain); err != nil {
+		return false
+	}
+	return panelHostOnly(domain) == panelHostOnly(reqHost)
 }
 
 func panelSessionDuration() time.Duration {

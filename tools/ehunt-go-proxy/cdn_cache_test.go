@@ -14,3 +14,13 @@ func TestCdnCacheKeyIncludesHost(t *testing.T) {
 		t.Fatalf("host-specific cache keys required: %q vs %q", cdnCacheKey(upays), cdnCacheKey(seogb))
 	}
 }
+
+func TestCdnCacheKeySeparatesTanveerEHuntHost(t *testing.T) {
+	owner, _ := http.NewRequest(http.MethodGet, "https://eht.upays.in/cdn-proxy/app.js", nil)
+	owner.Host = "eht.upays.in"
+	tanveer, _ := http.NewRequest(http.MethodGet, "https://eht.prideseotools.com/cdn-proxy/app.js", nil)
+	tanveer.Host = "eht.prideseotools.com"
+	if cdnCacheKey(owner) == "" || cdnCacheKey(owner) == cdnCacheKey(tanveer) {
+		t.Fatalf("Tanveer EHunt cache must stay separate: %q vs %q", cdnCacheKey(owner), cdnCacheKey(tanveer))
+	}
+}

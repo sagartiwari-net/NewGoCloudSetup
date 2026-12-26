@@ -2894,6 +2894,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		bodyBytes = rewriteBody(bodyBytes, pairs)
 		bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
 		bodyBytes = rewriteEHuntChromeStoreURLs(bodyBytes, publicBase)
+		bodyBytes = stripEHuntDropShipping(bodyBytes)
 		bodyBytes = patchEHuntAllowList(bodyBytes)
 		bodyBytes = patchEHuntForcedOfflineRedirect(bodyBytes)
 		bodyBytes = patchEHuntLoginScripts(bodyBytes, publicHost, publicScheme)
@@ -2982,6 +2983,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			bodyBytes = rewriteBody(bodyBytes, pairs)
 			bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
 			bodyBytes = rewriteEHuntChromeStoreURLs(bodyBytes, publicBase)
+			bodyBytes = stripEHuntDropShipping(bodyBytes)
 			// EHunt JS chunks embed the same anti-mirror redirect snippet
 			// as the SSR HTML. Patch it here too, else SPA route changes
 			// bounce the tab to ehunt.ai seconds after load.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -68,6 +69,18 @@ func rewriteEHuntChromeStoreURLs(body []byte, publicBase string) []byte {
 		}
 	}
 	return body
+}
+
+var ehuntDropShippingAnchor = regexp.MustCompile(`(?is)<a\b[^>]*href=["'][^"']*sellercenter\.io[^"']*["'][^>]*>.*?</a>`)
+
+// stripEHuntDropShipping removes the header link that sends the shared EHunt
+// session to sellercenter.io. The guard script also deletes it if the SPA
+// draws the button again after load.
+func stripEHuntDropShipping(body []byte) []byte {
+	if len(body) == 0 || !bytes.Contains(body, []byte("sellercenter.io")) {
+		return body
+	}
+	return ehuntDropShippingAnchor.ReplaceAll(body, nil)
 }
 
 func ehuntStripLocale(path string) string {
@@ -163,6 +176,7 @@ func ehuntGuardScript(username, home string) string {
 		"API Workspace", "API workspace", "API 工作台", "Không gian API", "Ruang kerja API", "API darbo sritis",
 		"Logout", "退出", "Çıkış yap", "Abmelden", "Déconnexion", "Cerrar sesión", "Esci", "Sair", "登出", "Đăng xuất", "Keluar", "Atsijungti",
 		"Pricing", "价格", "價格",
+		"DropShipping",
 	}
 	labelJSON, _ := json.Marshal(labels)
 	blockedJSON, _ := json.Marshal(ehuntBlockedAccountPaths)
@@ -204,6 +218,9 @@ func ehuntGuardScript(username, home string) string {
     if (u.indexOf(TAGS) !== -1) return TAGS_DEST;
     return "";
   }
+  function outboundHit(u){
+    return String(u || "").indexOf("sellercenter.io") !== -1;
+  }
   function labelHit(text){
     text = String(text || "").replace(/\s+/g, " ").trim();
     for (var i = 0; i < LABELS.length; i++) if (text === LABELS[i]) return true;
@@ -226,7 +243,8 @@ func ehuntGuardScript(username, home string) string {
         el.setAttribute("href", dest);
         el.removeAttribute("target");
       }
-      if (href && (blockedPath(pathOf(href)) || removedPath(pathOf(href)))) drop(el);
+      if (outboundHit(href) || outboundHit(el.href || "")) drop(el);
+      else if (href && (blockedPath(pathOf(href)) || removedPath(pathOf(href)))) drop(el);
       else if (labelHit(el.textContent)) drop(el);
     });
     document.querySelectorAll("span,div,p,a").forEach(function(el){
@@ -248,7 +266,7 @@ func ehuntGuardScript(username, home string) string {
   window.open = function(u){
     var dest = storeDest(u);
     if (dest) return open.call(window, dest, "_self");
-    if (blockedPath(pathOf(u)) || removedPath(pathOf(u))) return null;
+    if (outboundHit(u) || blockedPath(pathOf(u)) || removedPath(pathOf(u))) return null;
     return open.apply(window, arguments);
   };
   document.addEventListener("click", function(e){
@@ -260,6 +278,12 @@ func ehuntGuardScript(username, home string) string {
       e.preventDefault();
       e.stopPropagation();
       location.assign(dest);
+      return;
+    }
+    if (outboundHit(href)) {
+      e.preventDefault();
+      e.stopPropagation();
+      drop(node);
       return;
     }
     if (href && blockedPath(pathOf(href))) {

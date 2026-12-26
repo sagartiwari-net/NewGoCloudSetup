@@ -261,9 +261,10 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Tanveer Coursera | `https://crsr.prideseotools.com` | `pdcrsr` | 4701 | `crsr.upays.in` · product: panel Product Mapping me asli aMember id |
 | Tanveer Udemy | `https://udmy.prideseotools.com` | `pdudmy` | 4800 | `udmy.upays.in` · product: panel Product Mapping me asli aMember id |
 | Tanveer TradingView | `https://trdv.prideseotools.com` | `pdtrdv` | 5401 | `trdv.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer EHunt | `https://eht.prideseotools.com` | `pdeht` | 6611 | `eht.upays.in` · product: panel Product Mapping me asli aMember id |
 
 **One-click tools (Dec 2026):** Method A+C+D — `deploy/add-prideseotools-tools.sql` + `ensurePrideSeoToolsTools` + `deploy/add-prideseotools-tools.sh`.  
-Coursera, Udemy, TradingView: sirf seed + map. SQL nahi chalana: `build-panel.sh` + `start-panel-api.sh` website bana deta hai, phir `./deploy/add-map-host.sh <host>`.  
+Coursera, Udemy, TradingView, EHunt: sirf seed + map. SQL nahi chalana: `build-panel.sh` + `start-panel-api.sh` website bana deta hai, phir `./deploy/add-map-host.sh <host>`.  
 Same owner ports. No new aaPanel site. Cookies are **not** copied from `upays.in` — map each Tanveer website in the panel.  
 Product ids are the numbers from Tanveer’s aMember list. ChatGPT uses `5`, same id already used by Tanveer Semrush Pro.
 
@@ -439,6 +440,8 @@ EHunt page has a hard-coded domain allowList (obfuscated via `atob`) that redire
 Both extensions are repackaged on the fly per request origin so dashboard-under-proxy can still `postMessage` to them (`externally_connectable.matches` and `host_permissions` get our origin appended; original Etsy and EHunt entries stay). Background `fetch`s to `api.ehunt.ai` / `ehunt.ai` / `etsyhunt.com` are rewritten to the proxy origin.
 
 Reseller model: same port `6611`, alag website row + mapped account (owner cookie share mat karo). Har user ek device wali EHunt limit todne par unka account flag ho sakta hai — pool rakhte waqt yahi risk hai.
+
+Tanveer: `eht.prideseotools.com` → `6611`, slug `pdeht`. Wildcard pehle se hai, naya aaPanel site nahi. Cookie panel mein isi website par map karo. Session sirf usi host par chalti hai jis website se access link khula ho.
 
 Deploy sketch (after local test):
 

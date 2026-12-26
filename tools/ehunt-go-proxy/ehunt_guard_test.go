@@ -21,6 +21,17 @@ func TestRewriteEHuntChromeStoreURLsPointsRankAndTagsAtOurInstallPages(t *testin
 	}
 }
 
+func TestRewriteEHuntChromeStoreURLsStayOnTanveerHost(t *testing.T) {
+	in := []byte(`window.open("https://chromewebstore.google.com/detail/ehunt-etsy-rank-tool/pmpgnefoilpinnblccjddomajohmbpko")`)
+	out := string(rewriteEHuntChromeStoreURLs(in, "https://eht.prideseotools.com"))
+	if !strings.Contains(out, "https://eht.prideseotools.com/ext-install-rank") {
+		t.Fatalf("Tanveer install link missing:\n%s", out)
+	}
+	if strings.Contains(out, "eht.upays.in") {
+		t.Fatalf("Tanveer page was sent to the owner host:\n%s", out)
+	}
+}
+
 func TestRewriteEHuntChromeStoreURLsRewritesEscapedJSONAndLeavesOtherStores(t *testing.T) {
 	in := []byte(`{"rank":"https:\/\/chromewebstore.google.com\/detail\/ehunt-etsy-rank-tool\/pmpgnefoilpinnblccjddomajohmbpko","other":"https://chromewebstore.google.com/detail/etsy-sale/ghnjojhkdncaipbfchceeefgkkdpaelk"}`)
 	out := string(rewriteEHuntChromeStoreURLs(in, "https://eht.upays.in"))
@@ -68,6 +79,17 @@ func TestEHuntAccountControlBlockedCoversLogoutProfilePricingAndLocales(t *testi
 	}
 }
 
+func TestStripEHuntDropShippingRemovesSellerCenterLink(t *testing.T) {
+	in := []byte(`<a href="/dashboard-v2">Dashboard</a><a href="https://sellercenter.io/sales-tracking?utm_source=ehunt" target="_blank"><span>DropShipping</span></a>`)
+	out := string(stripEHuntDropShipping(in))
+	if strings.Contains(out, "sellercenter.io") || strings.Contains(out, "DropShipping") {
+		t.Fatalf("DropShipping link still present:\n%s", out)
+	}
+	if !strings.Contains(out, `href="/dashboard-v2"`) {
+		t.Fatalf("unrelated link was removed:\n%s", out)
+	}
+}
+
 func TestEHuntGuardScriptDeletesAccountControlsAndShowsPanelUsername(t *testing.T) {
 	script := ehuntGuardScript("reseller-ali", "/dashboard-v2")
 	for _, want := range []string{
@@ -84,6 +106,8 @@ func TestEHuntGuardScriptDeletesAccountControlsAndShowsPanelUsername(t *testing.
 		"/ext-install-tags",
 		"/subscription-management",
 		"/api/auth/logout",
+		"sellercenter.io",
+		"DropShipping",
 		".remove()",
 	} {
 		if !strings.Contains(script, want) {

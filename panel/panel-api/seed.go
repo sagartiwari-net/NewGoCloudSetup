@@ -659,6 +659,7 @@ func ensurePrideSeoToolsTools(db *sql.DB) {
 		{"Coursera", "Tanveer Coursera", "crsr.prideseotools.com", "crsr.upays.in", "pdcrsr", "secret_crsr_prideseotools_com", `["prideseotools"]`},
 		{"Udemy", "Tanveer Udemy", "udmy.prideseotools.com", "udmy.upays.in", "pdudmy", "secret_udmy_prideseotools_com", `["prideseotools"]`},
 		{"TradingView", "Tanveer TradingView", "trdv.prideseotools.com", "trdv.upays.in", "pdtrdv", "secret_trdv_prideseotools_com", `["prideseotools"]`},
+		{"EHunt", "Tanveer EHunt", "eht.prideseotools.com", "eht.upays.in", "pdeht", "secret_eht_prideseotools_com", `["prideseotools"]`},
 		{"SeoSite Checkup", "Tanveer SEO Site Checkup", "sstc.prideseotools.com", "sstc.upays.in", "pdsstc", "secret_sstc_prideseotools_com", `["46"]`},
 		{"Similarweb", "Tanveer Similarweb", "smlr.prideseotools.com", "smlr.upays.in", "pdsmlr", "secret_smlr_prideseotools_com", `["50"]`},
 		{"SpyFu", "Tanveer SpyFu", "spyf.prideseotools.com", "spyf.upays.in", "pdspyf", "secret_spyf_prideseotools_com", `["53"]`},
