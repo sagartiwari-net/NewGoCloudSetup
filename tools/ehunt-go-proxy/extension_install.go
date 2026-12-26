@@ -261,7 +261,7 @@ func resolveExtensionDir() (string, error) {
 }
 
 func publicOriginFromRequest(r *http.Request, cfg Config) (origin, hostOnly string) {
-	hostWithPort := tenantPublicHost(r, cfg)
+	hostWithPort := ehuntRequestPublicHost(r, cfg)
 	if hostWithPort == "" {
 		hostWithPort = r.Host
 		if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {

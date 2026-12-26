@@ -29,6 +29,17 @@ setup.md
 !tools/**/extension/images/**/*.jpg
 !tools/**/extension/images/**/*.jpeg
 !tools/**/extension/images/**/*.webp
+# EHunt Rank/Tags extensions ship official Chrome Web Store icons.
+!tools/**/extension-rank/icons/
+!tools/**/extension-rank/icons/**/*.png
+!tools/**/extension-rank/icons/**/*.jpg
+!tools/**/extension-rank/icons/**/*.jpeg
+!tools/**/extension-rank/icons/**/*.webp
+!tools/**/extension-tags/icons/
+!tools/**/extension-tags/icons/**/*.png
+!tools/**/extension-tags/icons/**/*.jpg
+!tools/**/extension-tags/icons/**/*.jpeg
+!tools/**/extension-tags/icons/**/*.webp
 panel/update-panel/.env.production
 panel/update-panel/.env.local
 

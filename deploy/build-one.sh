@@ -53,6 +53,16 @@ if [[ -d "${SRC}/extension" ]]; then
   echo "Copied extension/ → ${OUTDIR}/extension"
 fi
 
+# EHunt serves two extensions from folders next to ./app. Icons are part of
+# those templates, so copy the whole tree on every build.
+for ext_dir in extension-rank extension-tags; do
+  if [[ -d "${SRC}/${ext_dir}" ]]; then
+    rm -rf "${OUTDIR}/${ext_dir}"
+    cp -a "${SRC}/${ext_dir}" "${OUTDIR}/${ext_dir}"
+    echo "Copied ${ext_dir}/ → ${OUTDIR}/${ext_dir}"
+  fi
+done
+
 # Base config from tool source.
 # Prefer gt4rents panel template / local config.json — NEVER prefer config.production.json
 # (that file is often an old toolsmandi deploy with use_database + session_security on).

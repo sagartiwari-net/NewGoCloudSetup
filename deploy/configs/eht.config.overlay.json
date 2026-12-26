@@ -16,8 +16,8 @@
     "api.etsyhunt.com"
   ],
   "sensitive_cookies": ["sbox-guid","_csrf","SERVERID"],
-  "blocked_paths": ["/user/profile","/pricing","/user/logout"],
-  "blocked_prefixes": ["/user/profile","/user/invoices","/user/plans"],
+  "blocked_paths": ["/user/logout","/api/auth/logout"],
+  "blocked_prefixes": ["/user/logout","/api/auth/logout"],
   "watchdog_triggers": [
     "Your session has expired",
     "Please log in again",

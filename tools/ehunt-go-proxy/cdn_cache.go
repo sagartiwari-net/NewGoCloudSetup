@@ -21,7 +21,7 @@ const (
 	// cdnRewriteVersion is part of the disk key because the stored JS is already
 	// rewritten. Bump it when rewriteBody changes, or the old rewrite is served
 	// for up to cdnCacheTTL after a deploy.
-	cdnRewriteVersion = "2"
+	cdnRewriteVersion = "4"
 )
 
 type cdnMeta struct {

@@ -7,8 +7,8 @@
   "tool_name": "EHunt",
   "credit_label": "Searches",
   "home_path": "/dashboard-v2",
-  "blocked_paths": ["/user/profile","/pricing","/user/logout"],
-  "blocked_prefixes": ["/user/profile","/user/invoices","/user/plans"],
+  "blocked_paths": ["/user/logout","/api/auth/logout"],
+  "blocked_prefixes": ["/user/logout","/api/auth/logout"],
   "sensitive_cookies": ["sbox-guid","_csrf","SERVERID"],
   "watchdog_triggers": [
     "Your session has expired",

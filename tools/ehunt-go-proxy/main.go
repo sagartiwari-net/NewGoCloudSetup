@@ -562,6 +562,44 @@ func sanitizeCookieHeader(s string) string {
 	return strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "", "\x00", "", "\t", " ").Replace(s))
 }
 
+func localCookieLooksReal(cookie string) bool {
+	cookie = strings.TrimSpace(cookie)
+	if cookie == "" || strings.Contains(cookie, "tm_local_dummy") {
+		return false
+	}
+	return strings.Contains(cookie, "=")
+}
+
+// loadLocalBypassAccount keeps a direct local visit usable. A real cookie.txt
+// wins; otherwise the mapped panel account for this local website is used.
+func loadLocalBypassAccount(cfg Config, sessionToken ...string) (ToolAccount, error) {
+	if acc, err := loadLocalCookieAccount(cfg); err == nil && localCookieLooksReal(acc.Cookie) {
+		return acc, nil
+	}
+	token := ""
+	if len(sessionToken) > 0 {
+		token = sessionToken[0]
+	}
+	if id := ehuntPinnedLocalAccountID(token); id > 0 {
+		if acc, err := loadPanelAccountByID(cfg, id, cfg.WebsiteID); err == nil {
+			return acc, nil
+		}
+	}
+	var (
+		acc ToolAccount
+		err error
+	)
+	if cfg.WebsiteID > 0 {
+		acc, err = claimPanelAccount(cfg, cfg.WebsiteID)
+	} else {
+		acc, err = claimPanelAccount(cfg)
+	}
+	if err == nil {
+		ehuntPinLocalAccount(token, acc.ID)
+	}
+	return acc, err
+}
+
 // loadLocalCookieAccount reads cookie.txt on every request (hot-reload).
 func loadLocalCookieAccount(cfg Config) (ToolAccount, error) {
 	path := cfg.CookieFile
@@ -783,10 +821,13 @@ func realClientIP(r *http.Request) string {
 }
 
 func getAuthenticatedUser(r *http.Request, cfg Config) (string, error) {
+	if cfg.BypassAuth {
+		return "local_dev", nil
+	}
 	if usesPanelAccountMode(cfg) {
 		return panelSessionUsername(r)
 	}
-	if cfg.BypassAuth || !dbConnected {
+	if !dbConnected {
 		return "local_dev", nil
 	}
 	cookie, err := r.Cookie("ct_session")
@@ -1601,6 +1642,14 @@ func buildDomainReplacements(publicScheme, publicHost string, cfg Config) [][2]s
 	// Never rewrite app.helium10.com → hhlm…/extra-cdn-0 (path inside a "hostname" string).
 	// That breaks module-federation / webpack host checks and leaves Black Box blank
 	// while OneTrust + tracking scripts still load.
+	// Replace EHunt sibling hosts before the bare ehunt.ai rewrite. Otherwise
+	// dev.ehunt.ai becomes dev.<public-host>, and an IP public host turns that
+	// into https://dev.127.0.0.1, which the URL parser rejects.
+	for _, host := range []string{"dev.ai.ehunt.ai", "devapi.ehunt.ai", "dev.ehunt.ai", "ai.ehunt.ai", "api.ehunt.ai", "dev.etsyhunt.com"} {
+		pairs = append(pairs, [2]string{"https://" + host, publicBase})
+		pairs = append(pairs, [2]string{"http://" + host, publicBase})
+		pairs = append(pairs, [2]string{host, publicHost})
+	}
 	if targetParsed != nil {
 		pairs = append(pairs, [2]string{targetParsed.Host, publicHost})
 	}
@@ -2274,7 +2323,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		path == "/ext-install-tags" ||
 		path == "/extension-rank.zip" ||
 		path == "/extension-tags.zip" ||
-		path == "/user/logout" {
+		path == "/user/logout" ||
+		path == "/__ehunt_switch" {
 		return // These are handled by their own handlers
 	}
 
@@ -2321,13 +2371,17 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 2. Check blocked paths ────────────────────────────────────────────────────
-	if isBlockedPath(path, cfg) {
+	if isBlockedPath(path, cfg) || ehuntAccountControlBlocked(path) {
 		log.Printf("[BLOCK] User '%s' tried to access blocked path: %s", currentUser, path)
 		if dbConnected {
 			_, _ = db.Exec(
 				"INSERT INTO ahrefs_violations_logs (website_id, username, client_ip, attempted_path) VALUES (?,?,?,?)",
 				currentWebsiteID, currentUser, realClientIP(r), path,
 			)
+		}
+		if ehuntAccountControlBlocked(path) {
+			ehuntRefuseAccountURL(w, r, cfg)
+			return
 		}
 		if cfg.HomePath != "" {
 			http.Redirect(w, r, cfg.HomePath, http.StatusFound)
@@ -2343,7 +2397,28 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		sessionToken = c.Value
 	}
 	var activeAcc ToolAccount
-	if usesPanelAccountMode(cfg) {
+	if cfg.BypassAuth {
+		isHTTPS := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+		if sessionToken == "" {
+			sessionToken = "local_dev_session"
+			http.SetCookie(w, &http.Cookie{
+				Name:     "ct_session",
+				Value:    sessionToken,
+				Path:     "/",
+				Expires:  time.Now().Add(24 * time.Hour),
+				HttpOnly: true,
+				Secure:   isHTTPS,
+				SameSite: http.SameSiteLaxMode,
+			})
+		}
+		var err error
+		activeAcc, err = loadLocalBypassAccount(cfg, sessionToken)
+		if err != nil {
+			log.Printf("[LOCAL] bypass account unavailable: %v", err)
+			renderNoActiveAccountsPage(w, cfg)
+			return
+		}
+	} else if usesPanelAccountMode(cfg) {
 		if sessionToken == "" {
 			if c, cErr := r.Cookie("ct_session"); cErr == nil {
 				sessionToken = c.Value
@@ -2421,6 +2496,18 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// ── 4. Credit/Limit check — DISABLED (bypass_auth mode) ─────────────────────
 	// Limits are not enforced in standalone/bypass mode.
+	if accountCookie := parseCookieFromDB(activeAcc.Cookie); accountCookie != "" {
+		offline := path == "/user/login" && ehuntUpstreamForcedOffline(accountCookie, cfg.TargetURL)
+		if dest := ehuntLoginRedirectUnlessOffline(path, accountCookie, cfg.HomePath, offline); dest != "" {
+			setEHuntBrowserAuthCookies(w, accountCookie, cfg.PublicScheme, r.Host)
+			http.Redirect(w, r, dest, http.StatusFound)
+			return
+		}
+		if isDocumentNavigation(r) && ehuntShouldSwitchLoggedOutAccount(ehuntSessionLoggedOut(accountCookie, cfg.TargetURL)) {
+			serveEHuntLogoutSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "ehunt_logged_out")
+			return
+		}
+	}
 
 	// ── 4b. Login wall → next account (panel) ─────────────────────────────────────
 	if usesPanelAccountMode(cfg) && !cfg.BypassAuth && currentUser != "" {
@@ -2547,6 +2634,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			upstreamReq.Header.Del("Cookie")
 		}
+		if strings.HasSuffix(hostWithoutPort, "ehunt.ai") || strings.HasSuffix(hostWithoutPort, "etsyhunt.com") {
+			applyEHuntAuthorization(upstreamReq, accountCookieStr)
+		}
 	} else {
 		upstreamReq.Header.Del("Cookie")
 	}
@@ -2601,7 +2691,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			publicScheme = "https"
 		}
 	}
-	publicHost := tenantPublicHost(r, cfg)
+	publicHost := ehuntRequestPublicHost(r, cfg)
 	if publicHost == "" {
 		publicHost = r.Host
 		if fwdHost := r.Header.Get("X-Forwarded-Host"); fwdHost != "" {
@@ -2789,12 +2879,24 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(upstreamResp.StatusCode)
 			return
 		}
+		if ehuntBodyIsJSON(contentType, bodyBytes) {
+			ehuntMaybeSwitchLoggedOutAPI(cfg, sessionToken, currentUser, activeAcc, bodyBytes)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(bodyBytes)))
+			w.WriteHeader(upstreamResp.StatusCode)
+			w.Write(bodyBytes)
+			return
+		}
 
 		// Rewrite domain references + force Chrome Web Store → /ext-install
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 		bodyBytes = rewriteBody(bodyBytes, pairs)
 		bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
+		bodyBytes = rewriteEHuntChromeStoreURLs(bodyBytes, publicBase)
 		bodyBytes = patchEHuntAllowList(bodyBytes)
+		bodyBytes = patchEHuntForcedOfflineRedirect(bodyBytes)
+		bodyBytes = patchEHuntLoginScripts(bodyBytes, publicHost, publicScheme)
 		bodyBytes = stripMetaCSP(bodyBytes)
 		bodyBytes = stripHeliumVWO(bodyBytes)
 
@@ -2828,6 +2930,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		// Hide Helium10 header account chip (avatar initials + chevron). Hashed
 		// styled-components classes change often, so also hide by structure.
 		injectStr += `<script>(function(){function hideH10AccountChip(){document.querySelectorAll('svg[data-icon="chevron-up"],svg[data-icon="chevron-down"]').forEach(function(svg){var node=svg.parentElement;for(var i=0;i<6&&node;i++){var t=(node.textContent||"").replace(/\s+/g,"");if(/^[A-Z]{1,3}$/.test(t)){var hide=node;for(var j=0;j<2&&hide.parentElement;j++)hide=hide.parentElement;hide.style.setProperty("display","none","important");return;}node=node.parentElement;}});}hideH10AccountChip();new MutationObserver(hideH10AccountChip).observe(document.documentElement,{childList:true,subtree:true});})();</script>`
+		injectStr += ehuntGuardScript(ehuntDisplayUsername(r, currentUser), ehuntHomePath(cfg))
 		if loc := regexp.MustCompile(`(?i)</head>`).FindIndex(bodyBytes); loc != nil {
 			inj := []byte(injectStr + "</head>")
 			out := make([]byte, 0, len(bodyBytes)+len(inj))
@@ -2843,11 +2946,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		home := h10ConfiguredHome(cfg)
 		bodyBytes = injectIntoHTMLHead(bodyBytes, `<script>if(/\/user\/sign(?:in|up)/.test(location.pathname)){history.replaceState(null,"",`+strconv.Quote(home)+`);}</script>`)
+		if ehuntUpstreamForcedOffline(accountCookieStr, cfg.TargetURL) {
+			bodyBytes = injectIntoHTMLHead(bodyBytes, ehuntForcedOfflineStayScript())
+		}
+		bodyBytes = injectIntoHTMLHead(bodyBytes, ehuntLogoutWatchScript(ehuntHomePath(cfg)))
 		// No ?h10v= on script/link tags: a module loaded both with and without the
 		// query becomes two instances (two Reacts → useMemo of null). JS is no-store
 		// and Clear-Site-Data purges old browser copies instead.
 		bodyBytes = injectExtensionDownload(bodyBytes)
 		purgeStaleHeliumBrowserCache(w, r)
+		setEHuntBrowserAuthCookies(w, accountCookieStr, publicScheme, r.Host)
 		w.WriteHeader(upstreamResp.StatusCode)
 		w.Write(bodyBytes)
 		return
@@ -2873,10 +2981,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
 			bodyBytes = rewriteBody(bodyBytes, pairs)
 			bodyBytes = rewriteH10ChromeStoreURLs(bodyBytes, publicBase)
+			bodyBytes = rewriteEHuntChromeStoreURLs(bodyBytes, publicBase)
 			// EHunt JS chunks embed the same anti-mirror redirect snippet
 			// as the SSR HTML. Patch it here too, else SPA route changes
 			// bounce the tab to ehunt.ai seconds after load.
 			bodyBytes = patchEHuntAllowList(bodyBytes)
+			bodyBytes = patchEHuntForcedOfflineRedirect(bodyBytes)
+			bodyBytes = patchEHuntLoginScripts(bodyBytes, publicHost, publicScheme)
+			if ehuntBodyIsJSON(contentType, bodyBytes) {
+				ehuntMaybeSwitchLoggedOutAPI(cfg, sessionToken, currentUser, activeAcc, bodyBytes)
+			}
 			if canBrowserCache {
 				storeCDNCache(r, upstreamResp.StatusCode, contentType, bodyBytes)
 			}
@@ -2959,38 +3073,11 @@ func main() {
 
 	// ── Logout ────────────────────────────────────────────────────────────────────
 	mux.HandleFunc("/user/logout", func(w http.ResponseWriter, r *http.Request) {
-		cfg := loadConfig()
-		if c, err := r.Cookie("ct_session"); err == nil {
-			panelSess.Delete(c.Value)
-			if usesPanelAccountMode(cfg) {
-				if pdb, err := openPanelDB(cfg); err == nil {
-					_, _ = pdb.Exec(`DELETE FROM live_sessions WHERE session_token=?`, c.Value)
-				}
-			}
-			if dbConnected && db != nil {
-				_, _ = db.Exec("DELETE FROM ahrefs_sessions WHERE session_token = ? AND website_id = ?", c.Value, currentWebsiteID)
-			}
-		}
-		http.SetCookie(w, &http.Cookie{
-			Name:     "ct_session",
-			Value:    "",
-			Path:     "/",
-			Expires:  time.Unix(0, 0),
-			MaxAge:   -1,
-			HttpOnly: true,
-			Secure:   cookieSecure(r, cfg),
-			SameSite: http.SameSiteLaxMode,
-		})
-		if usesPanelAccountMode(cfg) {
-			renderAccessDeniedPage(w, cfg)
-			return
-		}
-		memberAreaURL := cfg.MemberAreaURL
-		if memberAreaURL == "" {
-			memberAreaURL = "/"
-		}
-		http.Redirect(w, r, memberAreaURL, http.StatusFound)
+		// Resellers share one EHunt login. A visitor must not clear the panel
+		// session or call the upstream logout that forces that account offline.
+		ehuntRefuseLogout(w, r, loadConfig())
 	})
+	mux.HandleFunc("/__ehunt_switch", ehuntLogoutSwitchHandler)
 
 	// ── Proxy catch-all ───────────────────────────────────────────────────────────
 	mux.HandleFunc("/", proxyHandler)
