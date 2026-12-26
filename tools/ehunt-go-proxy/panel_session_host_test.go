@@ -27,6 +27,23 @@ func TestPanelSessionFromOwnerHostIsRejectedOnTanveerHost(t *testing.T) {
 	}
 }
 
+func TestPanelSessionFromOwnerHostIsRejectedOnAmzPremiumHost(t *testing.T) {
+	db := openEHuntPanelTestDB(t)
+	seedEHuntPanelHosts(t, db)
+	token := "owner-session-on-amz"
+	expires := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	if _, err := db.Exec(`INSERT INTO live_sessions (website_id, session_token, username, client_ip, fingerprint, expires_at, created_at, assigned_account_id) VALUES (1, ?, 'owner-user', '', '', ?, ?, 0)`, token, expires, expires); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "https://eht.amzpremiumsoftware.com/dashboard-v2", nil)
+	req.Host = "eht.amzpremiumsoftware.com"
+	req.AddCookie(&http.Cookie{Name: "ct_session", Value: token})
+	if user, err := panelSessionUsername(req); err == nil {
+		t.Fatalf("owner session opened AmzPremium EHunt as %q", user)
+	}
+}
+
 func TestPanelSessionStaysOnItsOwnEHuntHost(t *testing.T) {
 	db := openEHuntPanelTestDB(t)
 	seedEHuntPanelHosts(t, db)
@@ -101,7 +118,8 @@ func seedEHuntPanelHosts(t *testing.T, db *sql.DB) {
 	t.Helper()
 	if _, err := db.Exec(`INSERT INTO websites (id, tool_id, domain, session_duration) VALUES
 		(1, 86, 'eht.upays.in', 30),
-		(2, 86, 'eht.prideseotools.com', 30)`); err != nil {
+		(2, 86, 'eht.prideseotools.com', 30),
+		(3, 86, 'eht.amzpremiumsoftware.com', 30)`); err != nil {
 		t.Fatal(err)
 	}
 }

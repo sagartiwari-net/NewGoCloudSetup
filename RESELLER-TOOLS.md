@@ -141,6 +141,7 @@ Is reseller ko owner (`upays`/`gt4rents`) websites assign mat rakho — sirf in 
 | AmzPremium SellerAmp | `https://seller.amzpremiumsoftware.com` | `amzsllr` | 5161 | `sllr.upays.in` |
 | AmzPremium Helium Learning | `https://hlearn.amzpremiumsoftware.com` | `amzhlml` | 5221 | `hlml.upays.in` |
 | AmzPremium Zik Analytics | `https://zik.amzpremiumsoftware.com` | `amzzik` | 5251 | `zknl.upays.in` |
+| AmzPremium EHunt | `https://eht.amzpremiumsoftware.com` | `amzeht` | 6611 | `eht.upays.in` |
 
 ### Extra SellerAmp (Nov 2026) — ×10 total
 
@@ -442,6 +443,8 @@ Both extensions are repackaged on the fly per request origin so dashboard-under-
 Reseller model: same port `6611`, alag website row + mapped account (owner cookie share mat karo). Har user ek device wali EHunt limit todne par unka account flag ho sakta hai — pool rakhte waqt yahi risk hai.
 
 Tanveer: `eht.prideseotools.com` → `6611`, slug `pdeht`. Wildcard pehle se hai, naya aaPanel site nahi. Cookie panel mein isi website par map karo. Session sirf usi host par chalti hai jis website se access link khula ho.
+
+AmzPremium: `eht.amzpremiumsoftware.com` → `6611`, slug `amzeht`. Wildcard pehle se hai. Seed `ensureAmzPremiumSoftwareSites` website bana deta hai. Cookie isi website par map karo, owner cookie share mat karo.
 
 Deploy sketch (after local test):
 

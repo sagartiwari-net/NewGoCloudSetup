@@ -1062,7 +1062,7 @@ func ensureSeoGroupBuyExtraSites(db *sql.DB) {
 	}
 }
 
-// AmzPremiumSoftware uses the same 7 tool ports as upays.in, on amzpremiumsoftware.com.
+// AmzPremiumSoftware uses the same tool ports as upays.in, on amzpremiumsoftware.com.
 func ensureAmzPremiumSoftwareSites(db *sql.DB) {
 	type site struct {
 		tool   string
@@ -1079,6 +1079,7 @@ func ensureAmzPremiumSoftwareSites(db *sql.DB) {
 		{"SellerAmp", "AmzPremium SellerAmp", "seller.amzpremiumsoftware.com", "sllr.upays.in", "amzsllr"},
 		{"Helium Learning", "AmzPremium Helium Learning", "hlearn.amzpremiumsoftware.com", "hlml.upays.in", "amzhlml"},
 		{"Zik Analytics", "AmzPremium Zik Analytics", "zik.amzpremiumsoftware.com", "zknl.upays.in", "amzzik"},
+		{"EHunt", "AmzPremium EHunt", "eht.amzpremiumsoftware.com", "eht.upays.in", "amzeht"},
 	}
 	var opID int64
 	if db.QueryRow(`SELECT id FROM operators WHERE username=?`, "AmzPremiumToolz").Scan(&opID) != nil || opID <= 0 {
@@ -1135,6 +1136,7 @@ func ensureAmzPremiumSoftwareSites(db *sql.DB) {
 				_, _ = db.Exec(`UPDATE websites SET access_slug=? WHERE id=?`, site.slug, websiteID)
 			}
 		}
+		_, _ = db.Exec(`INSERT OR IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
 		_, _ = db.Exec(`INSERT IGNORE INTO operator_websites (operator_id, website_id) VALUES (?,?)`, opID, websiteID)
 		if len(destIDs) > 0 {
 			attachRoute(db, int(websiteID), destIDs)

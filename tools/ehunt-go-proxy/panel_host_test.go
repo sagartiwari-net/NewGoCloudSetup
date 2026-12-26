@@ -32,6 +32,15 @@ func TestTenantPublicHostKeepsTanveerEHuntHost(t *testing.T) {
 	}
 }
 
+func TestTenantPublicHostKeepsAmzPremiumEHuntHost(t *testing.T) {
+	cfg := Config{PublicHost: "eht.upays.in"}
+	req := httptestRequest("eht.amzpremiumsoftware.com")
+	got := tenantPublicHost(req, cfg)
+	if got != "eht.amzpremiumsoftware.com" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func httptestRequest(host string) *http.Request {
 	req, _ := http.NewRequest(http.MethodGet, "https://"+host+"/dashboard", nil)
 	req.Host = host

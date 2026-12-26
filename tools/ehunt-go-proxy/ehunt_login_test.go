@@ -145,6 +145,23 @@ func TestEHuntLoginPageRedirectsWhenAccountSessionExists(t *testing.T) {
 	}
 }
 
+func TestEHuntRewriteKeepsAmzPremiumHost(t *testing.T) {
+	cfg := Config{
+		TargetURL:  "https://ehunt.ai",
+		CDNURL:     "https://api.ehunt.ai",
+		PublicHost: "eht.upays.in",
+	}
+	pairs := buildDomainReplacements("https", "eht.amzpremiumsoftware.com", cfg)
+	body := []byte(`https://ehunt.ai/dashboard-v2 https://api.ehunt.ai/api "ehunt.ai" https://eht.upays.in/dashboard-v2`)
+	out := string(rewriteBody(body, pairs))
+	if strings.Contains(out, "ehunt.ai") || strings.Contains(out, "eht.upays.in") {
+		t.Fatalf("AmzPremium page still points at upstream or the owner host:\n%s", out)
+	}
+	if !strings.Contains(out, "https://eht.amzpremiumsoftware.com/dashboard-v2") {
+		t.Fatalf("dashboard URL was not rewritten onto the AmzPremium host:\n%s", out)
+	}
+}
+
 func TestEHuntRewriteKeepsTanveerHost(t *testing.T) {
 	cfg := Config{
 		TargetURL:  "https://ehunt.ai",
