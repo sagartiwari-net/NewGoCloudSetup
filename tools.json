@@ -1025,6 +1025,13 @@
       "subdomain": "tradingview",
       "port": 5401,
       "fqdn": "trdv.upays.in"
+    },
+    {
+      "tool": "ehunt",
+      "folder": "ehunt-go-proxy",
+      "subdomain": "eht",
+      "port": 6611,
+      "fqdn": "eht.upays.in"
     }
   ]
 }

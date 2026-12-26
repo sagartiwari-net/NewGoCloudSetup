@@ -415,6 +415,44 @@ Baaki `ryk*` tools product `5` pe mapped rahte hain (`deploy/map-rankytools-prod
 
 ---
 
+## EHunt (owner)
+
+| Field | Value |
+|-------|--------|
+| Tool | EHunt |
+| Public host | `eht.upays.in` (keyword **eht**) |
+| Legacy | `eht.gt4rents.com` |
+| Port | `6611` |
+| Upstream | `https://ehunt.ai` + `https://api.ehunt.ai` |
+| Home | `/dashboard-v2` |
+| Login cookie | EHunt web session (`sbox-guid`, `_csrf`, `SERVERID`) + any auth cookies after sign-in |
+| Access slug | `eht` |
+| Folder | `tools/ehunt-go-proxy` |
+| Overlay | `deploy/configs/eht.config.overlay.json` |
+| Extensions | Two custom-baked Chrome extensions served from the proxy: |
+|  | · `/ext-install-rank` + `/extension-rank.zip` — EHunt — Etsy Rank Tool |
+|  | · `/ext-install-tags` + `/extension-tags.zip` — Etsy Tags Tool for EHunt |
+| Extra CDN | `static-global.zingfront.com`, `zbase-global.zingfront.com`, `ai.ehunt.ai`, `etsyhunt.com`, `api.etsyhunt.com` |
+
+EHunt page has a hard-coded domain allowList (obfuscated via `atob`) that redirects away from unknown hosts. The proxy neutralises the one line that reads `window.location.hostname` (in `tools/ehunt-go-proxy/ehunt_ext.go` → `patchEHuntAllowList`) so the SPA runs from `eht.upays.in` without touching the obfuscated allowList itself.
+
+Both extensions are repackaged on the fly per request origin so dashboard-under-proxy can still `postMessage` to them (`externally_connectable.matches` and `host_permissions` get our origin appended; original Etsy and EHunt entries stay). Background `fetch`s to `api.ehunt.ai` / `ehunt.ai` / `etsyhunt.com` are rewritten to the proxy origin.
+
+Reseller model: same port `6611`, alag website row + mapped account (owner cookie share mat karo). Har user ek device wali EHunt limit todne par unka account flag ho sakta hai — pool rakhte waqt yahi risk hai.
+
+Deploy sketch (after local test):
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo && git pull origin main
+./deploy/build-one.sh eht && ./deploy/install-systemd-tool.sh eht
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh
+./deploy/add-map-host.sh eht.upays.in
+```
+
+Panel: Mapped Accounts mein EHunt login cookie + user agent, Product Mapping mein asli aMember product id, Access se naya link.
+
+---
+
 ## Checklist — naya reseller tool add karte waqt
 
 1. `tools.json` / owner port confirm  

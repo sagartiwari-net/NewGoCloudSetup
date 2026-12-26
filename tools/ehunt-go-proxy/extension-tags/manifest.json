@@ -1,0 +1,79 @@
+{
+"update_url": "https://clients2.google.com/service/update2/crx",
+
+	"manifest_version": 3,
+	"version": "1.5.7",
+	"name": "Etsy™ Tags Tool for EHunt",
+	"description": "Free Etsy Tags Tool. Find the Best Listing Tags or Keywords for Etsy SEO Strategy.",
+	"homepage_url": "https://etsyhunt.com",
+	"default_locale": "en",
+	"permissions": [
+		"alarms",
+		"tabs",
+		"cookies",
+		"storage"
+	],
+	"host_permissions": [
+		"*://*.etsyhunt.com/*"
+	],
+	"optional_host_permissions": [
+		"*://*.ehunt.ai/*"
+	],
+	"icons": {
+		"128": "icons/icon128.png"
+	},
+	"content_scripts": [
+		{
+			"matches": [
+				"*://*.etsy.com/c/*",
+				"*://*.etsy.com/featured/*",
+				"*://*.etsy.com/listing/*/*",
+				"*://*.etsy.com/shop/*",
+				"*://*.etsy.com/search?*",
+				"*://*.etsy.com/*"
+			],
+			"js": [
+				"js/chunk-vendors.js",
+				"js/content.js"
+			],
+			"css": [
+				"css/chunk-vendors.css",
+				"css/main.css",
+				"css/content.css"
+			],
+			"run_at": "document_start"
+		}
+	],
+	"background": {
+		"service_worker": "js/background.js"
+	},
+	"action": {
+		"default_icon": "icons/icon.png",
+		"default_title": "popup",
+		"default_popup": "popup.html"
+	},
+	"web_accessible_resources": [
+		{
+			"resources": [
+				"img/*",
+				"icons/*"
+			],
+			"matches": [
+				"https://www.etsy.com/*"
+			]
+		}
+	],
+	"content_security_policy": {
+		"extension_pages": "script-src 'self'; object-src 'self'; frame-src 'self'; child-src 'self'"
+	},
+	"externally_connectable": {
+		"matches": [
+			"https://ehunt.ai/*",
+			"https://api.ehunt.ai/*",
+			"https://etsyhunt.com/*",
+			"https://dev.ehunt.ai/*",
+			"https://devapi.ehunt.ai/*",
+			"https://dev.etsyhunt.com/*"
+		]
+	}
+}

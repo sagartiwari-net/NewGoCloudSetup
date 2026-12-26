@@ -1,0 +1,27 @@
+{
+  "port": "6611",
+  "public_host": "eht.upays.in",
+  "public_scheme": "https",
+  "target_url": "https://ehunt.ai",
+  "cdn_url": "https://api.ehunt.ai",
+  "tool_name": "EHunt",
+  "home_path": "/dashboard-v2",
+  "panel_db": "/www/wwwroot/gt4rents.com/panel/data/panel.db",
+  "cookie_domain_suffix": ".upays.in",
+  "extra_cdn_domains": [
+    "static-global.zingfront.com",
+    "zbase-global.zingfront.com",
+    "ai.ehunt.ai",
+    "etsyhunt.com",
+    "api.etsyhunt.com"
+  ],
+  "sensitive_cookies": ["sbox-guid","_csrf","SERVERID"],
+  "blocked_paths": ["/user/profile","/pricing","/user/logout"],
+  "blocked_prefixes": ["/user/profile","/user/invoices","/user/plans"],
+  "watchdog_triggers": [
+    "Your session has expired",
+    "Please log in again",
+    "Subscribe to unlock"
+  ],
+  "disable_export_tracking": true
+}

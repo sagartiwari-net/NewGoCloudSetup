@@ -124,6 +124,7 @@ var localTools = []seedTool{
 	{"writehuman", "WriteHuman", "5321", "ai", writeHumanLimits},
 	{"wordhero", "WordHero", "5322", "ai", writeHumanLimits},
 	{"pictory", "Pictory", "5331", "video", nil},
+	{"ehunt", "EHunt", "6611", "commerce", nil},
 }
 
 // Existing panel databases are not re-seeded. Insert QuillBot once so the
@@ -304,6 +305,33 @@ func ensurePictory(db *sql.DB) {
 	websiteID, _ := res.LastInsertId()
 	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "Pictory", `["pictory"]`)
 	log.Printf("added Pictory website %d at pctr.upays.in", websiteID)
+}
+
+func ensureEHunt(db *sql.DB) {
+	var n int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM websites WHERE name='EHunt' OR domain IN ('eht.upays.in', 'ehunt.gt4rents.com', 'ehunt.upays.in', '127.0.0.1:6611')`).Scan(&n)
+	if n > 0 {
+		return
+	}
+	var toolID int64
+	err := db.QueryRow(`SELECT id FROM tools WHERE name=?`, "EHunt").Scan(&toolID)
+	if err != nil {
+		res, insErr := db.Exec(`INSERT INTO tools (name, category, limits_json) VALUES (?,?,?)`, "EHunt", "commerce", "[]")
+		if insErr != nil {
+			log.Printf("ehunt tool: %v", insErr)
+			return
+		}
+		toolID, _ = res.LastInsertId()
+	}
+	res, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled)
+		VALUES (?,?,?,?,30,?,1)`, toolID, "EHunt", "eht.upays.in", "secret_ehunt", "{}")
+	if err != nil {
+		log.Printf("ehunt website: %v", err)
+		return
+	}
+	websiteID, _ := res.LastInsertId()
+	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "EHunt", `["ehunt"]`)
+	log.Printf("added EHunt website %d at eht.upays.in", websiteID)
 }
 
 func ensureVeo3(db *sql.DB) {
