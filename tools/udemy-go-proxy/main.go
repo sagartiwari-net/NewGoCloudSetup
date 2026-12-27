@@ -2081,6 +2081,25 @@ func removeUdemyDiscountNotice(body []byte) []byte {
 	return udemyDiscountNotice.ReplaceAll(body, nil)
 }
 
+var turbopackRuntimeRef = regexp.MustCompile(`(/turbopack-[0-9a-f]+\.js)(?:\?tm=1)?`)
+
+// versionTurbopackRuntime changes the loader's URL, because browsers already hold the
+// unpatched file under a one-year immutable cache header.
+func versionTurbopackRuntime(html []byte) []byte {
+	return turbopackRuntimeRef.ReplaceAll(html, []byte("${1}?tm=1"))
+}
+
+// rewriteTurbopackRuntime points the loader at our host. It matches chunks by URL prefix,
+// so with Udemy's CDN prefix it waits forever and the page never becomes interactive.
+func rewriteTurbopackRuntime(path string, js []byte, pairs [][2]string) []byte {
+	if !turbopackRuntimeRef.MatchString(path) {
+		return js
+	}
+	// The loader copies its own query string onto every chunk name, but the page data
+	// asks for chunks without one, so the version query must not spread.
+	return append([]byte(`self.TURBOPACK_CHUNK_SUFFIX="";`), rewriteBody(js, pairs)...)
+}
+
 // stripUdemyNoCorsFetch removes Udemy's GET mode:"no-cors" so fetch
 // responses stay readable behind the proxy. Returns nil if unchanged.
 func stripUdemyNoCorsFetch(body []byte) []byte {
@@ -3635,9 +3654,16 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Rewrite domain references
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
-		bodyBytes = rewriteBody(bodyBytes, pairs)
-		bodyBytes = applyTextReplacements(bodyBytes, cfg)
-		bodyBytes = removeUdemyDiscountNotice(bodyBytes)
+		rewritePage := func(b []byte) []byte {
+			b = rewriteBody(b, pairs)
+			b = applyTextReplacements(b, cfg)
+			b = removeUdemyDiscountNotice(b)
+			return versionTurbopackRuntime(b)
+		}
+		bodyBytes = rewriteNextFlightText(bodyBytes, func(b []byte) []byte {
+			return stripSubresourceIntegrity(rewritePage(b))
+		})
+		bodyBytes = rewritePage(bodyBytes)
 
 		// Strip SRI — HTML attributes AND Canva bootstrap asset manifests
 		// (`"C":"sha512-..."`). Dynamic chunk loader verifies these hashes;
@@ -3737,6 +3763,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if patched != nil {
 				bodyBytes = patched
 			}
+			bodyBytes = rewriteTurbopackRuntime(path, bodyBytes, buildDomainReplacements(publicScheme, publicHost, cfg))
 			putStaticCached(tenantPublicHost(r, cfg), r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)

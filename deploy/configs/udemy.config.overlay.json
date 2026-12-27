@@ -19,7 +19,10 @@
     "https://mp4-b.udemycdn.com",
     "https://mp4-a.udemycdn.com",
     "https://frontends.udemycdn.com",
-    "https://gtm.udemy.com"
+    "https://gtm.udemy.com",
+    "https://hls-c.udemycdn.com",
+    "https://hls-b.udemycdn.com",
+    "https://hls-a.udemycdn.com"
   ],
   "blocked_paths": ["/user/edit-account/", "/user/edit-profile/", "/setting/"],
   "blocked_prefixes": ["/user/edit-account/", "/user/edit-profile/", "/setting/", "/payment/"],
