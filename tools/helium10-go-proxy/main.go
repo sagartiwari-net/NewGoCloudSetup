@@ -2436,6 +2436,13 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// ── 4c. Dead cookie → next account, or a clear message ────────────────────────
+	if h10IsPageLoad(r, path) && h10AccountLoggedOut(r.Context(), cfg, activeAcc) {
+		w.Header().Set("Cache-Control", "no-store")
+		serveH10AccountSwitch(w, r, cfg, sessionToken, currentUser, activeAcc, "h10_logged_out")
+		return
+	}
+
 	// ── 5. Build upstream request ─────────────────────────────────────────────────
 	targetParsed, err := url.Parse(cfg.TargetURL)
 	if err != nil {
@@ -2658,6 +2665,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upstreamResp.Body.Close()
+	logHeliumCookieRenewal(upstreamResp, activeAcc)
 	maybeLogExtensionEvent(cfg, r, currentUser, path, upstreamResp.StatusCode)
 	if upstreamResp.StatusCode == http.StatusUnauthorized || upstreamResp.StatusCode == http.StatusForbidden {
 		lowPath := strings.ToLower(path)

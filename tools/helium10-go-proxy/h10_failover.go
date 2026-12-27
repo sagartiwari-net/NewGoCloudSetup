@@ -107,14 +107,18 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 			log.Printf("[FAILOVER] login wall user=%s %s (ID:%d) -> %s (ID:%d) reason=%s", currentUser, activeAcc.Name, activeAcc.ID, next.Name, next.ID, reason)
 		}
 	} else {
-		heading = "Refreshing session"
-		message = "Restoring your Helium 10 session. Please wait."
-		delay = 8000
+		// The account we just switched to is signed out too, and this page does not
+		// retry by itself, so say what is wrong instead of "please wait".
+		heading = "Helium cookie expired"
+		message = "Update the Helium 10 cookie for this site in the panel (mapped account: " +
+			activeAcc.Name + "), then reopen from the access link."
 		log.Printf("[FAILOVER] cooldown user=%s account=%s reason=%s", currentUser, activeAcc.Name, reason)
 	}
 	footer := "This page continues automatically"
 	redirectTo := home
+	badge := "Checking the next account"
 	if !switched {
+		badge = ""
 		// No other account — do NOT auto-redirect HOME (that caused blank reload loops).
 		footer = "Paste a fresh cookie in this site's mapped account, then open again from the panel"
 		redirectTo = ""
@@ -124,7 +128,7 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 		Title:      heading,
 		Heading:    heading,
 		Message:    html.EscapeString(message),
-		Badge:      "Checking the next account",
+		Badge:      badge,
 		Footer:     footer,
 		Spin:       switched || delay > 0,
 		Redirect:   redirectTo,
