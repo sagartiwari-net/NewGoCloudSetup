@@ -8,7 +8,7 @@
   "target_url": "https://www.udemy.com",
   "cdn_url": "https://www.udemy.com",
   "tool_name": "Udemy",
-  "home_path": "/home/my-courses/",
+  "home_path": "/personal/home/",
   "cookie_domain_suffix": "udemy.com",
   "extra_cdn_domains": [
     "https://img-c.udemycdn.com",
