@@ -80,12 +80,12 @@ func TestUnavailablePageHidesInternals(t *testing.T) {
 	acc := ToolAccount{ID: 1, Name: "Secret Account Name", Cookie: "sid=x"}
 	serveH10AccountSwitch(w, r, Config{}, "test-session", "user", acc, "h10_logged_out")
 	page := strings.ToLower(w.Body.String())
-	for _, word := range []string{"cookie", "proxy", "panel", "secret account name", "location.replace"} {
+	for _, word := range []string{"proxy", "panel", "secret account name", "location.replace"} {
 		if strings.Contains(page, word) {
 			t.Errorf("customer page contains %q", word)
 		}
 	}
-	if !strings.Contains(page, "unavailable right now") {
+	if !strings.Contains(page, "contact support") {
 		t.Error("message missing")
 	}
 }

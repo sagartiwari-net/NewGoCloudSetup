@@ -89,10 +89,10 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 	if qReason := strings.TrimSpace(r.URL.Query().Get("reason")); qReason != "" {
 		reason = qReason
 	}
-	// Customers see this page, so it names no cookie, proxy or account. The log
+	// Customers see this page, so it names no proxy or account. The log
 	// lines below carry the details for the owner.
-	heading := "Helium 10 is unavailable right now"
-	message := "Please try again in a little while."
+	heading := "Helium 10 cookie expired"
+	message := "Please contact support to get it working again."
 	footer := ""
 	redirectTo := ""
 	switched := false
