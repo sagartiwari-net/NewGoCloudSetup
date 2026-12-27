@@ -89,50 +89,39 @@ func serveH10AccountSwitch(w http.ResponseWriter, r *http.Request, cfg Config, s
 	if qReason := strings.TrimSpace(r.URL.Query().Get("reason")); qReason != "" {
 		reason = qReason
 	}
-	heading := "Switching account"
-	message := "This account signed out. Trying the next available account."
-	delay := 1200
+	// Customers see this page, so it names no cookie, proxy or account. The log
+	// lines below carry the details for the owner.
+	heading := "Helium 10 is unavailable right now"
+	message := "Please try again in a little while."
+	footer := ""
+	redirectTo := ""
 	switched := false
 	if h10SwitchCooldownOK(sessionToken) {
 		next, err := panelSwitchAccount(cfg, sessionToken, activeAcc.ID, activeAcc.Name, currentUser, reason)
 		if err != nil {
-			heading = "Helium cookie expired"
-			message = "Update the Helium 10 cookie for this site in the panel (mapped account: " +
-				activeAcc.Name + "). Capture a fresh cookie while browsing through the same proxy as this account, then reopen from the access link."
-			delay = 0
 			log.Printf("[FAILOVER] login wall user=%s account=%s (ID:%d) reason=%s no other account: %v cookie_len=%d",
 				currentUser, activeAcc.Name, activeAcc.ID, reason, err, len(strings.TrimSpace(activeAcc.Cookie)))
 		} else {
 			switched = true
+			heading = "Opening Helium 10"
+			message = "Please wait a moment."
+			footer = "This page continues automatically"
+			redirectTo = home
 			log.Printf("[FAILOVER] login wall user=%s %s (ID:%d) -> %s (ID:%d) reason=%s", currentUser, activeAcc.Name, activeAcc.ID, next.Name, next.ID, reason)
 		}
 	} else {
-		// The account we just switched to is signed out too, and this page does not
-		// retry by itself, so say what is wrong instead of "please wait".
-		heading = "Helium cookie expired"
-		message = "Update the Helium 10 cookie for this site in the panel (mapped account: " +
-			activeAcc.Name + "), then reopen from the access link."
+		// The account we just switched to is signed out too.
 		log.Printf("[FAILOVER] cooldown user=%s account=%s reason=%s", currentUser, activeAcc.Name, reason)
 	}
-	footer := "This page continues automatically"
-	redirectTo := home
-	badge := "Checking the next account"
-	if !switched {
-		badge = ""
-		// No other account — do NOT auto-redirect HOME (that caused blank reload loops).
-		footer = "Paste a fresh cookie in this site's mapped account, then open again from the panel"
-		redirectTo = ""
-		delay = 0
-	}
+	// Redirect only after a switch: retrying a dead account reloads forever.
 	writeLightCard(w, http.StatusOK, lightCard{
 		Title:      heading,
 		Heading:    heading,
 		Message:    html.EscapeString(message),
-		Badge:      badge,
 		Footer:     footer,
-		Spin:       switched || delay > 0,
+		Spin:       switched,
 		Redirect:   redirectTo,
-		RedirectMS: delay,
+		RedirectMS: 1200,
 	})
 }
 

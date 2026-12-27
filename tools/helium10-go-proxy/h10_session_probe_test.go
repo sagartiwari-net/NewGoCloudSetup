@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +71,21 @@ func TestIsPageLoad(t *testing.T) {
 		if got := h10IsPageLoad(r, tc.path); got != tc.want {
 			t.Errorf("%+v: got %v", tc, got)
 		}
+	}
+}
+
+func TestUnavailablePageHidesInternals(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/black-box/products", nil)
+	acc := ToolAccount{ID: 1, Name: "Secret Account Name", Cookie: "sid=x"}
+	serveH10AccountSwitch(w, r, Config{}, "test-session", "user", acc, "h10_logged_out")
+	page := strings.ToLower(w.Body.String())
+	for _, word := range []string{"cookie", "proxy", "panel", "secret account name", "location.replace"} {
+		if strings.Contains(page, word) {
+			t.Errorf("customer page contains %q", word)
+		}
+	}
+	if !strings.Contains(page, "unavailable right now") {
+		t.Error("message missing")
 	}
 }
