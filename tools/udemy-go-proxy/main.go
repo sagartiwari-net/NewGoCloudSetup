@@ -3471,6 +3471,20 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	upstreamResp, err := doUpstreamWith429Retry(upstreamReq, accountCookieStr)
+	// Debug: when UDEMY_REQLOG=1, log every upstream round-trip so we can see
+	// what the SPA actually fetches (lecture metadata, stream manifests, video
+	// chunks) and what the upstream returned. Off by default — this is noisy.
+	if os.Getenv("UDEMY_REQLOG") == "1" {
+		status := "ERR"
+		if upstreamResp != nil {
+			status = upstreamResp.Status
+		}
+		ref := upstreamReq.Header.Get("Referer")
+		if len(ref) > 80 {
+			ref = ref[:80] + "…"
+		}
+		log.Printf("[REQ] %s %s%s -> %s ref=%s", r.Method, upstreamURL.Host, upstreamURL.RequestURI(), status, ref)
+	}
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
 		if strings.Contains(err.Error(), "proxy dial") {
