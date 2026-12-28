@@ -27,6 +27,8 @@ type PageError struct {
 	Kind error
 	Host string
 	Path string
+	// Detail is what the page answered, such as "HTTP 403, Access Denied". Never put a token in it.
+	Detail string
 }
 
 func At(kind error, rawURL string) error {
@@ -39,6 +41,16 @@ func At(kind error, rawURL string) error {
 		}
 	}
 	return &PageError{Kind: kind, Host: host, Path: path}
+}
+
+// AtAnswer is At plus a short note on what the page answered.
+func AtAnswer(kind error, rawURL, detail string) error {
+	err := At(kind, rawURL)
+	var page *PageError
+	if errors.As(err, &page) {
+		page.Detail = detail
+	}
+	return err
 }
 
 func (e *PageError) Error() string { return e.Public() }
@@ -57,7 +69,11 @@ func (e *PageError) Public() string {
 	if e.Host == "" {
 		return e.Kind.Error()
 	}
-	return e.Kind.Error() + " at " + e.Host + e.Path
+	where := e.Kind.Error() + " at " + e.Host + e.Path
+	if e.Detail != "" {
+		where += " (" + e.Detail + ")"
+	}
+	return where
 }
 
 // Where is the host and path only. Query strings can carry tokens, so they stay out of logs.

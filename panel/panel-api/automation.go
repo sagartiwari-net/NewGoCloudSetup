@@ -1444,6 +1444,7 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 	for _, acct := range available {
 		avail[acct] = true
 	}
+	var lastErr error
 	for _, slot := range slots {
 		acct := seoshope.AcctFromPoolGroup(slot.group)
 		if acct == 0 || keptIDs[slot.id] {
@@ -1457,6 +1458,7 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 		}
 		tool, cerr := seoshope.CaptureAcct(ctx, portal, acct)
 		if cerr != nil {
+			lastErr = cerr
 			s.markRecloudPoolSlotDown(slot.id, "Seoshope acct "+strconv.Itoa(acct)+" capture failed: "+automationPublicReason(cerr))
 			parts = append(parts, "acct"+strconv.Itoa(acct)+"=fail")
 			secrets = append(secrets, cookieValues(tool)...)
@@ -1477,8 +1479,8 @@ func (s *server) captureSeoshopeRecloudPool(ctx context.Context, job automationJ
 		}
 	}
 	if updated == 0 {
-		if len(parts) == 0 {
-			return "", errAutomationNoCookie
+		if lastErr != nil {
+			return "", lastErr
 		}
 		return "", errAutomationNoCookie
 	}

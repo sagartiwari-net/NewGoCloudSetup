@@ -43,6 +43,7 @@ const (
 var (
 	attemptRE   = regexp.MustCompile(`(?i)name=["']login_attempt_id["'][^>]*value=["']([^"']+)["']|value=["']([^"']+)["'][^>]*name=["']login_attempt_id["']`)
 	gateHrefRE  = regexp.MustCompile(`(?i)window\.location\.href\s*=\s*"([^"]+)"`)
+	titleRE     = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 	gateMetaRE  = regexp.MustCompile(`(?i)content=["']\d+\s*;\s*url=([^"']+)["']`)
 )
 
@@ -248,17 +249,17 @@ func captureLockedAcct(ctx context.Context, portal []automation.Cookie, acct, ma
 	if gate == "" {
 		return nil, automation.At(automation.ErrNoCookie, landed)
 	}
-	toolHTML, toolLanded, err := get(ctx, client, gate, launch)
+	toolHTML, toolLanded, answer, err := getAnswer(ctx, client, gate, launch)
 	if err != nil {
 		return nil, err
 	}
 	if guestTool(toolHTML, toolLanded) {
-		return nil, automation.At(automation.ErrLoginPage, toolLanded)
+		return nil, automation.AtAnswer(automation.ErrLoginPage, toolLanded, answer)
 	}
 	cookies := exportTool(jar, record)
-	log.Printf("[automation] seoshope capture kind=%s acct=%d page=%s cookies=%s", kind, acct, automation.Where(toolLanded), automation.Names(cookies))
+	log.Printf("[automation] seoshope capture kind=%s acct=%d page=%s answer=%q cookies=%s", kind, acct, automation.Where(toolLanded), answer, automation.Names(cookies))
 	if len(cookies) == 0 {
-		return nil, automation.At(automation.ErrNoCookie, toolLanded)
+		return nil, automation.AtAnswer(automation.ErrNoCookie, toolLanded, answer)
 	}
 	return cookies, nil
 }
@@ -345,15 +346,21 @@ func (r *cookieRecord) get(name, value string) (http.Cookie, bool) {
 }
 
 func get(ctx context.Context, client *http.Client, rawURL, referer string) (string, string, error) {
+	body, landed, _, err := getAnswer(ctx, client, rawURL, referer)
+	return body, landed, err
+}
+
+// getAnswer also says what the page answered: the status, whether Cloudflare stopped the request, and the title.
+func getAnswer(ctx context.Context, client *http.Client, rawURL, referer string) (string, string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", "", automation.ErrTimeout
+		return "", "", "", automation.ErrTimeout
 	}
 	setHeaders(req)
 	if referer != "" {
 		req.Header.Set("Referer", referer)
 	}
-	return read(client, req, rawURL)
+	return readAnswer(client, req, rawURL)
 }
 
 func post(ctx context.Context, client *http.Client, rawURL string, form url.Values) (string, string, error) {
@@ -369,28 +376,50 @@ func post(ctx context.Context, client *http.Client, rawURL string, form url.Valu
 }
 
 func read(client *http.Client, req *http.Request, rawURL string) (string, string, error) {
+	body, landed, _, err := readAnswer(client, req, rawURL)
+	return body, landed, err
+}
+
+func readAnswer(client *http.Client, req *http.Request, rawURL string) (string, string, string, error) {
 	log.Printf("[automation] seoshope %s %s", req.Method, automation.Where(rawURL))
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return "", "", automation.ErrTimeout
+			return "", "", "", automation.ErrTimeout
 		}
 		var page *automation.PageError
 		if errors.As(err, &page) {
-			return "", "", err
+			return "", "", "", err
 		}
-		return "", "", automation.ErrTimeout
+		return "", "", "", automation.ErrTimeout
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 3<<20))
 	if err != nil {
-		return "", "", automation.ErrTimeout
+		return "", "", "", automation.ErrTimeout
 	}
 	landed := rawURL
 	if resp.Request != nil && resp.Request.URL != nil {
 		landed = resp.Request.URL.String()
 	}
-	return string(body), landed, nil
+	return string(body), landed, describeAnswer(resp, string(body)), nil
+}
+
+func describeAnswer(resp *http.Response, body string) string {
+	answer := "HTTP " + strconv.Itoa(resp.StatusCode)
+	if how := resp.Header.Get("Cf-Mitigated"); how != "" {
+		answer += ", Cloudflare " + how
+	}
+	if match := titleRE.FindStringSubmatch(body); len(match) > 1 {
+		title := []rune(strings.Join(strings.Fields(html.UnescapeString(match[1])), " "))
+		if len(title) > 60 {
+			title = title[:60]
+		}
+		if len(title) > 0 {
+			answer += ", " + string(title)
+		}
+	}
+	return answer
 }
 
 func setHeaders(req *http.Request) {

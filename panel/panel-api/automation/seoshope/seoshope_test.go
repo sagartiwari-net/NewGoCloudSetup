@@ -3,6 +3,8 @@ package seoshope
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"panel-api/automation"
 	"strings"
 	"testing"
@@ -90,5 +92,20 @@ func TestCaptureAcctNeedsPortal(t *testing.T) {
 	_, err = CaptureAcct(context.Background(), []automation.Cookie{{Name: "PHPSESSID", Value: "x"}}, 0)
 	if err == nil {
 		t.Fatal("expected bad acct error")
+	}
+}
+
+func TestDescribeAnswer(t *testing.T) {
+	resp := &http.Response{StatusCode: 403, Header: http.Header{"Cf-Mitigated": {"challenge"}}}
+	got := describeAnswer(resp, "<html><title>\n Just a\n moment... </title>")
+	if got != "HTTP 403, Cloudflare challenge, Just a moment..." {
+		t.Fatalf("answer=%q", got)
+	}
+	err := automation.AtAnswer(automation.ErrNoCookie, "https://semnew.accesstool.in/analytics/?_gt=secret", got)
+	if !errors.Is(err, automation.ErrNoCookie) {
+		t.Fatal("the kind of failure must survive")
+	}
+	if !strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("error=%q", err)
 	}
 }
