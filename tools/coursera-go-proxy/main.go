@@ -2271,6 +2271,7 @@ func rewriteBody(body []byte, pairs [][2]string) []byte {
 // /api/utilities/v1/imageproxy/<absolute-url> after rewriteBody turned those
 // inner CDN hosts into http://localhost:…/extra-cdn-N (upstream returns 400).
 func fixCourseraImageProxyURLs(body []byte, cfg Config, publicBase string) []byte {
+	body = restorePublicImageURLs(body, cfg, publicBase)
 	if len(body) == 0 || !bytes.Contains(body, []byte("imageproxy")) {
 		return body
 	}
@@ -2319,7 +2320,10 @@ func restoreImageProxyRequestPath(path string, cfg Config, publicBase string) st
 		return path
 	}
 	head := path[:idx+len(marker)]
-	tail := path[idx+len(marker):]
+	tail, restored := restoreNestedImageSource(path[idx+len(marker):], cfg)
+	if restored {
+		return head + tail
+	}
 	publicBase = strings.TrimRight(publicBase, "/")
 	// Highest number first: "/extra-cdn-1" is also the start of "/extra-cdn-10".
 	for i := len(cfg.ExtraCDNDomains) - 1; i >= 0; i-- {
@@ -2550,24 +2554,32 @@ func patcherScript(cfg Config) string {
             var h = patchURL(a.href);
             if (a.href !== h) a.href = h;
         });
-        // Force CDN / imageproxy images through our proxy (ServeMux used to break //)
+        // Images through our proxy, except public ones: those load from Coursera's CDN directly
         document.querySelectorAll('img[src],source[srcset],image').forEach(function(el) {
             try {
                 if (el.src) {
-                    var ns = patchURL(el.getAttribute('src') || el.src);
+                    var ns = patchImageURL(el.getAttribute('src') || el.src);
                     if (ns && ns !== el.getAttribute('src')) el.setAttribute('src', ns);
                 }
                 if (el.srcset) {
                     var ss = el.getAttribute('srcset') || '';
                     var parts = ss.split(',').map(function(p) {
                         p = p.trim(); if (!p) return p;
-                        var sp = p.split(/\s+/); sp[0] = patchURL(sp[0]); return sp.join(' ');
+                        var sp = p.split(/\s+/); sp[0] = patchImageURL(sp[0]); return sp.join(' ');
                     });
                     var nss = parts.join(', ');
                     if (nss !== ss) el.setAttribute('srcset', nss);
                 }
             } catch (eImg) {}
         });
+    }
+    var PUBLIC_IMAGES = %s;
+    function patchImageURL(u) {
+        if (/^https:\/\/[^\/]+\.cloudfront\.net\/api\/utilities\/v1\/imageproxy\/https?:\/\//.test(u)) return u;
+        for (var pi = 0; pi < PUBLIC_IMAGES.length; pi++) {
+            if (u.indexOf('https://' + PUBLIC_IMAGES[pi] + '/') === 0) return u;
+        }
+        return patchURL(u);
     }
     // patchURL defined below — rewriteLinks called after it
 
@@ -2940,6 +2952,7 @@ func patcherScript(cfg Config) string {
 			}
 			return "false"
 		}(),
+		publicImageHostsJS(),
 	)
 }
 
@@ -3432,18 +3445,19 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 				upstreamURL.RawPath = ""
 			}
 		}
-		// Nested imageproxy source URLs must stay on real CDN hosts (not /extra-cdn-N)
-		if strings.Contains(upstreamURL.Path, "/api/utilities/v1/imageproxy/") {
-			publicBase := fmt.Sprintf("%s://%s", cfg.PublicScheme, tenantPublicHost(r, cfg))
-			fixed := restoreImageProxyRequestPath(upstreamURL.Path, cfg, publicBase)
-			if fixed != upstreamURL.Path {
-				upstreamURL.Path = fixed
-				upstreamURL.RawPath = ""
-			}
-		}
 		isExtraCDN = true
 		extraCDNIndex = i
 		break
+	}
+
+	// Nested imageproxy source URLs must stay on real CDN hosts (not /extra-cdn-N)
+	if strings.Contains(upstreamURL.Path, "/api/utilities/v1/imageproxy/") {
+		publicBase := fmt.Sprintf("%s://%s", cfg.PublicScheme, tenantPublicHost(r, cfg))
+		fixed := restoreImageProxyRequestPath(upstreamURL.Path, cfg, publicBase)
+		if fixed != upstreamURL.Path {
+			upstreamURL.Path = fixed
+			upstreamURL.RawPath = ""
+		}
 	}
 
 	// Dynamic sibling hosts: /ext-host/<host.woorank.com>/...
@@ -4208,9 +4222,10 @@ func main() {
 				p = p[:i]
 			}
 			if strings.Contains(p, "://") || strings.Contains(p, "%3A//") || strings.Contains(strings.ToUpper(p), "%3A%2F%2F") {
-				if p != r.URL.Path {
-					r.URL.Path = p
-					r.URL.RawPath = ""
+				// Set the decoded path: a raw "%20" here would be sent on as "%2520".
+				if plain, err := url.PathUnescape(p); err == nil && plain != r.URL.Path && strings.HasPrefix(plain, "/") {
+					r.URL.Path = plain
+					r.URL.RawPath = p
 				}
 			}
 		}
