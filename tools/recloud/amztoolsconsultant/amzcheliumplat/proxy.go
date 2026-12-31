@@ -210,6 +210,12 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 		defer cdncache.Complete(cdnKey)
 	}
 
+	if next := workingAccountURL(r, acc, base); next != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, next, http.StatusFound)
+		return
+	}
+
 	var bodyBytes []byte
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 20<<20))
@@ -376,7 +382,7 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 			if u, err := url.Parse(r.Referer()); err == nil {
 				from = u.Path
 			}
-			log.Printf("[DOC] %s status=%d from=%s only_ct_session=%v", r.URL.Path, resp.StatusCode, from, extensionStrippedCookies(r))
+			log.Printf("[DOC] %s status=%d from=%s only_ct_session=%v account=%s", r.URL.Path, resp.StatusCode, from, extensionStrippedCookies(r), r.URL.Query().Get("accountId"))
 		}
 		if !isDocumentNavigation(r) && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
 			log.Printf("[API] %s %s status=%d site=%s", r.Method, r.URL.Path, resp.StatusCode, r.Header.Get("Sec-Fetch-Site"))
