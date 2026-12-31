@@ -431,6 +431,7 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 		}
 		if !isDocumentNavigation(r) && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
 			log.Printf("[API] %s %s status=%d site=%s", r.Method, r.URL.Path, resp.StatusCode, r.Header.Get("Sec-Fetch-Site"))
+			probeTokenRefusal(r, acc, base, origin, payload)
 		}
 		if cdnKey != "" && resp.StatusCode == http.StatusOK {
 			cdncache.Store(cdnKey, resp.StatusCode, ct, payload)
