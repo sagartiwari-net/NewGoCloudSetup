@@ -326,7 +326,7 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 				hop = -1
 				continue
 			}
-			rememberUpstreamCookies(acc, jar)
+			rememberUpstreamCookies(acc, r, jar)
 			next, ok := sameSiteRequestURI(resp.Header.Get("Location"), base.Host, origin)
 			if ok && resp.StatusCode >= 300 && resp.StatusCode < 400 && hop+1 < hops {
 				log.Printf("[UP] session cookie hop %d -> %s", hop+1, next)

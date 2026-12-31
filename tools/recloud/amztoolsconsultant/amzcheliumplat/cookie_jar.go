@@ -3,13 +3,34 @@ package main
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const maxCookieHops = 6
 
+// derivedCookies holds what the provider set during each customer's session. The
+// provider starts one Helium session per browser, so this is kept per panel
+// session: sharing it across an account sent one customer's session with
+// another customer's page.
 var derivedCookies sync.Map
+
+const derivedCookieLife = 24 * time.Hour
+
+type derivedJar struct {
+	cookies string
+	used    time.Time
+}
+
+func derivedKey(acc ToolAccount, r *http.Request) string {
+	token := ""
+	if r != nil {
+		token = sessionTokenFromRequest(r)
+	}
+	return strconv.Itoa(acc.ID) + "|" + token
+}
 
 func cookiesForUpstream(acc ToolAccount, r *http.Request) string {
 	// The panel cookie is the session the user saved. A later Set-Cookie on this
@@ -18,8 +39,8 @@ func cookiesForUpstream(acc ToolAccount, r *http.Request) string {
 	panel := strings.TrimSpace(acc.Cookie)
 	derived := ""
 	if acc.ID != 0 {
-		if extra, ok := derivedCookies.Load(acc.ID); ok {
-			derived = extra.(string)
+		if extra, ok := derivedCookies.Load(derivedKey(acc, r)); ok {
+			derived = extra.(derivedJar).cookies
 		}
 	}
 	browser := ""
@@ -38,11 +59,20 @@ func browserCookiesForUpstream(r *http.Request) string {
 	return serializeCookies(order, vals)
 }
 
-func rememberUpstreamCookies(acc ToolAccount, merged string) {
+func rememberUpstreamCookies(acc ToolAccount, r *http.Request, merged string) {
 	if acc.ID == 0 {
 		return
 	}
-	derivedCookies.Store(acc.ID, strings.TrimSpace(merged))
+	key, now := derivedKey(acc, r), time.Now()
+	if _, known := derivedCookies.Load(key); !known {
+		derivedCookies.Range(func(k, v any) bool {
+			if now.Sub(v.(derivedJar).used) > derivedCookieLife {
+				derivedCookies.Delete(k)
+			}
+			return true
+		})
+	}
+	derivedCookies.Store(key, derivedJar{cookies: strings.TrimSpace(merged), used: now})
 }
 
 func mergeCookieHeaders(base, overlay string) string {

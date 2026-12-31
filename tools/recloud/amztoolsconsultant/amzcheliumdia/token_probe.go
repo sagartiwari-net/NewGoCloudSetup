@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"log"
 	"net/http"
@@ -21,6 +23,7 @@ const tokenProbePath = "/api/v1/site/token"
 var (
 	tokenProbeMu   sync.Mutex
 	tokenProbeLast time.Time
+	tokenProbeGap  = 500 * time.Millisecond
 	probeLongValue = regexp.MustCompile(`[A-Za-z0-9_.%+/=@-]{24,}`)
 	probeSpaces    = regexp.MustCompile(`\s+`)
 )
@@ -64,7 +67,7 @@ func probeTokenRefusal(r *http.Request, acc ToolAccount, base *url.URL, origin s
 	if len(snippet) > 200 {
 		snippet = snippet[:200]
 	}
-	log.Printf("[PROBE] host=%s ua=%q reply=%q", r.Host, r.UserAgent(), snippet)
+	log.Printf("[PROBE] host=%s accountId=%s session=%s reply=%q", r.Host, r.URL.Query().Get("accountId"), sessionMark(full), snippet)
 	log.Printf("[PROBE] headers=%s", strings.Join(headerNames(all), ","))
 	log.Printf("[PROBE] cookies only in browser=%s", strings.Join(extraCookieNames(browserCookiesForUpstream(r), saved), ","))
 	log.Printf("[PROBE] cookies only in memory=%s", strings.Join(extraCookieNames(full, saved+"; "+browserCookiesForUpstream(r)), ","))
@@ -83,7 +86,7 @@ func probeTokenRefusal(r *http.Request, acc ToolAccount, base *url.URL, origin s
 			{"basic headers + saved cookie only", bareReq.Header, saved},
 		} {
 			log.Printf("[PROBE] %s -> %s", c.name, probeStatus(target, c.header, c.cookie))
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(tokenProbeGap)
 		}
 	}()
 }
@@ -104,6 +107,17 @@ func probeStatus(target string, header http.Header, cookie string) string {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	return resp.Status
+}
+
+// sessionMark is a short one-way mark, enough to see whether two requests used
+// the same provider session.
+func sessionMark(cookies string) string {
+	_, vals := parseCookieHeader(cookies)
+	if vals["dsik"] == "" {
+		return "none"
+	}
+	sum := sha256.Sum256([]byte(vals["dsik"]))
+	return hex.EncodeToString(sum[:3])
 }
 
 func headerNames(h http.Header) []string {

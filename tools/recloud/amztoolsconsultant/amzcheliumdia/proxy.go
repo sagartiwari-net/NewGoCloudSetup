@@ -364,7 +364,7 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 				hop = -1
 				continue
 			}
-			rememberUpstreamCookies(acc, jar)
+			rememberUpstreamCookies(acc, r, jar)
 			next, ok := sameSiteRequestURI(resp.Header.Get("Location"), base.Host, origin)
 			if ok && resp.StatusCode >= 300 && resp.StatusCode < 400 && hop+1 < hops {
 				log.Printf("[UP] session cookie hop %d -> %s", hop+1, next)
@@ -427,7 +427,7 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 			if u, err := url.Parse(r.Referer()); err == nil {
 				from = u.Path
 			}
-			log.Printf("[DOC] %s status=%d from=%s only_ct_session=%v", r.URL.Path, resp.StatusCode, from, extensionStrippedCookies(r))
+			log.Printf("[DOC] %s status=%d from=%s only_ct_session=%v session=%s", r.URL.Path, resp.StatusCode, from, extensionStrippedCookies(r), sessionMark(jar))
 		}
 		if !isDocumentNavigation(r) && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
 			log.Printf("[API] %s %s status=%d site=%s", r.Method, r.URL.Path, resp.StatusCode, r.Header.Get("Sec-Fetch-Site"))

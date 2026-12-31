@@ -38,6 +38,7 @@ func TestTokenProbeNamesTheCauseWithoutSecrets(t *testing.T) {
 		_, _ = w.Write([]byte(`{"token":"secret-token"}`))
 	}))
 	defer upstream.Close()
+	tokenProbeGap = 0
 	var buf lockedBuffer
 	log.SetOutput(&buf)
 	defer log.SetOutput(os.Stderr)
