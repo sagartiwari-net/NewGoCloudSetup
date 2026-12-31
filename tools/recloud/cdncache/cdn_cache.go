@@ -47,7 +47,9 @@ func RequestKey(r *http.Request, static bool) string {
 	if !static || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		return ""
 	}
-	return r.URL.RequestURI()
+	// One process serves several hosts and the stored body already has the host
+	// written into it, so a file made for one host must not reach another.
+	return strings.ToLower(r.Host) + r.URL.RequestURI()
 }
 
 func CacheControl(key string) string {
@@ -212,6 +214,8 @@ func prepareHeaders(h http.Header, key string) {
 	h.Del("Expires")
 	h.Set("Cache-Control", CacheControl(key))
 	h.Set("X-Recloud-Cache", "disk")
+	// nginx keys its own cache on port and URI, not on the host.
+	h.Set("X-Accel-Expires", "0")
 	h.Set("Vary", "Accept-Encoding")
 }
 

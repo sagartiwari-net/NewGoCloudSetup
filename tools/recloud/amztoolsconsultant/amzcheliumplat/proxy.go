@@ -371,6 +371,12 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 			}
 			payload = injectDeviceHTML(payload, viewer)
 			payload = injectIntoHTMLHead(payload, h10ExtInstallGuardScript())
+			purgeStaleBrowserCache(w, r, cfg)
+			from := ""
+			if u, err := url.Parse(r.Referer()); err == nil {
+				from = u.Path
+			}
+			log.Printf("[DOC] %s accountId=%s status=%d from=%s", r.URL.Path, r.URL.Query().Get("accountId"), resp.StatusCode, from)
 		}
 		if cdnKey != "" && resp.StatusCode == http.StatusOK {
 			cdncache.Store(cdnKey, resp.StatusCode, ct, payload)
