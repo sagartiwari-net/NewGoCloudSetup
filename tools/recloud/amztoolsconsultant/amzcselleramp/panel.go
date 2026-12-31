@@ -829,3 +829,12 @@ func userLimitsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewEncoder(w).Encode(map[string]string{"username": username})
 }
+
+func renderToolNotAvailablePage(w http.ResponseWriter, cfg Config) {
+	writeLightCard(w, http.StatusForbidden, lightCard{
+		Title:   "Tool Not Available",
+		Heading: "Tool Not Available",
+		Message: "This tool is not available on the provider account right now. Please contact the admin or support team.",
+		Footer:  "Nothing is wrong with your own account",
+	})
+}
