@@ -712,6 +712,8 @@ func ensurePrideSeoToolsTools(db *sql.DB) {
 		{"Jasper", "Tanveer Jasper", "jspr.prideseotools.com", "jspr.upays.in", "pdjspr", "secret_jspr_prideseotools_com", `["25"]`},
 		{"Jungle Scout", "Tanveer Jungle Scout", "jngl.prideseotools.com", "jngl.upays.in", "pdjngl", "secret_jngl_prideseotools_com", `["27"]`},
 		{"Leonardo", "Tanveer Leonardo", "lnrd.prideseotools.com", "lnrd.upays.in", "pdlnrd", "secret_lnrd_prideseotools_com", `["28"]`},
+		{"Prezi", "Tanveer Prezi", "pprz.prideseotools.com", "pprz.upays.in", "pdpprz", "secret_pprz_prideseotools_com", `["5"]`},
+		{"Academi", "Tanveer Academi", "acdm.prideseotools.com", "acdm.upays.in", "pdacdm", "secret_acdm_prideseotools_com", `["5"]`},
 		{"Placeit", "Tanveer Placeit", "plct.prideseotools.com", "plct.upays.in", "pdplct", "secret_plct_prideseotools_com", `["35"]`},
 		{"QuillBot", "Tanveer QuillBot", "qllb.prideseotools.com", "qllb.upays.in", "pdqllb", "secret_qllb_prideseotools_com", `["38"]`},
 		{"SellerAmp", "Tanveer SellerAmp", "sllr.prideseotools.com", "sllr.upays.in", "pdsllr", "secret_sllr_prideseotools_com", `["44"]`},

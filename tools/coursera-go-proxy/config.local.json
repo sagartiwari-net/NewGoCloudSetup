@@ -9,7 +9,7 @@
   "public_scheme": "http",
   "tool_name": "Coursera",
   "credit_label": "Credits",
-  "home_path": "/organizations/reliance-family",
+  "home_path": "/programs/eightfold-pliic",
   "cookie_domain_suffix": "coursera.org",
   "inject_css": "a[href*=\"/logout\"],a[href*=\"/account\"],a[href*=\"/settings\"],button[data-track-component*=\"logout\"],a[data-click-key*=\"logout\"]{display:none!important}",
   "counted_paths": [],

@@ -249,6 +249,8 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Tanveer Jungle Scout | `https://jngl.prideseotools.com` | `pdjngl` | 5211 | `jngl.upays.in` · product `27` |
 | Tanveer Leonardo | `https://lnrd.prideseotools.com` | `pdlnrd` | 4601 | `lnrd.upays.in` · product `28` |
 | Tanveer Placeit | `https://plct.prideseotools.com` | `pdplct` | 4611 | `plct.upays.in` · product `35` |
+| Tanveer Prezi | `https://pprz.prideseotools.com` | `pdpprz` | 4751 | `pprz.upays.in` · product `5` |
+| Tanveer Academi | `https://acdm.prideseotools.com` | `pdacdm` | 6614 | `acdm.upays.in` · product `5` |
 | Tanveer QuillBot | `https://qllb.prideseotools.com` | `pdqllb` | 5311 | `qllb.upays.in` · product `38` |
 | Tanveer SellerAmp | `https://sllr.prideseotools.com` | `pdsllr` | 5161 | `sllr.upays.in` · product `44` |
 | Tanveer SEO Site Checkup | `https://sstc.prideseotools.com` | `pdsstc` | 4661 | `sstc.upays.in` · product `46` |

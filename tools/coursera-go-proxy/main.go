@@ -173,7 +173,7 @@ var (
 		ToolName:               "Coursera",
 		CreditLabel:            "Credits",
 		ExportLabel:            "Exports",
-		HomePath:               "/organizations/reliance-family",
+		HomePath:               "/programs/eightfold-pliic",
 		CountedPaths:           []string{},
 		CountedPrefixes:        []string{},
 		BlockedPaths:           []string{},
