@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -172,7 +173,7 @@ func loginState(c Config, acc ToolAccount, cookie string) int {
 }
 
 // hideSession keeps the login token, address and identity of the owner out of the page.
-func hideSession(body []byte) []byte {
+func hideSession(body []byte, user string) []byte {
 	var v map[string]map[string]any
 	if json.Unmarshal(body, &v) != nil || v == nil {
 		if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
@@ -188,7 +189,7 @@ func hideSession(body []byte) []byte {
 			case "email":
 				part[key] = "member@academi.local"
 			case "name":
-				part[key] = "Member"
+				part[key] = shownName(user)
 			case "image":
 				part[key] = nil
 			}
@@ -201,33 +202,44 @@ func hideSession(body []byte) []byte {
 	return out
 }
 
-func sameLength(word string, n int) string {
-	if len(word) >= n {
-		return word[:n]
+var avatarLetter = regexp.MustCompile(`(bg-navy text-sm font-semibold text-white">)[^<]{1,2}(</span>)`)
+
+// shownName is what the page calls the person using it.
+func shownName(user string) string {
+	if user = strings.TrimSpace(strings.TrimLeft(user, "$")); user != "" { // "$" has a meaning in page data
+		return user
 	}
-	return word + strings.Repeat(" ", n-len(word))
+	return "Member"
 }
 
-// hideOwner swaps the owner's e-mail and name for text of the same length: page data states the
-// length of some of its parts, and a different length would break the page.
-func hideOwner(body []byte, accountID int) []byte {
+// hideOwner puts the customer's own username where the page names the owner of the shared login.
+// Any other mention of the owner's e-mail keeps its length, because long texts state theirs.
+func hideOwner(body []byte, accountID int, user string) []byte {
 	loginMu.Lock()
 	k := loginChecks[accountID]
 	loginMu.Unlock()
+	swap := func(old, shown string) {
+		if len(old) < 2 {
+			return
+		}
+		inJSON := func(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }
+		for _, q := range [][3]string{
+			{`"`, `"`, inJSON(shown)}, {`\"`, `\"`, inJSON(inJSON(shown))}, {">", "<", html.EscapeString(shown)},
+		} {
+			body = bytes.ReplaceAll(body, []byte(q[0]+old+q[1]), []byte(q[0]+q[2]+q[1]))
+		}
+	}
+	swap(k.name, shownName(user))
 	if k.email != "" {
+		swap(k.email, "Member")
 		mask := strings.Repeat("x", len(k.email))
 		if at := strings.IndexByte(k.email, '@'); at > 0 {
 			mask = strings.Repeat("x", at) + "@" + strings.Repeat("x", len(k.email)-at-1)
 		}
 		body = bytes.ReplaceAll(body, []byte(k.email), []byte(mask))
 	}
-	if len(k.name) > 1 {
-		mask := sameLength("Member", len(k.name))
-		for _, q := range [][2]string{{`"`, `"`}, {`\"`, `\"`}, {">", "<"}} {
-			body = bytes.ReplaceAll(body, []byte(q[0]+k.name+q[1]), []byte(q[0]+mask+q[1]))
-		}
-	}
-	return body
+	first := []rune(shownName(user))[:1]
+	return avatarLetter.ReplaceAll(body, []byte("${1}"+html.EscapeString(strings.ToUpper(string(first)))+"${2}"))
 }
 
 // ── uploads ──

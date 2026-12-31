@@ -20,10 +20,11 @@ const ownersFile = "owners.json"
 const ownersKeep = 90 * 24 * time.Hour
 
 type owned struct {
-	Owner string `json:"o"`
-	At    int64  `json:"t"`
-	Kind  string `json:"k,omitempty"` // "check" or "humanize" once there is a result page
-	Name  string `json:"n,omitempty"`
+	Owner string          `json:"o"`
+	At    int64           `json:"t"`
+	Kind  string          `json:"k,omitempty"` // "check" or "humanize" once there is a result page
+	Name  string          `json:"n,omitempty"`
+	Row   json.RawMessage `json:"r,omitempty"` // as last seen on the site's list
 }
 
 var (
@@ -73,7 +74,11 @@ func setOwner(id, owner, kind, name string) {
 			delete(owners, k)
 		}
 	}
-	owners[id] = owned{owner, now.Unix(), kind, name}
+	at := now.Unix()
+	if known {
+		at = was.At
+	}
+	owners[id] = owned{owner, at, kind, name, was.Row}
 	saveOwners()
 }
 
@@ -204,7 +209,7 @@ func forgetItems(owner string, ids []any) {
 	saveOwners()
 }
 
-// serveMyResults stands in for the site's own list, which would show every customer's papers.
+// serveMyResults is the plain list for when the site's own page could not be filtered safely.
 func serveMyResults(w http.ResponseWriter, panelMode bool, owner string) {
 	type row struct {
 		id string

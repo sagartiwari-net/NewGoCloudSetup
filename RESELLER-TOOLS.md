@@ -432,7 +432,7 @@ Baaki `ryk*` tools product `5` pe mapped rahte hain (`deploy/map-rankytools-prod
 | Overlay | `deploy/configs/acdm.config.overlay.json` |
 | Limit | `checks` (har check, humanize ya report page se mangayi Turnitin report = 1) |
 
-Ek login par kai customer hote hain, isliye har check/file ka malik app folder ki `owners.json` mein likha jata hai. Customer sirf apna result khol sakta hai. Ye file delete mat karna. Billing, account, API aur share link band hain. "Check Results" par hamara apna page khulta hai jisme sirf us customer ke results hote hain.
+Ek login par kai customer hote hain, isliye har check/file ka malik app folder ki `owners.json` mein likha jata hai. Customer sirf apna result khol sakta hai. Ye file delete mat karna. Billing, account, API aur share link band hain. "Check Results" aur "Humanizer Results" site ke apne page hain, par server doosre customers ki rows hata deta hai (na ho paaye to hamari saadi list khulti hai). Upar customer ka apna username dikhta hai.
 
 Deploy:
 

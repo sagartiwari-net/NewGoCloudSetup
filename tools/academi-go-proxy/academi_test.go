@@ -25,25 +25,26 @@ func TestPathBlocked(t *testing.T) {
 }
 
 func TestHideSession(t *testing.T) {
-	out := string(hideSession([]byte(`{"session":{"token":"tok","ipAddress":"1.2.3.4","id":"s"},"user":{"email":"o@x.y","name":"Owner","id":"u"}}`)))
+	out := string(hideSession([]byte(`{"session":{"token":"tok","ipAddress":"1.2.3.4","id":"s"},"user":{"email":"o@x.y","name":"Owner","id":"u"}}`), "asha"))
 	for _, bad := range []string{"tok\"", "1.2.3.4", "o@x.y", "Owner"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%s left in %s", bad, out)
 		}
 	}
-	if string(hideSession([]byte("null"))) != "null" || string(hideSession([]byte("<html>"))) != "null" {
+	if string(hideSession([]byte("null"), "")) != "null" || string(hideSession([]byte("<html>"), "")) != "null" {
 		t.Error("empty session")
 	}
 }
 
-func TestHideOwnerKeepsLength(t *testing.T) {
+func TestHideOwnerShowsTheCustomer(t *testing.T) {
 	loginMu.Lock()
 	loginChecks[7] = loginCheck{email: "owner@example.com", name: "Al Ray"}
 	loginMu.Unlock()
-	in := `1:{"email":"owner@example.com","n":"Al Ray"} [\"Al Ray\"] <b>Al Ray</b>`
-	out := string(hideOwner([]byte(in), 7))
-	if len(out) != len(in) || strings.Contains(out, "owner@") || strings.Contains(out, "Al Ray") {
-		t.Errorf("got %s", out)
+	in := `{"email":"owner@example.com","n":"Al Ray"} [\"Al Ray\"] <b>Al Ray</b> mail owner@example.com now <span class="bg-navy text-sm font-semibold text-white">A</span>`
+	out := string(hideOwner([]byte(in), 7, `zo"e<`))
+	want := `{"email":"Member","n":"zo\"e\u003c"} [\"zo\\\"e\\u003c\"] <b>zo&#34;e&lt;</b> mail xxxxx@xxxxxxxxxxx now <span class="bg-navy text-sm font-semibold text-white">Z</span>`
+	if out != want {
+		t.Errorf("got  %s\nwant %s", out, want)
 	}
 }
 

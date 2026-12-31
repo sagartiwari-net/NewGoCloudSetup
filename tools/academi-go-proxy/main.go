@@ -144,10 +144,6 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r) // a differently spelled address must not slip past the checks below
 		return
 	}
-	if p := strings.TrimSuffix(path, "/"); p == "/dashboard/checks" || p == "/dashboard/humanizations" {
-		serveMyResults(w, panelMode, owner)
-		return
-	}
 	if silentPath(path) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -248,11 +244,25 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		out = rememberCreated(owner, r, body, out)
 	}
+	if kind := resultsKind(path); kind != "" && resp.StatusCode == http.StatusOK {
+		html := strings.Contains(ct, "text/html")
+		own, ok := onlyOwnRows(out, html, owner, kind)
+		if !ok {
+			log.Printf("[LIST] %s could not be filtered, showing the plain list", path)
+			if html {
+				serveMyResults(w, panelMode, owner)
+			} else {
+				http.NotFound(w, r) // the site then loads the full page
+			}
+			return
+		}
+		out = own
+	}
 	switch {
 	case path == "/api/auth/get-session":
-		out = hideSession(out)
+		out = hideSession(out, user)
 	case strings.Contains(ct, "text/html"), strings.Contains(ct, "text/x-component"), strings.Contains(ct, "json"):
-		out = hideOwner(out, acc.ID)
+		out = hideOwner(out, acc.ID, user)
 	case strings.Contains(ct, "javascript"):
 		out = bytes.ReplaceAll(out, []byte(c.TargetURL), []byte(base))
 	}
