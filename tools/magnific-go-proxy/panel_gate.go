@@ -555,13 +555,14 @@ func renderProxyProblem(w http.ResponseWriter, r *http.Request) {
 		writeLightCard(w, http.StatusBadGateway, lightCard{
 			Title:   "Proxy problem",
 			Heading: "Proxy problem",
-			Message: "Contact to Admin/Provider to fix it ASAP",
+			Message: "This tool cannot reach the site through its proxy. Please contact the admin or support team.",
+			Footer:  "Nothing is wrong with your own account",
 		})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadGateway)
-	fmt.Fprintf(w, `{"error":"proxy_unavailable","message":"Contact to Admin/Provider to fix it ASAP"}`)
+	fmt.Fprintf(w, `{"error":"proxy_unavailable","message":"This tool cannot reach the site through its proxy. Please contact the admin or support team."}`)
 }
 
 // magnificWAFNeedsProxyCard replaces Magnific's dark #080808 "security filter" 403 page.

@@ -4298,6 +4298,19 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// A bare "403 Forbidden" page from upstream, on an account that goes out through a
+	// proxy, is almost always that proxy being refused — the tool itself is fine. The
+	// customer used to get that blank page with nothing to act on.
+	if (upstreamResp.StatusCode == http.StatusForbidden || upstreamResp.StatusCode == http.StatusProxyAuthRequired) &&
+		strings.TrimSpace(activeAcc.Proxy) != "" &&
+		(isDocumentNavigation(r) || strings.Contains(r.Header.Get("Accept"), "text/html")) {
+		body, _ := io.ReadAll(io.LimitReader(upstreamResp.Body, 4096))
+		logUpstream(body)
+		log.Printf("[PROXY] upstream %d through the account proxy, showing the proxy card (path %s)", upstreamResp.StatusCode, path)
+		renderProxyProblem(w, r)
+		return
+	}
+
 	// ── 7. Handle Set-Cookie and Location headers from upstream ──────────────────
 	contentType := upstreamResp.Header.Get("Content-Type")
 	// Coda's /newdoc page reads csrf_token from document.cookie before it POSTs.

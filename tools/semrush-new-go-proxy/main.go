@@ -841,7 +841,7 @@ func main() {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
-			fmt.Fprint(w, `{"error":"proxy_problem","message":"Contact to Admin/Provider to fix it ASAP"}`)
+			fmt.Fprint(w, `{"error":"proxy_problem","message":"This tool cannot reach the site through its proxy. Please contact the admin or support team."}`)
 			return
 		}
 		http.Error(w, "Bad Gateway", http.StatusBadGateway)

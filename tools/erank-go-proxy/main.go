@@ -3326,6 +3326,17 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer upstreamResp.Body.Close()
 
+	// A bare "403 Forbidden" page from upstream, on an account that goes out through a
+	// proxy, is almost always that proxy being refused — the tool itself is fine. The
+	// customer used to get that blank page with nothing to act on.
+	if (upstreamResp.StatusCode == http.StatusForbidden || upstreamResp.StatusCode == http.StatusProxyAuthRequired) &&
+		strings.TrimSpace(activeAcc.Proxy) != "" &&
+		(isDocumentNavigation(r) || strings.Contains(r.Header.Get("Accept"), "text/html")) {
+		log.Printf("[PROXY] upstream %d through the account proxy, showing the proxy card (path %s)", upstreamResp.StatusCode, path)
+		renderProxyProblem(w, r)
+		return
+	}
+
 	rl.status = upstreamResp.StatusCode
 	rl.ddHeaders = datadomeHeaderSummary(upstreamResp.Header)
 	if debugEnabled(cfg) && (isExtraCDNPath(path) || upstreamResp.StatusCode >= 400) {
