@@ -27,6 +27,8 @@ func TestEnsureCatalogLimitsDropsSeededMetersToolsDoNotUse(t *testing.T) {
 	assertToolLimits(t, db, "Claude AI", `[{"key":"credits","label":"Credits","reset_days":1}]`)
 	assertToolLimits(t, db, "WordHero", `[{"key":"words","label":"Words","reset_days":1},{"key":"images","label":"Images","reset_days":1}]`)
 	assertToolLimits(t, db, "WriteHuman", `[{"key":"words","label":"Words","reset_days":1},{"key":"images","label":"Images","reset_days":1}]`)
+	assertToolLimits(t, db, "HIX Bypass", `[{"key":"words","label":"Words","reset_days":1}]`)
+	assertToolLimits(t, db, "Academi", `[{"key":"checks","label":"Checks","reset_days":1}]`)
 	assertToolLimits(t, db, "Canva", `null`)
 	assertToolLimits(t, db, "Envato", `[{"key":"download","label":"Download Limit","reset_days":1}]`)
 	assertToolLimits(t, db, "My Tool", `[{"key":"credits","label":"Credits","reset_days":1}]`)
@@ -106,6 +108,8 @@ func openLimitTestDB(t *testing.T) *sql.DB {
 		{"ChatGPT", `[{"key":"credits","label":"Credits","reset_days":1}]`, "cgpt.test", `{"credits":100,"per_min_limit":-1}`},
 		{"Claude AI", `[{"key":"credits","label":"Credits","reset_days":1}]`, "clud.test", `{"credits":100}`},
 		{"Grammarly", `[{"key":"credits","label":"Credits","reset_days":1}]`, "grmm.test", `{"credits":100}`},
+		{"HIX Bypass", `[]`, "hixb.test", `{"words":10000}`},
+		{"Academi", `[]`, "acdm.test", `{"checks":20}`},
 		{"WordHero", `[{"key":"credits","label":"Credits","reset_days":1}]`, "wh.test", `{"credits":100}`},
 		{"WriteHuman", `[{"key":"words","label":"Words","reset_days":1},{"key":"images","label":"Images","reset_days":1}]`, "wrth.test", `{"words":10000,"images":50}`},
 		{"Envato", `[{"key":"download","label":"Download Limit","reset_days":1}]`, "envt.test", `{"download":10,"per_min_limit":-1}`},

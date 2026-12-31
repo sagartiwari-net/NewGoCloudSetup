@@ -27,6 +27,8 @@ var writeHumanLimits = []limitDef{
 	{Key: "words", Label: "Words", ResetDays: 1},
 	{Key: "images", Label: "Images", ResetDays: 1},
 }
+var wordLimits = []limitDef{{Key: "words", Label: "Words", ResetDays: 1}}
+var checkLimits = []limitDef{{Key: "checks", Label: "Checks", ResetDays: 1}}
 var creditsExports = []limitDef{
 	{Key: "credits", Label: "Credits", ResetDays: 1},
 	{Key: "exports", Label: "Exports", ResetDays: 7},
@@ -125,6 +127,7 @@ var localTools = []seedTool{
 	{"wordhero", "WordHero", "5322", "ai", writeHumanLimits},
 	{"pictory", "Pictory", "5331", "video", nil},
 	{"ehunt", "EHunt", "6611", "commerce", nil},
+	{"academi", "Academi", "6614", "ai", checkLimits},
 }
 
 // Existing panel databases are not re-seeded. Insert QuillBot once so the
@@ -305,6 +308,66 @@ func ensurePictory(db *sql.DB) {
 	websiteID, _ := res.LastInsertId()
 	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "Pictory", `["pictory"]`)
 	log.Printf("added Pictory website %d at pctr.upays.in", websiteID)
+}
+
+// ensureHixBypass is not called yet: HIX Bypass is on hold (its rewrite needs a captcha that works only
+// on its own site). To go live, call it in db.go and add the tool to tools.json and the nginx map.
+func ensureHixBypass(db *sql.DB) {
+	var n int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM websites WHERE name='HIX Bypass' OR domain IN ('hixb.upays.in', 'hixbypass.gt4rents.com', '127.0.0.1:6612')`).Scan(&n)
+	if n > 0 {
+		return
+	}
+	limits, _ := json.Marshal(wordLimits)
+	var toolID int64
+	err := db.QueryRow(`SELECT id FROM tools WHERE name=?`, "HIX Bypass").Scan(&toolID)
+	if err != nil {
+		res, insErr := db.Exec(`INSERT INTO tools (name, category, limits_json) VALUES (?,?,?)`, "HIX Bypass", "ai", string(limits))
+		if insErr != nil {
+			log.Printf("hixbypass tool: %v", insErr)
+			return
+		}
+		toolID, _ = res.LastInsertId()
+	}
+	defaults, _ := json.Marshal(map[string]int{"words": 10000})
+	res, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+		VALUES (?,?,?,?,30,?,1,?)`, toolID, "HIX Bypass", "hixb.upays.in", "secret_hixbypass", string(defaults), "hixb")
+	if err != nil {
+		log.Printf("hixbypass website: %v", err)
+		return
+	}
+	websiteID, _ := res.LastInsertId()
+	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "HIX Bypass", `["hixbypass"]`)
+	log.Printf("added HIX Bypass website %d at hixb.upays.in (slug hixb)", websiteID)
+}
+
+func ensureAcademi(db *sql.DB) {
+	var n int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM websites WHERE name='Academi' OR domain IN ('acdm.upays.in', 'academi.gt4rents.com', '127.0.0.1:6614')`).Scan(&n)
+	if n > 0 {
+		return
+	}
+	limits, _ := json.Marshal(checkLimits)
+	var toolID int64
+	err := db.QueryRow(`SELECT id FROM tools WHERE name=?`, "Academi").Scan(&toolID)
+	if err != nil {
+		res, insErr := db.Exec(`INSERT INTO tools (name, category, limits_json) VALUES (?,?,?)`, "Academi", "ai", string(limits))
+		if insErr != nil {
+			log.Printf("academi tool: %v", insErr)
+			return
+		}
+		toolID, _ = res.LastInsertId()
+	}
+	defaults, _ := json.Marshal(map[string]int{"checks": 20})
+	res, err := db.Exec(`INSERT INTO websites (tool_id, name, domain, secret_key, session_duration, default_limits_json, session_security_enabled, access_slug)
+		VALUES (?,?,?,?,30,?,1,?)`, toolID, "Academi", "acdm.upays.in", "secret_academi", string(defaults), "acdm")
+	if err != nil {
+		log.Printf("academi website: %v", err)
+		return
+	}
+	websiteID, _ := res.LastInsertId()
+	_, _ = db.Exec(`INSERT INTO products (website_id, product_name, product_ids_json) VALUES (?,?,?)`, websiteID, "Academi", `["academi"]`)
+	log.Printf("added Academi website %d at acdm.upays.in (slug acdm)", websiteID)
 }
 
 func ensureEHunt(db *sql.DB) {

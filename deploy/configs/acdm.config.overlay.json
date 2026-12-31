@@ -1,0 +1,10 @@
+{
+  "port": "6614",
+  "public_host": "acdm.upays.in",
+  "public_scheme": "https",
+  "panel_db": "/www/wwwroot/gt4rents.com/panel/data/panel.db",
+  "bypass_auth": false,
+  "target_url": "https://academi.cx",
+  "tool_name": "Academi",
+  "home_path": "/dashboard"
+}

@@ -327,7 +327,7 @@ Deploy sketch:
 cd /www/wwwroot/gt4rents.com/_repo && git pull
 cp deploy/nginx-host-port.map.conf /path/to/nginx/include/   # then nginx -t && reload
 ./deploy/build-one.sh wordhero && ./deploy/install-systemd-tool.sh wordhero
-./deploy/build-panel.sh && systemctl restart gt4-panel-api
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh
 # optional if seed miss:
 mysql -ugt4rents -p gt4rents < deploy/add-wordhero.sql
 ```
@@ -414,6 +414,57 @@ Reseller ko dena ho: map mein `trdv.<reseller domain>` → `5401`, panel mein to
 | RankyTools ChatGPT | `rykcp.upays.in` | 6502 | **OFF** (Nov 2026) — Ranky ChatGPT gateway kept hanging (inject/CDN/SPA). Code kept; Access product `5` unmapped. Re-enable only after stable. SQL: `deploy/disable-rankytools-chatgpt.sql` |
 
 Baaki `ryk*` tools product `5` pe mapped rahte hain (`deploy/map-rankytools-product-5.sql`).
+
+---
+
+## Academi (owner)
+
+| Field | Value |
+|-------|--------|
+| Tool | Academi (academi.cx) |
+| Public host | `acdm.upays.in` (keyword **acdm**) |
+| Legacy | `academi.gt4rents.com` |
+| Port | `6614` |
+| Upstream | `https://academi.cx/dashboard` |
+| Login cookie | Poora cookie export (better-auth session token) |
+| Access slug | `acdm` |
+| Folder | `tools/academi-go-proxy` |
+| Overlay | `deploy/configs/acdm.config.overlay.json` |
+| Limit | `checks` (har check, humanize ya report page se mangayi Turnitin report = 1) |
+
+Ek login par kai customer hote hain, isliye har check/file ka malik app folder ki `owners.json` mein likha jata hai. Customer sirf apna result khol sakta hai. Ye file delete mat karna. Billing, account, API aur share link band hain. "Check Results" par hamara apna page khulta hai jisme sirf us customer ke results hote hain.
+
+Deploy:
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo && git pull
+./deploy/build-one.sh acdm && ./deploy/install-systemd-tool.sh acdm
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh
+./deploy/add-map-host.sh acdm.upays.in
+```
+
+Terms (dhyan rahe): academi.cx ka website plan sirf personal use ke liye hai. Commercial use sirf unke API se allowed hai.
+
+---
+
+## HIX Bypass (owner) — abhi live nahi
+
+Sirf code repo mein hai. Panel seed, `tools.json` aur nginx map mein jaan-boojh kar nahi joda, taaki server par na chale. Wajah: humanize captcha maangta hai jo proxy par nahi chalta.
+
+| Field | Value |
+|-------|--------|
+| Tool | HIX Bypass |
+| Public host | `hixb.upays.in` (keyword **hixb**) |
+| Legacy | `hixbypass.gt4rents.com` |
+| Port | `6612` |
+| Upstream | `https://hixbypass.com` + `https://cdn.hixbypass.com` |
+| Login cookie | Poora cookie export, zaroori: `__Secure-next-auth.session-token` |
+| Access slug | `hixb` |
+| Folder | `tools/hixbypass-go-proxy` |
+| Overlay | `deploy/configs/hixb.config.overlay.json` |
+| Limit | `words` (humanize + AI detector), site ke accept karne par hi katti hai |
+
+Account, billing, history, pricing aur sign-in pages band hain. Shared account ka email aur history customer ko nahi dikhte. HIX kabhi captcha maange to wo proxy par nahi chalega (captcha unke domain se bandha hai); log mein `the site asks for a captcha` aata hai.
 
 ---
 

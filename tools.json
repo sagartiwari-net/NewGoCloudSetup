@@ -1032,6 +1032,13 @@
       "subdomain": "eht",
       "port": 6611,
       "fqdn": "eht.upays.in"
+    },
+    {
+      "tool": "academi",
+      "folder": "academi-go-proxy",
+      "subdomain": "acdm",
+      "port": 6614,
+      "fqdn": "acdm.upays.in"
     }
   ]
 }

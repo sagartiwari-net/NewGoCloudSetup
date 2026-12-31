@@ -1,0 +1,11 @@
+{
+  "port": "6612",
+  "public_host": "hixb.upays.in",
+  "public_scheme": "https",
+  "panel_db": "/www/wwwroot/gt4rents.com/panel/data/panel.db",
+  "bypass_auth": false,
+  "target_url": "https://hixbypass.com",
+  "cdn_url": "https://cdn.hixbypass.com",
+  "tool_name": "HIX Bypass",
+  "home_path": "/"
+}

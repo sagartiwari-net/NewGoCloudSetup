@@ -30,7 +30,7 @@ func knownCatalogTool(name string) bool {
 		}
 	}
 	switch name {
-	case "Ahrefs with cache", "WriteHuman", "WordHero", "QuillBot", "GPTZero":
+	case "Ahrefs with cache", "WriteHuman", "WordHero", "QuillBot", "GPTZero", "HIX Bypass":
 		return true
 	}
 	return false
@@ -51,6 +51,10 @@ func enforcedLimits(name string) []limitDef {
 		return append([]limitDef{}, credits...)
 	case "WriteHuman", "WordHero":
 		return append([]limitDef{}, writeHumanLimits...)
+	case "HIX Bypass":
+		return append([]limitDef{}, wordLimits...)
+	case "Academi":
+		return append([]limitDef{}, checkLimits...)
 	}
 	return nil
 }
