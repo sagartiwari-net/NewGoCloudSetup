@@ -249,7 +249,6 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 		}
 		bare := false
 		originalURI := requestURI
-		noAccess := false
 		for hop := 0; hop < hops; hop++ {
 			var body io.Reader
 			if bodyBytes != nil && hop == 0 {
@@ -317,9 +316,6 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 			}
 			rememberUpstreamCookies(acc, jar)
 			next, ok := sameSiteRequestURI(resp.Header.Get("Location"), base.Host, origin)
-			if isVendorNoAccess(next) {
-				noAccess = true
-			}
 			if ok && resp.StatusCode >= 300 && resp.StatusCode < 400 && hop+1 < hops {
 				log.Printf("[UP] session cookie hop %d -> %s", hop+1, next)
 				requestURI = next
@@ -329,11 +325,6 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 		}
 		if resp == nil {
 			continue
-		}
-		if noAccess && isDocumentNavigation(r) {
-			log.Printf("[UP] provider account has no access to this tool, showing the access card")
-			renderToolNotAvailablePage(w, cfg)
-			return
 		}
 		ct = resp.Header.Get("Content-Type")
 		if shouldRewriteBody(ct) && len(payload) > 0 && len(payload) <= 8<<20 {
@@ -485,11 +476,4 @@ func rewriteSetCookie(raw, upstreamHost, origin string) (string, bool) {
 	}
 	_ = upstreamHost
 	return strings.Join(out, ";"), true
-}
-
-// isVendorNoAccess spots the members-area "no access to this folder" bounce. That
-// bounce means the provider account itself has lost this tool, so retrying or
-// reloading never helps — the customer just watches the page refresh forever.
-func isVendorNoAccess(loc string) bool {
-	return strings.Contains(strings.ToLower(loc), "/no-access/")
 }
