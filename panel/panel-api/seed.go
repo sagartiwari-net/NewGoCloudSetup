@@ -127,6 +127,7 @@ var localTools = []seedTool{
 	{"wordhero", "WordHero", "5322", "ai", writeHumanLimits},
 	{"pictory", "Pictory", "5331", "video", nil},
 	{"ehunt", "EHunt", "6611", "commerce", nil},
+	{"hixbypass", "HIX Bypass", "6612", "ai", wordLimits},
 	{"academi", "Academi", "6614", "ai", checkLimits},
 }
 
@@ -310,8 +311,6 @@ func ensurePictory(db *sql.DB) {
 	log.Printf("added Pictory website %d at pctr.upays.in", websiteID)
 }
 
-// ensureHixBypass is not called yet: HIX Bypass is on hold (its rewrite needs a captcha that works only
-// on its own site). To go live, call it in db.go and add the tool to tools.json and the nginx map.
 func ensureHixBypass(db *sql.DB) {
 	var n int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM websites WHERE name='HIX Bypass' OR domain IN ('hixb.upays.in', 'hixbypass.gt4rents.com', '127.0.0.1:6612')`).Scan(&n)

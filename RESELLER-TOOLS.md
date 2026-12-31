@@ -447,9 +447,16 @@ Terms (dhyan rahe): academi.cx ka website plan sirf personal use ke liye hai. Co
 
 ---
 
-## HIX Bypass (owner) — abhi live nahi
+## HIX Bypass (owner) — server par test
 
-Sirf code repo mein hai. Panel seed, `tools.json` aur nginx map mein jaan-boojh kar nahi joda, taaki server par na chale. Wajah: humanize captcha maangta hai jo proxy par nahi chalta.
+Humanize captcha maangta hai jo HIX ki apni site se bandha hai, isliye proxy par ruk sakta hai. AI Detector local par chala tha.
+
+```bash
+cd /www/wwwroot/gt4rents.com/_repo && git pull origin main
+./deploy/build-one.sh hixb && ./deploy/install-systemd-tool.sh hixb
+./deploy/build-panel.sh && ./deploy/start-panel-api.sh
+./deploy/add-map-host.sh hixb.upays.in
+```
 
 | Field | Value |
 |-------|--------|

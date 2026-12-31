@@ -1034,6 +1034,13 @@
       "fqdn": "eht.upays.in"
     },
     {
+      "tool": "hixbypass",
+      "folder": "hixbypass-go-proxy",
+      "subdomain": "hixb",
+      "port": 6612,
+      "fqdn": "hixb.upays.in"
+    },
+    {
       "tool": "academi",
       "folder": "academi-go-proxy",
       "subdomain": "acdm",
