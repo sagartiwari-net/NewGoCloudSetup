@@ -370,7 +370,7 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 				viewer = name
 			}
 			payload = injectDeviceHTML(payload, viewer)
-			payload = injectIntoHTMLHead(payload, h10ExtInstallGuardScript())
+			payload = injectIntoHTMLHead(payload, dropOldAccountScript(payload)+h10ExtInstallGuardScript())
 			purgeStaleBrowserCache(w, r)
 			from := ""
 			if u, err := url.Parse(r.Referer()); err == nil {
