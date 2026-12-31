@@ -1,28 +1,31 @@
 package main
 
-import "net/http"
+import (
+	"net/http"
+	"sync"
+)
 
-// browserCacheVersion: bump to make every browser drop its cached files for this
-// host once more. Older builds could hand out a script written for another host
-// and tell the browser to keep it for a year.
-const browserCacheVersion = "1"
+var browserCachePurged sync.Map
 
-const browserCacheCookie = "tm_h10_cc"
-
-// purgeStaleBrowserCache clears the HTTP cache once per browser and host. Cookies
-// and local storage stay, so nobody is signed out.
-func purgeStaleBrowserCache(w http.ResponseWriter, r *http.Request, cfg Config) {
-	if c, err := r.Cookie(browserCacheCookie); err == nil && c.Value == browserCacheVersion {
+// purgeStaleBrowserCache clears the HTTP cache once per panel session and host.
+// Older builds could hand out a script written for another host and tell the
+// browser to keep it for a year. Cookies and local storage stay, so nobody is
+// signed out. This is remembered here and not in a cookie: the Helium extension
+// strips every cookie except ct_session, so a marker cookie never comes back.
+func purgeStaleBrowserCache(w http.ResponseWriter, r *http.Request) {
+	token := sessionTokenFromRequest(r)
+	if token == "" {
+		return
+	}
+	if _, done := browserCachePurged.LoadOrStore(r.Host+"\n"+token, true); done {
 		return
 	}
 	w.Header().Set("Clear-Site-Data", `"cache"`)
-	http.SetCookie(w, &http.Cookie{
-		Name:     browserCacheCookie,
-		Value:    browserCacheVersion,
-		Path:     "/",
-		MaxAge:   400 * 24 * 3600,
-		HttpOnly: true,
-		Secure:   cookieSecure(r, cfg),
-		SameSite: http.SameSiteLaxMode,
-	})
+}
+
+// extensionStrippedCookies reports the extension's request rule: a page that
+// arrives with ct_session and nothing else.
+func extensionStrippedCookies(r *http.Request) bool {
+	cookies := r.Cookies()
+	return len(cookies) == 1 && cookies[0].Name == "ct_session"
 }

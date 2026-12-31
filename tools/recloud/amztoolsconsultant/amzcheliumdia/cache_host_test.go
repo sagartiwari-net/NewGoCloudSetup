@@ -36,30 +36,23 @@ func TestCachedScriptStaysOnItsOwnHost(t *testing.T) {
 	}
 }
 
-// The browser cache is cleared on the first page only, never on every load.
+// The Helium extension sends ct_session and no other cookie, so the second page
+// must not clear the cache again even though nothing else comes back.
 func TestBrowserCacheIsClearedOnce(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, `<html><head></head><body>Black Box</body></html>`)
-	}))
-	defer upstream.Close()
-	cfg := Config{TargetURL: upstream.URL, PublicScheme: "https", HomePath: "/black-box/products"}
-	open := func(cookies []*http.Cookie) *http.Response {
+	open := func(token string) string {
 		req := httptest.NewRequest(http.MethodGet, "http://amzcheliumdia.upays.in/black-box/products", nil)
-		req.Header.Set("Accept", "text/html")
-		req.Header.Set("Sec-Fetch-Dest", "document")
-		for _, c := range cookies {
-			req.AddCookie(c)
-		}
+		req.AddCookie(&http.Cookie{Name: "ct_session", Value: token})
 		rr := httptest.NewRecorder()
-		proxyUpstream(rr, req, cfg, ToolAccount{})
-		return rr.Result()
+		purgeStaleBrowserCache(rr, req)
+		return rr.Header().Get("Clear-Site-Data")
 	}
-	first := open(nil)
-	if first.Header.Get("Clear-Site-Data") != `"cache"` {
+	if open("purge-a") != `"cache"` {
 		t.Fatal("first page did not clear the browser cache")
 	}
-	if again := open(first.Cookies()); again.Header.Get("Clear-Site-Data") != "" {
+	if open("purge-a") != "" {
 		t.Fatal("the cache was cleared a second time")
+	}
+	if open("purge-b") != `"cache"` {
+		t.Fatal("a new session did not clear the browser cache")
 	}
 }

@@ -422,12 +422,15 @@ func proxyUpstream(w http.ResponseWriter, r *http.Request, cfg Config, acc ToolA
 			}
 			payload = injectDeviceHTML(payload, viewer)
 			payload = injectIntoHTMLHead(payload, h10ExtInstallGuardScript())
-			purgeStaleBrowserCache(w, r, cfg)
+			purgeStaleBrowserCache(w, r)
 			from := ""
 			if u, err := url.Parse(r.Referer()); err == nil {
 				from = u.Path
 			}
-			log.Printf("[DOC] %s accountId=%s status=%d from=%s", r.URL.Path, r.URL.Query().Get("accountId"), resp.StatusCode, from)
+			log.Printf("[DOC] %s status=%d from=%s only_ct_session=%v", r.URL.Path, resp.StatusCode, from, extensionStrippedCookies(r))
+		}
+		if !isDocumentNavigation(r) && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			log.Printf("[API] %s %s status=%d site=%s", r.Method, r.URL.Path, resp.StatusCode, r.Header.Get("Sec-Fetch-Site"))
 		}
 		if cdnKey != "" && resp.StatusCode == http.StatusOK {
 			cdncache.Store(cdnKey, resp.StatusCode, ct, payload)
