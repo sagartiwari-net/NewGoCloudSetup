@@ -22,6 +22,7 @@ type myAutomationJob struct {
 	Enabled, Running, Queued              bool
 	HasPassword, HasTOTP                  bool
 	Provider, Site, Domain, Kind          string
+	Account                               string
 	Username, LastRun, LastResult, Reason string
 }
 
@@ -40,8 +41,8 @@ func (s *server) myAutomationJobs(op operator, jobID int) ([]myAutomationJob, er
 		CASE WHEN j.run_requested=1 OR j.queued_cause<>'' THEN 1 ELSE 0 END,
 		CASE WHEN TRIM(COALESCE(c.password_enc,''))='' THEN 0 ELSE 1 END,
 		CASE WHEN TRIM(COALESCE(c.totp_enc,''))='' THEN 0 ELSE 1 END,
-		j.provider, w.name, w.domain, COALESCE(w.kind,''), COALESCE(c.username,''), j.last_run_at, j.last_result, j.last_reason`+
-		myAutomationFrom+where+` ORDER BY w.name, j.id`, args...)
+		j.provider, w.name, w.domain, COALESCE(w.kind,''), COALESCE(c.name,''), COALESCE(c.username,''), j.last_run_at, j.last_result, j.last_reason`+
+		myAutomationFrom+where+` ORDER BY w.name, COALESCE(c.name,''), j.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +52,7 @@ func (s *server) myAutomationJobs(op operator, jobID int) ([]myAutomationJob, er
 		var j myAutomationJob
 		var enabled, running, queued, password, totp int
 		if err := rows.Scan(&j.ID, &j.CredentialID, &j.WebsiteID, &enabled, &running, &queued, &password, &totp,
-			&j.Provider, &j.Site, &j.Domain, &j.Kind, &j.Username, &j.LastRun, &j.LastResult, &j.Reason); err != nil {
+			&j.Provider, &j.Site, &j.Domain, &j.Kind, &j.Account, &j.Username, &j.LastRun, &j.LastResult, &j.Reason); err != nil {
 			return nil, err
 		}
 		j.Enabled, j.Running, j.Queued = enabled == 1, running == 1, queued == 1
@@ -120,7 +121,11 @@ func (s *server) listMyAutomation(w http.ResponseWriter, r *http.Request) {
 			"last_run_at": job.LastRun, "last_result": job.LastResult,
 			"last_reason": myAutomationMessage(job.Reason, job.LastResult == "failed", job.Kind),
 			"can_edit":    lock == "", "lock_reason": lock, "cookie_only": lock == myAutomationCookie,
+			"account":  "",
 			"username": "", "has_password": false, "has_totp": false, "needs_email": false,
+		}
+		if lock == "" || lock == myAutomationCookie {
+			item["account"] = job.Account
 		}
 		if lock == "" {
 			item["username"], item["has_password"], item["has_totp"] = job.Username, job.HasPassword, job.HasTOTP
@@ -262,6 +267,16 @@ func (s *server) listMyAutomationLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	s.ensureAutomationTables()
 	page, size, _ := pageQuery(r)
+	// The account name of a job, so a reseller with several accounts of one tool can tell them apart.
+	// It follows the same rule as the list: an admin-managed login stays unnamed.
+	accounts := map[int]string{}
+	if jobs, err := s.myAutomationJobs(op, 0); err == nil {
+		for _, job := range jobs {
+			if lock := s.myAutomationLock(op, job); lock == "" || lock == myAutomationCookie {
+				accounts[job.ID] = job.Account
+			}
+		}
+	}
 	where, args := s.scope(op, "j.target_website_id")
 	if jobID, _ := strconv.Atoi(r.URL.Query().Get("jobId")); jobID > 0 {
 		where += " AND j.id=?"
@@ -293,7 +308,8 @@ func (s *server) listMyAutomationLogs(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		items = append(items, map[string]any{"id": id, "created_at": created, "job_id": jobID, "tool": site,
-			"level": level, "message": myAutomationMessage(message, level == "error", kind)})
+			"account": accounts[jobID],
+			"level":   level, "message": myAutomationMessage(message, level == "error", kind)})
 	}
 	s.writePage(w, page, size, total, items)
 }

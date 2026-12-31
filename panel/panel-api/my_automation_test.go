@@ -239,3 +239,38 @@ func TestMyAutomationMessageHidesOtherSites(t *testing.T) {
 		}
 	}
 }
+
+// A reseller with several accounts of one tool sees each account's name, so they can tell the rows
+// apart. A login the admin manages keeps its name hidden, like its username.
+func TestMyAutomationShowsAccountName(t *testing.T) {
+	useAutomationRecipe(t, &scriptedRecipe{failLogin: true})
+	s, mux := openAutomationTestDB(t)
+	site, other := myAutomationSite(t, s, "tool-a", ""), myAutomationSite(t, s, "tool-b", "")
+	one, two, shared := insertAutomationCredential(t, s, "p1"), insertAutomationCredential(t, s, "p2"), insertAutomationCredential(t, s, "p3")
+	for id, name := range map[int]string{one: "Acc One", two: "Acc Two", shared: "Pool Account"} {
+		if _, err := s.db.Exec(`UPDATE automation_credentials SET name=? WHERE id=?`, name, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobOne := insertAutomationJob(t, s, "job one", one, site, 0)
+	insertAutomationJob(t, s, "job two", two, site, 0)
+	insertAutomationJob(t, s, "job shared", shared, site, 0)
+	insertAutomationJob(t, s, "job elsewhere", shared, other, 0)
+	seller := myAutomationSeller(t, s, "seller-names", site)
+	row, _ := s.loadAutomationJob(jobOne)
+	s.writeAutomationLog(row, "info", "ran", nil)
+
+	list := callAuth(t, mux, http.MethodGet, "/api/my-automation", "", seller).Body.String()
+	for _, want := range []string{`"account":"Acc One"`, `"account":"Acc Two"`} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("list misses %s: %s", want, list)
+		}
+	}
+	if strings.Contains(list, "Pool Account") {
+		t.Fatalf("list shows an admin-managed account name: %s", list)
+	}
+	logs := callAuth(t, mux, http.MethodGet, "/api/my-automation/logs", "", seller).Body.String()
+	if !strings.Contains(logs, `"account":"Acc One"`) {
+		t.Fatalf("logs miss the account name: %s", logs)
+	}
+}

@@ -142,6 +142,7 @@ export type AutomationLog = {
 export type MyAutomationTool = {
   id: number
   tool: string
+  account: string
   domain: string
   enabled: boolean
   running: boolean
@@ -162,6 +163,7 @@ export type MyAutomationLog = {
   created_at: string
   job_id: number
   tool: string
+  account: string
   level: "info" | "error"
   message: string
 }

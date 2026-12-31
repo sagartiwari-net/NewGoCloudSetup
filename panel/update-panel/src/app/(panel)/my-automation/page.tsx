@@ -29,10 +29,18 @@ function status(row: MyAutomationTool) {
   return <Badge variant="outline">Not run yet</Badge>
 }
 
+/** The account name, when it says more than the tool name already does. */
+function accountName(row: { tool: string; account: string }) {
+  const name = row.account.trim()
+  return name && name.toLowerCase() !== row.tool.trim().toLowerCase() ? name : ""
+}
+
 function ToolName({ row }: { row: MyAutomationTool }) {
+  const account = accountName(row)
   return (
     <div className="flex flex-col">
       <span>{row.tool}</span>
+      {account ? <span className="text-sm font-medium">{account}</span> : null}
       <span className="text-sm text-muted-foreground">{row.domain}</span>
     </div>
   )
@@ -54,7 +62,7 @@ function ToolTable({
   const { page, setPage, pageSize } = useListPage()
   const needle = query.trim().toLowerCase()
   const found = needle
-    ? rows.filter((row) => `${row.tool} ${row.domain} ${row.username}`.toLowerCase().includes(needle))
+    ? rows.filter((row) => `${row.tool} ${row.account} ${row.domain} ${row.username}`.toLowerCase().includes(needle))
     : rows
   const current = Math.min(page, Math.max(1, Math.ceil(found.length / pageSize)))
 
@@ -65,7 +73,7 @@ function ToolTable({
         <Input
           id={`${id}-search`}
           value={query}
-          placeholder="Tool or domain"
+          placeholder="Tool, account or domain"
           onChange={(event) => {
             setQuery(event.target.value)
             setPage(1)
@@ -112,7 +120,7 @@ export default function MyAutomationPage() {
     id: "tool",
     header: "Tool",
     cell: (row) => <ToolName row={row} />,
-    sortValue: (row) => row.tool,
+    sortValue: (row) => `${row.tool} ${row.account}`,
   }
 
   const loginColumns: DataColumn<MyAutomationTool>[] = [
@@ -208,7 +216,7 @@ export default function MyAutomationPage() {
           if (!open) setEditing(null)
         }}
         title="Update login"
-        description={editing ? `Login used for ${editing.tool}.` : ""}
+        description={editing ? `Login used for ${accountName(editing) || editing.tool}.` : ""}
       >
         {editing ? (
           <LoginForm
@@ -230,7 +238,20 @@ export default function MyAutomationPage() {
 
 const logColumns: DataColumn<MyAutomationLog>[] = [
   { id: "time", header: "Time", cell: (row) => formatIst(row.created_at), sortValue: (row) => row.created_at },
-  { id: "tool", header: "Tool", cell: (row) => row.tool, sortValue: (row) => row.tool },
+  {
+    id: "tool",
+    header: "Tool",
+    cell: (row) => {
+      const account = accountName(row)
+      return (
+        <div className="flex flex-col">
+          <span>{row.tool}</span>
+          {account ? <span className="text-sm font-medium">{account}</span> : null}
+        </div>
+      )
+    },
+    sortValue: (row) => `${row.tool} ${row.account}`,
+  },
   {
     id: "level",
     header: "Level",
@@ -267,7 +288,10 @@ function LogsTab({ tools }: { tools: MyAutomationTool[] }) {
             }}
             items={[
               { label: "All tools", value: "all" },
-              ...tools.map((row) => ({ label: row.tool, value: String(row.id) })),
+              ...tools.map((row) => ({
+                label: accountName(row) ? `${row.tool} — ${accountName(row)}` : row.tool,
+                value: String(row.id),
+              })),
             ]}
           />
         </Field>
