@@ -711,18 +711,18 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 			apArgs = append(apArgs, wid)
 		}
 	}
-	apRows, _ := s.db.Query(`SELECT ap.id, ap.website_id, COALESCE(w.name,''), COALESCE(w.domain,''), ap.email, LENGTH(COALESCE(ap.cookie,'')), ap.proxy, ap.status, ap.last_error, ap.cookie_updated_at
+	apRows, _ := s.db.Query(`SELECT ap.id, ap.website_id, COALESCE(w.name,''), COALESCE(w.domain,''), ap.email, LENGTH(COALESCE(ap.cookie,'')), ap.status, ap.last_error, ap.cookie_updated_at
 		FROM account_pool ap LEFT JOIN websites w ON w.id = ap.website_id
 		WHERE `+apWhere+` AND LOWER(ap.tool_name)='semrush' AND ap.status='active' AND LENGTH(COALESCE(ap.cookie,''))>0 ORDER BY ap.id ASC`, apArgs...)
 	if apRows != nil {
 		type apRow struct {
 			apID, wid, cookieLen                                    int
-			wName, wDomain, email, proxy, st, lastErr, updatedAt string
+			wName, wDomain, email, st, lastErr, updatedAt string
 		}
 		var apList []apRow
 		for apRows.Next() {
 			var r apRow
-			if apRows.Scan(&r.apID, &r.wid, &r.wName, &r.wDomain, &r.email, &r.cookieLen, &r.proxy, &r.st, &r.lastErr, &r.updatedAt) == nil {
+			if apRows.Scan(&r.apID, &r.wid, &r.wName, &r.wDomain, &r.email, &r.cookieLen, &r.st, &r.lastErr, &r.updatedAt) == nil {
 				apList = append(apList, r)
 			}
 		}
@@ -748,7 +748,7 @@ func (s *server) listSemrushOfficialPool(w http.ResponseWriter, r *http.Request)
 				"semrush_uid":     "",
 				"has_cookie":      r.cookieLen > 10,
 				"cookie_len":      r.cookieLen,
-				"proxy":           r.proxy,
+				"proxy":           "", // used directly; its proxy is only for logging in
 				"status":          slotStatus,
 				"last_error":      slotErr,
 				"active_users":    0,
@@ -1021,20 +1021,20 @@ func (s *server) internalSemrushOfficialSlots(w http.ResponseWriter, r *http.Req
 	}
 	autoLimit := s.getAutoLoginSlotLimit(wid)
 	if autoLimit > 0 && !s.isAutoPoolMirrorInactive(wid) {
-		apRows, err := s.db.Query(`SELECT id, email, cookie, proxy FROM account_pool
+		apRows, err := s.db.Query(`SELECT id, email, cookie FROM account_pool
 			WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>10
 			ORDER BY id ASC LIMIT ?`, wid, autoLimit)
 		if err == nil {
 			for apRows.Next() {
 				var apID int
-				var apEmail, apCookie, apProxy string
-				if apRows.Scan(&apID, &apEmail, &apCookie, &apProxy) == nil {
+				var apEmail, apCookie string
+				if apRows.Scan(&apID, &apEmail, &apCookie) == nil {
 					slots = append(slots, map[string]any{
 						"id":           -apID,
 						"source_type":  "account_pool",
 						"label":        fmt.Sprintf("Server %d", len(slots)+1),
 						"cookie":       normalizeCookieInput(apCookie),
-						"proxy":        apProxy,
+						"proxy":        "", // the account's proxy is only for logging in
 						"show_limit":   apShowLim,
 						"active_users": 0,
 					})
@@ -1189,10 +1189,10 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 	var nextSource, nextLabel, nextCookie, nextProxy string
 	if body.SourceType != "account_pool" {
 		var apID int
-		var apCookie, apProxy string
-		if err := s.db.QueryRow(`SELECT id, cookie, proxy FROM account_pool
+		var apCookie string
+		if err := s.db.QueryRow(`SELECT id, cookie FROM account_pool
 			WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>10
-			ORDER BY id ASC LIMIT 1`, body.WebsiteID).Scan(&apID, &apCookie, &apProxy); err == nil {
+			ORDER BY id ASC LIMIT 1`, body.WebsiteID).Scan(&apID, &apCookie); err == nil {
 			writeJSON(w, 200, map[string]any{
 				"ok": true,
 				"slot": map[string]any{
@@ -1200,7 +1200,7 @@ func (s *server) internalSemrushOfficialFailover(w http.ResponseWriter, r *http.
 					"source_type": "account_pool",
 					"label":       "Server 1",
 					"cookie":      apCookie,
-					"proxy":       apProxy,
+					"proxy":       "",
 				},
 			})
 			return

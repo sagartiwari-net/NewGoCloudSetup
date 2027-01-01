@@ -176,7 +176,7 @@ func (s *server) recoverOfficialSlotHourlyCooldown() {
 }
 
 func (s *server) recoverAccountPoolHourlyCooldown() {
-	rows, err := s.db.Query(`SELECT id, email, COALESCE(cookie,''), COALESCE(proxy,'')
+	rows, err := s.db.Query(`SELECT id, email, COALESCE(cookie,'')
 		FROM account_pool
 		WHERE LOWER(tool_name)='semrush' AND status='cooldown' AND LENGTH(TRIM(COALESCE(cookie,'')))>10
 		ORDER BY id ASC LIMIT 40`)
@@ -185,12 +185,12 @@ func (s *server) recoverAccountPoolHourlyCooldown() {
 	}
 	type item struct {
 		id            int
-		email, cookie, proxy string
+		email, cookie string
 	}
 	var list []item
 	for rows.Next() {
 		var it item
-		if rows.Scan(&it.id, &it.email, &it.cookie, &it.proxy) == nil {
+		if rows.Scan(&it.id, &it.email, &it.cookie) == nil {
 			list = append(list, it)
 		}
 	}
@@ -206,7 +206,7 @@ func (s *server) recoverAccountPoolHourlyCooldown() {
 	for _, it := range list {
 		var wid int
 		_ = s.db.QueryRow(`SELECT website_id FROM account_pool WHERE id=?`, it.id).Scan(&wid)
-		ok, still, reason := probeSemrushHourlyCookie(it.cookie, it.proxy)
+		ok, still, reason := probeSemrushHourlyCookie(it.cookie, "") // as the tool uses it: without the login proxy
 		if ok {
 			_, _ = s.db.Exec(`UPDATE account_pool SET status='standby', last_error='', cooldown_until='', failed_at='' WHERE id=?`, it.id)
 			log.Printf("[semrush-hourly] account_pool #%d (%s) recovered -> standby", it.id, it.email)

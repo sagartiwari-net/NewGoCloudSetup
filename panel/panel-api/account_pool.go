@@ -667,8 +667,8 @@ func (s *server) testAccountPool(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.db.Exec(`UPDATE account_pool SET cookie=?, cookie_updated_at=?, last_error='', cooldown_until='',
 		status=CASE WHEN status='active' THEN 'active' ELSE 'standby' END WHERE id=?`,
 		res.Cookie, now, id)
-	// The login tries the other saved proxies when the chosen one fails. Say so:
-	// the tool itself keeps using the chosen one.
+	// The login tries the other saved proxies when the chosen one fails. Say so,
+	// so the owner can fix or change the chosen one.
 	chosen := normalizeProxyURL("", proxy)
 	writeJSON(w, 200, map[string]any{
 		"ok":           true,
@@ -695,6 +695,9 @@ func (s *server) resolvePoolWebsiteID(websiteID int, host string) int {
 	return wid
 }
 
+// poolActiveAccount is what a tool gets to work with. An Auto-Pool account's proxy is
+// only for logging in (semrushLoginWithRotation): its cookie is always used directly,
+// so Proxy stays empty. A mapped account keeps the proxy chosen for it.
 type poolActiveAccount struct {
 	ID       int    `json:"id"`
 	WebsiteID int   `json:"website_id"`
@@ -735,10 +738,10 @@ func (s *server) activateSemrushPool(websiteID int, failedID int, failStatus, fa
 
 	// Re-check if another concurrent request already activated a fresh account.
 	var cur poolActiveAccount
-	err := s.db.QueryRow(`SELECT id, website_id, tool_name, email, cookie, proxy, status
+	err := s.db.QueryRow(`SELECT id, website_id, tool_name, email, cookie, status
 		FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(cookie)>0
 		ORDER BY id ASC LIMIT 1`, websiteID).
-		Scan(&cur.ID, &cur.WebsiteID, &cur.ToolName, &cur.Email, &cur.Cookie, &cur.Proxy, &cur.Status)
+		Scan(&cur.ID, &cur.WebsiteID, &cur.ToolName, &cur.Email, &cur.Cookie, &cur.Status)
 	if err == nil && late {
 		return cur, nil, nil
 	}
@@ -800,7 +803,7 @@ func (s *server) activateSemrushPool(websiteID int, failedID int, failStatus, fa
 			finalCookie = warmCookie
 			attempts = append(attempts, fmt.Sprintf("%s -> active (pre-warmed)", c.email))
 		} else {
-			res, usedProxy, lerr := s.semrushLoginWithRotation(websiteID, c.email, c.password, c.proxy)
+			res, _, lerr := s.semrushLoginWithRotation(websiteID, c.email, c.password, c.proxy)
 			if lerr != nil {
 				// If all IPs hit recaptcha, STOP looping immediately so we don't burn remaining good standby accounts!
 				if strings.Contains(strings.ToLower(res.Message), "recaptcha") || strings.Contains(strings.ToLower(res.Message), "captcha") || strings.Contains(strings.ToLower(res.Message), "all login proxies") {
@@ -826,9 +829,6 @@ func (s *server) activateSemrushPool(websiteID int, failedID int, failStatus, fa
 				continue
 			}
 			finalCookie = res.Cookie
-			if usedProxy != "" {
-				c.proxy = usedProxy
-			}
 			attempts = append(attempts, fmt.Sprintf("%s -> active (uid=%d)", c.email, res.UserID))
 		}
 		// Make room when all slots are taken, then promote this one.
@@ -853,7 +853,7 @@ func (s *server) activateSemrushPool(websiteID int, failedID int, failStatus, fa
 			s.recordPoolSemrushLogout(websiteID, failedID, c.email, failReason, "", "")
 		}
 		// Sync active cookie into Mapped Accounts (`accounts` table) so it's visible and poolable!
-		s.syncPoolCookieToMappedAccount(websiteID, c.email, finalCookie, c.proxy, now)
+		s.syncPoolCookieToMappedAccount(websiteID, c.email, finalCookie, now)
 		clearPoolExhaustedAlert(websiteID)
 		// #1 Telegram alert + #2 Pre-warm next standby in background
 		go s.notifyPoolStatus(websiteID, evType, fromEmail, c.email, failReason)
@@ -870,7 +870,6 @@ func (s *server) activateSemrushPool(websiteID int, failedID int, failStatus, fa
 			ToolName:  "semrush",
 			Email:     c.email,
 			Cookie:    finalCookie,
-			Proxy:     c.proxy,
 			Status:    "active",
 		}, attempts, nil
 	}
@@ -1099,12 +1098,12 @@ func (s *server) internalPoolActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cur poolActiveAccount
-	err := s.db.QueryRow(`SELECT id, website_id, tool_name, email, cookie, proxy, status
+	err := s.db.QueryRow(`SELECT id, website_id, tool_name, email, cookie, status
 		FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(cookie)>0
 		ORDER BY id ASC LIMIT 1`, wid).
-		Scan(&cur.ID, &cur.WebsiteID, &cur.ToolName, &cur.Email, &cur.Cookie, &cur.Proxy, &cur.Status)
+		Scan(&cur.ID, &cur.WebsiteID, &cur.ToolName, &cur.Email, &cur.Cookie, &cur.Status)
 	if err == nil {
-		s.syncPoolCookieToMappedAccount(wid, cur.Email, cur.Cookie, cur.Proxy, time.Now().UTC().Format(time.RFC3339))
+		s.syncPoolCookieToMappedAccount(wid, cur.Email, cur.Cookie, time.Now().UTC().Format(time.RFC3339))
 		writeJSON(w, 200, map[string]any{"ok": true, "account": cur})
 		return
 	}
@@ -1261,19 +1260,20 @@ func (s *server) accountPoolAnalytics(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *server) syncPoolCookieToMappedAccount(websiteID int, email, cookie, proxy, now string) {
+// The login proxy is not copied: the cookie is used without it.
+func (s *server) syncPoolCookieToMappedAccount(websiteID int, email, cookie, now string) {
 	var accID int
 	err := s.db.QueryRow(`SELECT id FROM accounts WHERE website_id=? ORDER BY id ASC LIMIT 1`, websiteID).Scan(&accID)
 	desc := "Active: " + email
 	if err == nil && accID > 0 {
 		// Never overwrite user's custom account name — store active email in description!
-		_, _ = s.db.Exec(`UPDATE accounts SET cookie=?, proxy=?, status='active', description=?, cookie_updated_at=?, last_used_at=? WHERE id=?`,
-			cookie, proxy, desc, now, now, accID)
+		_, _ = s.db.Exec(`UPDATE accounts SET cookie=?, proxy='', proxy_id=0, status='active', description=?, cookie_updated_at=?, last_used_at=? WHERE id=?`,
+			cookie, desc, now, now, accID)
 		return
 	}
 	_, _ = s.db.Exec(`INSERT INTO accounts (website_id, name, cookie, user_agent, proxy, status, last_used_at, failure_count, show_limit, description, cookie_updated_at)
-		VALUES (?,?,?,?,?,'active',?,0,1,?,?)`,
-		websiteID, "Semrush Auto-Pool", cookie, semrushDefaultUA, proxy, now, desc, now)
+		VALUES (?,?,?,?,'','active',?,0,1,?,?)`,
+		websiteID, "Semrush Auto-Pool", cookie, semrushDefaultUA, now, desc, now)
 }
 
 func (s *server) internalPoolRedeem(w http.ResponseWriter, r *http.Request) {
