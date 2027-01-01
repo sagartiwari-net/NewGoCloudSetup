@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -148,10 +149,16 @@ func cdnCacheKey(r *http.Request) string {
 
 var staticJSRef = regexp.MustCompile(`(/static/js/[A-Za-z0-9_.~-]+\.js)(["'])`)
 
-// freshStaticJS gives the page's scripts a new address. Browsers keep these files for
-// a year, and some of them saved a copy that points at another website.
-func freshStaticJS(body []byte) []byte {
-	return staticJSRef.ReplaceAll(body, []byte("${1}?site=2${2}"))
+// freshStaticJS puts the website's name in the address of the page's scripts. Browsers
+// and the web server in front of this app save scripts by address, so a shared address
+// hands one website's copy to all the others.
+func freshStaticJS(body []byte, host string) []byte {
+	return staticJSRef.ReplaceAll(body, []byte("${1}?site="+url.QueryEscape(host)+"${2}"))
+}
+
+// freshChunkJS does the same for the scripts that the page loads later on.
+func freshChunkJS(body []byte, host string) []byte {
+	return bytes.ReplaceAll(body, []byte(`+".chunk.js"}`), []byte(`+".chunk.js?site=`+url.QueryEscape(host)+`"}`))
 }
 
 func cdnFilePath(key string) (bodyPath, metaPath string) {

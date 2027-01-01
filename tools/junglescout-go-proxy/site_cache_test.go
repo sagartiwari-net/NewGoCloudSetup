@@ -33,7 +33,7 @@ func TestEachWebsiteGetsItsOwnAddress(t *testing.T) {
 		ct, body := "text/html", `<html><head><script src="/static/js/main~a1.b2.js"></script></head></html>`
 		if strings.HasPrefix(r.URL.Path, "/static/") {
 			upstream++
-			ct, body = "application/javascript", `const r=()=>"https://api.junglescout.com"`
+			ct, body = "application/javascript", `const r=()=>"https://api.junglescout.com";d.u=function(e){return"static/js/"+e+".chunk.js"}`
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {ct}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
@@ -47,7 +47,7 @@ func TestEachWebsiteGetsItsOwnAddress(t *testing.T) {
 	sites := []string{"jngl.first.test", "jngl.second.test", "jngl.owner.test"}
 	for round := 1; round <= 2; round++ {
 		for _, site := range sites {
-			want := `const r=()=>"https://` + site + `/extra-cdn-0"`
+			want := `const r=()=>"https://` + site + `/extra-cdn-0";d.u=function(e){return"static/js/"+e+".chunk.js?site=` + site + `"}`
 			if got := get(site, "/static/js/main~a1.b2.js"); got != want {
 				t.Errorf("round %d, %s: got %s", round, site, got)
 			}
@@ -57,7 +57,7 @@ func TestEachWebsiteGetsItsOwnAddress(t *testing.T) {
 		t.Errorf("the second round should come from the cache, upstream was asked %d times", upstream)
 	}
 	page := get("jngl.second.test", "/")
-	if !strings.Contains(page, `src="/static/js/main~a1.b2.js?site=2"`) {
+	if !strings.Contains(page, `src="/static/js/main~a1.b2.js?site=jngl.second.test"`) {
 		t.Error("page still points at the script address browsers have saved")
 	}
 	if out := os.Getenv("PAGE_OUT"); out != "" {

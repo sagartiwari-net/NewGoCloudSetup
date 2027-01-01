@@ -4087,7 +4087,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if !isAuthProxyPath(path) {
-			bodyBytes = freshStaticJS(bodyBytes)
+			bodyBytes = freshStaticJS(bodyBytes, publicHost)
 		}
 
 		// Remove CSP header (prevents our injected scripts)
@@ -4171,6 +4171,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, err := decompressBody(upstreamResp)
 		if err == nil {
 			bodyBytes = rewriteBody(bodyBytes, rewritePairs)
+			if strings.HasPrefix(path, "/static/js/") {
+				bodyBytes = freshChunkJS(bodyBytes, publicHost)
+			}
 			if canBrowserCache {
 				storeCDNCache(r, upstreamResp.StatusCode, contentType, bodyBytes)
 			}
