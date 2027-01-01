@@ -2962,6 +2962,8 @@ func patcherScript(cfg Config, requestPublicHost string) string {
         if (direct) return direct;
         // Owner twin absolute URLs → this reseller/owner tab origin (same-origin APIs).
         if (OWNER && u.indexOf(OWNER) === 0) u = O + u.slice(OWNER.length);
+        // A saved script can still carry another website's address for our own API path.
+        u = u.replace(/^https?:\/\/[^\/]+(\/(?:extra-cdn-\d+|cdn-proxy|login-proxy|signup-proxy)(?:[\/?#]|$))/, O + '$1');
         // Official login → /login-proxy on our host (keeps query for account-switch later).
         if (/login\.junglescout\.com/i.test(u)) {
             try {
@@ -4082,6 +4084,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			bodyBytes = rewriteStaticToOrigin(bodyBytes, staticHost, publicBase)
 		} else if cfg.LocalTestMode {
 			bodyBytes = stripLocalTestScripts(bodyBytes)
+		}
+
+		if !isAuthProxyPath(path) {
+			bodyBytes = freshStaticJS(bodyBytes)
 		}
 
 		// Remove CSP header (prevents our injected scripts)

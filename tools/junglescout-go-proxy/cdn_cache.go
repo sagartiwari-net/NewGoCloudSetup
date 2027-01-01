@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,9 +139,19 @@ func cdnCacheKey(r *http.Request) string {
 		return ""
 	}
 	if isJungleCDNPath(r.URL.Path) {
-		return r.URL.RequestURI()
+		// The stored JS has this website's own address written into it, so every
+		// website on this port needs its own copy.
+		return tenantPublicHost(r, loadConfig()) + r.URL.RequestURI()
 	}
 	return ""
+}
+
+var staticJSRef = regexp.MustCompile(`(/static/js/[A-Za-z0-9_.~-]+\.js)(["'])`)
+
+// freshStaticJS gives the page's scripts a new address. Browsers keep these files for
+// a year, and some of them saved a copy that points at another website.
+func freshStaticJS(body []byte) []byte {
+	return staticJSRef.ReplaceAll(body, []byte("${1}?site=2${2}"))
 }
 
 func cdnFilePath(key string) (bodyPath, metaPath string) {
