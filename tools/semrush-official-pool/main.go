@@ -599,15 +599,17 @@ function mountSwitcher(){
   host.id="__smo_switcher";
   host.style.cssText="all:initial;position:fixed!important;top:10px!important;right:14px!important;z-index:2147483647!important;display:block!important;";
   var root=host.attachShadow?host.attachShadow({mode:"open"}):host;
-  root.innerHTML='<style>:host{position:fixed!important;top:10px!important;right:14px!important;z-index:2147483647!important;display:block!important;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif!important}.btn{display:flex;align-items:center;gap:6px;background:#111827;color:#f9fafb;border:1px solid #374151;border-radius:999px;padding:6px 12px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.28);font-weight:600;font-size:12px}.dot{width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block}.menu{display:none;position:absolute;right:0;top:36px;min-width:170px;background:#111827;border:1px solid #374151;border-radius:10px;padding:4px;box-shadow:0 10px 28px rgba(0,0,0,.38)}.item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:transparent;color:#f9fafb;border:none;border-radius:6px;padding:7px 10px;cursor:pointer;text-align:left;font-size:12px}.item:hover{background:#1f2937}.item.cur{background:#1f2937}</style><button id="b" class="btn"><span class="dot"></span><span id="l">Server</span><span style="opacity:.7">▾</span></button><div id="m" class="menu"></div>';
+  root.innerHTML='<style>:host{position:fixed!important;top:10px!important;right:14px!important;z-index:2147483647!important;display:block!important;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif!important}.btn{display:flex;align-items:center;gap:6px;background:#111827;color:#f9fafb;border:1px solid #374151;border-radius:999px;padding:6px 12px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.28);font-weight:600;font-size:12px}.dot{width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block}.menu{display:none;position:absolute;right:0;top:36px;min-width:170px;background:#111827;border:1px solid #374151;border-radius:10px;padding:4px;box-shadow:0 10px 28px rgba(0,0,0,.38)}.item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:transparent;color:#f9fafb;border:none;border-radius:6px;padding:7px 10px;cursor:pointer;text-align:left;font-size:12px}.item:hover{background:#1f2937}.item.cur{background:#1f2937}.row{display:flex;align-items:center;gap:8px}.hint{background:#fff;color:#111827;border:1px solid #d1d5db;border-radius:999px;padding:6px 12px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.16);font-weight:600;font-size:12px;white-space:nowrap}.hint[hidden]{display:none}</style><div class="row"><span id="h" class="hint" hidden>Change Server 👉🏻</span><button id="b" class="btn"><span class="dot"></span><span id="l">Server</span><span style="opacity:.7">▾</span></button></div><div id="m" class="menu"></div>';
   (document.documentElement||document.body).appendChild(host);
-  var btn=root.getElementById("b"),menu=root.getElementById("m"),lbl=root.getElementById("l");
+  var btn=root.getElementById("b"),menu=root.getElementById("m"),lbl=root.getElementById("l"),hint=root.getElementById("h");
   btn.onclick=function(e){e.stopPropagation();menu.style.display=menu.style.display==="block"?"none":"block";};
+  hint.onclick=btn.onclick;
   document.addEventListener("click",function(){menu.style.display="none";});
   function loadSlots(){
     origFetch("/__smo_slots",{credentials:"same-origin"}).then(function(r){return r.json();}).then(function(d){
       if(!d||!Array.isArray(d.slots))return;
       menu.innerHTML="";
+      hint.hidden=d.slots.length<2;
       d.slots.forEach(function(s){
         if(s.current)lbl.textContent=s.name;
         var item=document.createElement("button");
