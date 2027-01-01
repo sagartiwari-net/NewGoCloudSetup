@@ -46,6 +46,7 @@ type slotRuntime struct {
 	inFlight    int64
 	totalHits   int64
 	downUntil   time.Time
+	proxyFailed bool // the last failure was the account's own proxy
 }
 
 const upstreamFixedUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
@@ -649,6 +650,24 @@ func renderUnavailable503(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Refreshing Session…</title><style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#eef3f8;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.card{width:min(440px,100%);background:#fff;border-radius:28px;box-shadow:0 24px 60px rgba(15,23,42,.08);padding:48px 36px 36px;text-align:center}.ring{width:78px;height:78px;margin:0 auto 22px;border-radius:50%;background:conic-gradient(#3b82f6 0 90deg,#e7eef8 90deg 360deg);display:grid;place-items:center;animation:spin 1s linear infinite}.inner{width:64px;height:64px;border-radius:50%;background:#fff}@keyframes spin{to{transform:rotate(360deg)}}h1{font-size:26px;line-height:1.2;font-weight:800;letter-spacing:-.03em;margin-bottom:12px;color:#0f172a}.msg{color:#64748b;font-size:15px;line-height:1.55}.foot{margin-top:18px;color:#94a3b8;font-size:13px}</style><script>setTimeout(function(){location.reload();},4000);</script></head><body><div class="card"><div class="ring"><div class="inner"></div></div><h1>Refreshing Session</h1><p class="msg">All server slots are currently refreshing. This page will automatically reconnect in a few seconds.</p><p class="foot">Please wait a moment</p></div></body></html>`))
 }
 
+// renderProxyProblem tells the customer the truth when every account fails on its own
+// proxy: waiting does not help, someone has to fix the proxy. It looks again every 30s.
+func renderProxyProblem(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Proxy problem</title><style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#eef3f8;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.card{width:min(440px,100%);background:#fff;border-radius:28px;box-shadow:0 24px 60px rgba(15,23,42,.08);padding:48px 36px 36px;text-align:center}h1{font-size:26px;line-height:1.2;font-weight:800;letter-spacing:-.03em;margin-bottom:12px;color:#0f172a}.msg{color:#64748b;font-size:15px;line-height:1.55}.foot{margin-top:18px;color:#94a3b8;font-size:13px}</style><script>setTimeout(function(){location.reload();},30000);</script></head><body><div class="card"><h1>Proxy problem</h1><p class="msg">This tool cannot reach the site through its proxy. Please contact the admin or support team.</p><p class="foot">Nothing is wrong with your own account</p></div></body></html>`))
+}
+
+// renderNoSlot is shown when no account can take the request.
+func renderNoSlot(w http.ResponseWriter, st *siteState) {
+	if st.allProxiesFailed() {
+		renderProxyProblem(w)
+		return
+	}
+	renderUnavailable503(w)
+}
+
 func siteForRequest(r *http.Request) (*siteState, error) {
 	host := r.Host
 	if xf := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xf != "" {
@@ -870,7 +889,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		rt := st.pickSlot(preferredID, excluded)
 		if rt == nil {
-			renderUnavailable503(w)
+			renderNoSlot(w, st)
 			return
 		}
 
@@ -958,6 +977,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 			excluded[rt.slot.ID] = true
 			if !isCDN {
 				st.markSlotDown(rt, "network_error:"+err.Error(), panelUser, panelIP)
+				st.setProxyFailed(rt, rt.slot.Proxy != "" && isProxyError(err))
 			}
 			continue
 		}
@@ -1093,7 +1113,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	renderUnavailable503(w)
+	renderNoSlot(w, st)
 }
 
 func main() {

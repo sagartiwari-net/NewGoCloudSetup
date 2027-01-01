@@ -155,11 +155,14 @@ func (h *poolHub) applySlots(wid int, slots []poolSlot) {
 		}
 		if prev, exists := st.byID[s.ID]; exists {
 			cookieChanged := prev.slot.Cookie != s.Cookie
+			proxyChanged := prev.slot.Proxy != s.Proxy
 			prev.slot = s
 			prev.ssoJWT = extractCookieValue(s.Cookie, "SSO-JWT")
 			prev.deviceFP = computeDeviceFP(s.Cookie)
-			if cookieChanged {
+			if cookieChanged || proxyChanged {
+				// A new cookie or proxy is used at once, without waiting out the old failure.
 				prev.downUntil = time.Time{}
+				prev.proxyFailed = false
 				prev.activatedAt = time.Time{}
 			} else if prev.downUntil.Before(now) {
 				prev.downUntil = time.Time{}
@@ -284,6 +287,7 @@ func (st *siteState) markSlotDown(rt *slotRuntime, reason, panelUser, panelIP st
 	}
 	st.mu.Lock()
 	rt.downUntil = time.Now().Add(45 * time.Second)
+	rt.proxyFailed = false
 	st.mu.Unlock()
 	// Transient transport failures: keep trying other slots locally.
 	// Do NOT tell panel to mark the mapped/pool cookie logged_out/disabled.
@@ -292,6 +296,41 @@ func (st *siteState) markSlotDown(rt *slotRuntime, reason, panelUser, panelIP st
 		return
 	}
 	notifyPanelFailover(st.websiteID, rt, reason, panelUser, panelIP)
+}
+
+// isProxyError reports whether the connection failed at the account's proxy
+// (wrong login, expired, switched off), before the site was reached.
+func isProxyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := strings.ToLower(err.Error())
+	return strings.Contains(e, "socks connect") ||
+		strings.Contains(e, "proxyconnect") ||
+		strings.Contains(e, "proxy authentication required")
+}
+
+func (st *siteState) setProxyFailed(rt *slotRuntime, failed bool) {
+	st.mu.Lock()
+	rt.proxyFailed = failed
+	st.mu.Unlock()
+}
+
+// allProxiesFailed is true when the website has accounts and each one is set aside
+// because of its proxy.
+func (st *siteState) allProxiesFailed() bool {
+	if st == nil {
+		return false
+	}
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	now := time.Now()
+	for _, rt := range st.slots {
+		if !rt.proxyFailed || rt.downUntil.Before(now) {
+			return false
+		}
+	}
+	return len(st.slots) > 0
 }
 
 func isSoftSlotFailure(reason string) bool {
