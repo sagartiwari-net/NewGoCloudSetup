@@ -42,7 +42,7 @@ func TestPoolRetry(t *testing.T) {
 		return
 	}
 	tick := func() {
-		for _, wid := range s.poolWebsitesWithoutActive() {
+		for _, wid := range s.poolWebsitesBelowLimit() {
 			s.retryAccountPool(wid)
 		}
 	}

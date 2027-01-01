@@ -706,6 +706,13 @@ type poolActiveAccount struct {
 }
 
 func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus, failReason string) (poolActiveAccount, []string, error) {
+	return s.activateSemrushPool(websiteID, failedID, failStatus, failReason, false)
+}
+
+// activateSemrushPool logs in the next waiting account. With fill it adds one
+// next to the active ones while the website is below its number of slots;
+// without it, an account that is already active is enough.
+func (s *server) activateSemrushPool(websiteID int, failedID int, failStatus, failReason string, fill bool) (poolActiveAccount, []string, error) {
 	lock := getPoolLock(websiteID, "semrush")
 	lock.Lock()
 	defer lock.Unlock()
@@ -735,9 +742,12 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 	if err == nil && late {
 		return cur, nil, nil
 	}
-	if err == nil && cur.ID != failedID {
+	hasActive := err == nil
+	target := s.poolActiveTarget(websiteID)
+	if hasActive && cur.ID != failedID && (!fill || s.activePoolCount(websiteID) >= target) {
 		if failedID > 0 {
 			s.recordPoolSemrushLogout(websiteID, failedID, cur.Email, failReason, "", "")
+			go s.refillAutoLoginSlots(websiteID)
 		}
 		return cur, nil, nil
 	}
@@ -821,9 +831,8 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 			}
 			attempts = append(attempts, fmt.Sprintf("%s -> active (uid=%d)", c.email, res.UserID))
 		}
-		// Demote any other active account for this website+tool, then promote this one.
-		_, _ = s.db.Exec(`UPDATE account_pool SET status='standby' WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND id<>?`,
-			websiteID, c.id)
+		// Make room when all slots are taken, then promote this one.
+		s.demoteExtraPoolAccounts(websiteID, c.id)
 		_, _ = s.db.Exec(`UPDATE account_pool SET status='active', cookie=?, cookie_updated_at=?, last_used_at=?, last_error='', cooldown_until='', failed_at='' WHERE id=?`,
 			finalCookie, now, now, c.id)
 		var fromEmail string
@@ -848,7 +857,13 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 		clearPoolExhaustedAlert(websiteID)
 		// #1 Telegram alert + #2 Pre-warm next standby in background
 		go s.notifyPoolStatus(websiteID, evType, fromEmail, c.email, failReason)
-		go s.prewarmNextStandby(websiteID)
+		// Prepare a spare only when all slots are taken: otherwise the same
+		// account would be logged in twice, as the spare and for a slot.
+		if s.activePoolCount(websiteID) >= target {
+			go s.prewarmNextStandby(websiteID)
+		} else if !fill {
+			go s.refillAutoLoginSlots(websiteID)
+		}
 		return poolActiveAccount{
 			ID:        c.id,
 			WebsiteID: websiteID,
@@ -858,6 +873,10 @@ func (s *server) activateNextSemrushPool(websiteID int, failedID int, failStatus
 			Proxy:     c.proxy,
 			Status:    "active",
 		}, attempts, nil
+	}
+	if fill && hasActive {
+		// The website works, only with fewer accounts than allowed.
+		return poolActiveAccount{}, attempts, fmt.Errorf("no waiting account left for another slot")
 	}
 	go s.notifyPoolStatus(websiteID, "exhausted", "", "", "No working standby accounts left")
 	log.Printf("[account-pool] exhausted website_id=%d", websiteID)
@@ -875,15 +894,13 @@ func (s *server) autoWakeAccountPool(websiteID int) {
 	if targetActive <= 0 {
 		return
 	}
-	var activeCount int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(cookie)>0`, websiteID).Scan(&activeCount)
-	if activeCount < targetActive {
-		if _, _, err := s.activateNextSemrushPool(websiteID, 0, "", "auto_wake_on_add"); err != nil {
+	if s.activePoolCount(websiteID) < targetActive {
+		if err := s.fillAutoLoginSlots(websiteID, "auto_wake_on_add"); err != nil {
 			fmt.Printf("[account-pool] auto-wake website=%d: %v\n", websiteID, err)
 		}
 		return
 	}
-	// Already have an active account — pre-warm 1 standby if none is warm yet
+	// All slots are taken — pre-warm 1 standby if none is warm yet
 	var warmStandby int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='standby' AND LENGTH(cookie)>0`, websiteID).Scan(&warmStandby)
 	if warmStandby == 0 {

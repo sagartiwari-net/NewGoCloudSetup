@@ -8,8 +8,8 @@ import (
 
 // Auto-Pool accounts only log in when something happens: an account is added,
 // the active one fails, or somebody presses a button. When that login hits a
-// temporary error (captcha, proxy down), the website would stay without an
-// account until the next such event. This loop tries again by itself.
+// temporary error (captcha, proxy down), the website would stay below its number
+// of accounts until the next such event. This loop tries again by itself.
 
 const (
 	poolRetryTick = time.Minute
@@ -64,34 +64,42 @@ func (s *server) pollAccountPoolRetry() {
 	ticker := time.NewTicker(poolRetryTick)
 	defer ticker.Stop()
 	for range ticker.C {
-		for _, wid := range s.poolWebsitesWithoutActive() {
+		for _, wid := range s.poolWebsitesBelowLimit() {
 			go s.retryAccountPool(wid)
 		}
 	}
 }
 
-// poolWebsitesWithoutActive lists websites that have accounts but no active
-// one, and forgets the failures of every other website.
-func (s *server) poolWebsitesWithoutActive() []int {
-	rows, err := s.db.Query(`SELECT website_id FROM account_pool
+// poolWebsitesBelowLimit lists websites with fewer active accounts than their
+// auto login slots, and forgets the failures of every other website.
+func (s *server) poolWebsitesBelowLimit() []int {
+	rows, err := s.db.Query(`SELECT website_id,
+		SUM(CASE WHEN status='active' AND LENGTH(COALESCE(cookie,''))>0 THEN 1 ELSE 0 END)
+		FROM account_pool
 		WHERE website_id>0 AND LOWER(tool_name)='semrush'
-		GROUP BY website_id
-		HAVING SUM(CASE WHEN status='active' AND LENGTH(COALESCE(cookie,''))>0 THEN 1 ELSE 0 END)=0`)
+		GROUP BY website_id`)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	active := map[int]int{}
+	for rows.Next() {
+		var wid, n int
+		if rows.Scan(&wid, &n) == nil {
+			active[wid] = n
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil
+	}
 	var out []int
 	idle := map[int]bool{}
-	for rows.Next() {
-		var wid int
-		if rows.Scan(&wid) == nil {
+	for wid, n := range active {
+		if n < s.getAutoLoginSlotLimit(wid) {
 			idle[wid] = true
 			out = append(out, wid)
 		}
-	}
-	if rows.Err() != nil {
-		return nil
 	}
 	poolRetryMu.Lock()
 	defer poolRetryMu.Unlock()
@@ -142,7 +150,7 @@ func (s *server) poolRetryPossible(websiteID int, now time.Time) bool {
 	return false
 }
 
-// retryAccountPool makes one try for a website without an active account.
+// retryAccountPool makes one try for a website below its number of accounts.
 // Disabled and wrong-password accounts are never tried.
 func (s *server) retryAccountPool(websiteID int) {
 	now := time.Now()
@@ -181,9 +189,9 @@ func (s *server) retryAccountPool(websiteID int) {
 		return
 	}
 	tried = true
-	acc, _, err := s.activateNextSemrushPool(websiteID, 0, "", "auto_retry")
-	ok = err == nil
-	if ok {
-		log.Printf("[account-pool] retry website_id=%d -> account #%d active", websiteID, acc.ID)
+	before := s.activePoolCount(websiteID)
+	ok = s.fillAutoLoginSlots(websiteID, "auto_retry") == nil
+	if after := s.activePoolCount(websiteID); after > before {
+		log.Printf("[account-pool] retry website_id=%d -> %d of %d account(s) active", websiteID, after, s.getAutoLoginSlotLimit(websiteID))
 	}
 }

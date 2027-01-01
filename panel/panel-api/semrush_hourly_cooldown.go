@@ -196,12 +196,9 @@ func (s *server) recoverAccountPoolHourlyCooldown() {
 	}
 	rows.Close()
 	now := time.Now().UTC().Format(time.RFC3339)
-	// Nothing else would put a waiting account to work when the website has no
-	// active one.
+	// Put a waiting account to work right away when a slot is free.
 	wake := func(wid int) {
-		var active int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM account_pool WHERE website_id=? AND LOWER(tool_name)='semrush' AND status='active' AND LENGTH(COALESCE(cookie,''))>0`, wid).Scan(&active)
-		if wid > 0 && active == 0 {
+		if wid > 0 && s.activePoolCount(wid) < s.getAutoLoginSlotLimit(wid) {
 			resetPoolRetry(wid)
 			go s.retryAccountPool(wid)
 		}
