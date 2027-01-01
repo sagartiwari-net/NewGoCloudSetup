@@ -3555,6 +3555,9 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to build upstream request", http.StatusInternalServerError)
 		return
 	}
+	// Without this the body goes out without its length, and the file store
+	// refuses such an upload.
+	upstreamReq.ContentLength = r.ContentLength
 
 	// Copy headers
 	for k, vv := range r.Header {
@@ -3718,6 +3721,8 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	releaseList := gateConversationList(path)
 	defer releaseList()
 
+	allowLongUpload(w, r)
+	sentAt := time.Now()
 	upstreamResp, err := httpClient.Do(upstreamReq)
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
@@ -3733,6 +3738,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upstreamResp.Body.Close()
+	logUpload(r, upstreamResp, sentAt)
 	if cacheKey != "" && upstreamResp.StatusCode == http.StatusTooManyRequests {
 		for try := 1; try <= 3 && upstreamResp.StatusCode == http.StatusTooManyRequests; try++ {
 			time.Sleep(time.Duration(try) * 700 * time.Millisecond)
