@@ -3702,7 +3702,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// A tab opened before a move still talks as the previous account.
 	pageAccount := limitedTabs.owner(r.Header.Get("Authorization"), activeAcc.ID)
 	if pageAccount != activeAcc.ID && activeAcc.ID > 0 && isBillableChat(r, path) {
-		writeAccountMoved(w)
+		writeAccountMoved(w, limitedTabs.wasChosen(r.Header.Get("Authorization")))
 		return
 	}
 
@@ -3911,7 +3911,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if !strings.EqualFold(strings.TrimSpace(cfg.PublicScheme), "http") {
 				headInject = devicePageScript() + headInject
 			}
-			headInject += limitWidgetScript(cfg) + accountMovedScript()
+			headInject += limitWidgetScript(cfg) + accountMovedScript() + serverSwitchScript()
 			bodyInject += panelLoginWallWatchScript()
 		}
 		if !usesCookieFileMode(cfg) {
@@ -4049,6 +4049,7 @@ func main() {
 	// ── API routes ────────────────────────────────────────────────────────────────
 	mux.HandleFunc("/api/auth-handshake", withCORS(authHandshakeHandler))
 	mux.HandleFunc("/api/user-limits", withCORS(userLimitsAPIHandler))
+	mux.HandleFunc("/api/servers", serversHandler)
 	mux.HandleFunc("/api/rotate-session", withCORS(rotateSessionHandler))
 	mux.HandleFunc("/api/trigger-automation", withCORS(triggerAutomationHandler))
 	mux.HandleFunc("/api/security-ping", withCORS(securityPingHandler))

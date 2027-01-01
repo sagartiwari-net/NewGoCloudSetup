@@ -110,6 +110,7 @@ type limitedPages struct {
 type limitedPage struct {
 	accountID int
 	at        time.Time
+	chosen    bool // the customer changed the server; the account is not out of messages
 }
 
 var limitedTabs = &limitedPages{pages: map[[32]byte]limitedPage{}}
@@ -123,7 +124,17 @@ func (l *limitedPages) owner(auth string, fallback int) int {
 	return fallback
 }
 
-func (l *limitedPages) add(auth string, accountID int) {
+func (l *limitedPages) add(auth string, accountID int) { l.put(auth, accountID, false) }
+
+func (l *limitedPages) addChosen(auth string, accountID int) { l.put(auth, accountID, true) }
+
+func (l *limitedPages) wasChosen(auth string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pages[sha256.Sum256([]byte(auth))].chosen
+}
+
+func (l *limitedPages) put(auth string, accountID int, chosen bool) {
 	if auth == "" {
 		return
 	}
@@ -134,7 +145,7 @@ func (l *limitedPages) add(auth string, accountID int) {
 			delete(l.pages, key)
 		}
 	}
-	l.pages[sha256.Sum256([]byte(auth))] = limitedPage{accountID, time.Now()}
+	l.pages[sha256.Sum256([]byte(auth))] = limitedPage{accountID, time.Now(), chosen}
 }
 
 // moveOnUsageLimit rests an account that ran out of messages and gives the
@@ -156,7 +167,7 @@ func moveOnUsageLimit(w http.ResponseWriter, r *http.Request, cfg Config, resp *
 	if !moveCustomer(cfg, acc, sessionToken, username, r.Header.Get("Authorization"), rest, code) {
 		return false
 	}
-	writeAccountMoved(w)
+	writeAccountMoved(w, false)
 	return true
 }
 
@@ -185,12 +196,16 @@ func moveCustomer(cfg Config, acc ToolAccount, sessionToken, username, auth stri
 	return true
 }
 
-func writeAccountMoved(w http.ResponseWriter) {
+func writeAccountMoved(w http.ResponseWriter, chosen bool) {
+	kind, message := "limit", "This account is out of messages. Reload to continue on another account."
+	if chosen {
+		kind, message = "chosen", "The server was changed. Reload to continue."
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set(accountSwitchHdr, "limit")
+	w.Header().Set(accountSwitchHdr, kind)
 	w.WriteHeader(http.StatusTooManyRequests)
-	_, _ = w.Write([]byte(`{"detail":{"message":"This account is out of messages. Reload to continue on another account.","code":"account_switched"}}`))
+	_, _ = w.Write([]byte(`{"detail":{"message":"` + message + `","code":"account_switched"}}`))
 }
 
 // accountMovedScript tells the customer what happened. The page still belongs to
@@ -213,14 +228,14 @@ function words(raw){
     return out.join("\n\n");
   }catch(e){return "";}
 }
-function card(text,unsent){
+function card(text,unsent,chosen){
   if(document.getElementById("tm-account-moved"))return;
   var el=document.createElement("div");el.id="tm-account-moved";
   el.style.cssText="position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
   var box=document.createElement("div");
   box.style.cssText="width:min(460px,92vw);background:#fff;color:#0f172a;border-radius:20px;box-shadow:0 24px 60px rgba(15,23,42,.18);padding:28px;";
-  var h=document.createElement("h1");h.textContent="Moved to another account";h.style.cssText="font-size:21px;line-height:1.3;font-weight:700;margin:0 0 10px;color:#0f172a;";
-  var p=document.createElement("p");p.textContent="This ChatGPT account has reached its message limit. "+(unsent?"Your last message was not sent. ":"")+"Start a new chat to continue. Your chats here will be back when the limit resets.";p.style.cssText="font-size:15px;line-height:1.55;margin:0 0 16px;color:#475569;";
+  var h=document.createElement("h1");h.textContent=chosen?"Server changed":"Moved to another account";h.style.cssText="font-size:21px;line-height:1.3;font-weight:700;margin:0 0 10px;color:#0f172a;";
+  var p=document.createElement("p");p.textContent=chosen?"You changed the server in another tab. Your last message was not sent. Start a new chat to continue.":"This ChatGPT account has reached its message limit. "+(unsent?"Your last message was not sent. ":"")+"Start a new chat to continue. Your chats here will be back when the limit resets.";p.style.cssText="font-size:15px;line-height:1.55;margin:0 0 16px;color:#475569;";
   box.appendChild(h);box.appendChild(p);
   if(text){
     var t=document.createElement("textarea");t.readOnly=true;t.value=text;t.setAttribute("aria-label","Your unsent message");
@@ -258,7 +273,8 @@ window.fetch=function(input,init){
   });
   var body=sent(input,init);
   return orig.apply(this,arguments).then(function(res){
-    if(res&&res.headers&&res.headers.get("` + accountSwitchHdr + `"))body.catch(function(){return "";}).then(function(raw){card(words(raw),true);});
+    var kind=res&&res.headers&&res.headers.get("` + accountSwitchHdr + `");
+    if(kind)body.catch(function(){return "";}).then(function(raw){card(words(raw),true,kind==="chosen");});
     return res;
   });
 };
