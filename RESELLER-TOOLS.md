@@ -265,9 +265,13 @@ chmod +x deploy/fix-t4toolz-nginx.sh
 | Tanveer Udemy | `https://udmy.prideseotools.com` | `pdudmy` | 4800 | `udmy.upays.in` · product: panel Product Mapping me asli aMember id |
 | Tanveer TradingView | `https://trdv.prideseotools.com` | `pdtrdv` | 5401 | `trdv.upays.in` · product: panel Product Mapping me asli aMember id |
 | Tanveer EHunt | `https://eht.prideseotools.com` | `pdeht` | 6611 | `eht.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer WordHero | `https://wh.prideseotools.com` | `pdwh` | 5322 | `wh.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer Scite | `https://ssct.prideseotools.com` | `pdssct` | 4761 | `ssct.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer ClosersCopy | `https://clsr.prideseotools.com` | `pdclsr` | 5241 | `clsr.upays.in` · product: panel Product Mapping me asli aMember id |
+| Tanveer Wordtune | `https://wrdt.prideseotools.com` | `pdwrdt` | 4631 | `wrdt.upays.in` · product: panel Product Mapping me asli aMember id |
 
 **One-click tools (Dec 2026):** Method A+C+D — `deploy/add-prideseotools-tools.sql` + `ensurePrideSeoToolsTools` + `deploy/add-prideseotools-tools.sh`.  
-Coursera, Udemy, TradingView, EHunt: sirf seed + map. SQL nahi chalana: `build-panel.sh` + `start-panel-api.sh` website bana deta hai, phir `./deploy/add-map-host.sh <host>`.  
+Coursera, Udemy, TradingView, EHunt, WordHero, Scite, ClosersCopy, Wordtune: sirf seed + map. SQL nahi chalana: `build-panel.sh` + `start-panel-api.sh` website bana deta hai, phir `./deploy/add-map-host.sh <host>`.  
 Same owner ports. No new aaPanel site. Cookies are **not** copied from `upays.in` — map each Tanveer website in the panel.  
 Product ids are the numbers from Tanveer’s aMember list. ChatGPT uses `5`, same id already used by Tanveer Semrush Pro.
 

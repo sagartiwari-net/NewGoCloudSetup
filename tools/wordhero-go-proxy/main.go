@@ -97,7 +97,11 @@ func main() {
 			log.Printf("panel DB ready (%s)", c.PanelDB)
 		}
 	}
-	if raw := loadSession(); raw == "" {
+	// cookie.txt is for local runs only. In panel mode it holds some account's old
+	// login, and refreshing it would use up that account's refresh token.
+	if usesPanelAccountMode(c) && !c.BypassAuth {
+		log.Printf("cookie.txt ignored (panel accounts)")
+	} else if raw := loadSession(); raw == "" {
 		log.Printf("WARNING: cookie.txt empty — used only when bypass_auth=true")
 	} else {
 		log.Printf("cookie.txt present (%d bytes)", len(raw))
@@ -110,6 +114,9 @@ func main() {
 	go func() {
 		for {
 			time.Sleep(10 * time.Minute)
+			if cfg := getConfig(); usesPanelAccountMode(cfg) && !cfg.BypassAuth {
+				continue
+			}
 			if _, err := ensureFreshSessionRaw(loadSession(), 0, ""); err != nil {
 				log.Printf("[AUTH] background refresh: %v", err)
 			}
@@ -572,6 +579,26 @@ func jwtExpUnix(accessToken string) int64 {
 	return 0
 }
 
+// saveRefreshedSession writes a refreshed login back to where it came from: the
+// panel account, or cookie.txt on a local run. A panel login never goes to
+// cookie.txt, which every website on this port would share.
+func saveRefreshedSession(c Config, accountID int, updated string) {
+	if accountID > 0 && usesPanelAccountMode(c) {
+		if db, err := openPanelDB(c); err == nil {
+			now := time.Now().UTC().Format(time.RFC3339)
+			_, _ = db.Exec(`UPDATE accounts SET cookie=?, cookie_updated_at=? WHERE id=?`, updated, now, accountID)
+		}
+		return
+	}
+	_ = os.WriteFile(c.CookieFile, []byte(updated), 0644)
+	sessMu.Lock()
+	sessRaw = updated
+	if info, err := os.Stat(c.CookieFile); err == nil {
+		sessMT = info.ModTime()
+	}
+	sessMu.Unlock()
+}
+
 // ensureFreshSessionRaw refreshes the Supabase JWT when expired/near expiry.
 // accountID > 0 writes the refreshed GoAuto blob back into panel accounts.
 // proxyStr, when set, dials Supabase through the panel account proxy.
@@ -656,19 +683,7 @@ func ensureFreshSessionRaw(raw string, accountID int, proxyStr string) (string, 
 		if err != nil {
 			return raw, err
 		}
-		_ = os.WriteFile(c.CookieFile, []byte(updated), 0644)
-		if accountID > 0 && usesPanelAccountMode(c) {
-			if db, dbErr := openPanelDB(c); dbErr == nil {
-				now := time.Now().UTC().Format(time.RFC3339)
-				_, _ = db.Exec(`UPDATE accounts SET cookie=?, cookie_updated_at=? WHERE id=?`, updated, now, accountID)
-			}
-		}
-		sessMu.Lock()
-		sessRaw = updated
-		if info, statErr := os.Stat(c.CookieFile); statErr == nil {
-			sessMT = info.ModTime()
-		}
-		sessMu.Unlock()
+		saveRefreshedSession(c, accountID, updated)
 		log.Printf("[AUTH] refreshed access token (exp in ~%dm)", (jwtExpUnix(newAT)-time.Now().Unix())/60)
 		return updated, nil
 	}
@@ -723,19 +738,7 @@ func ensureFreshSessionRaw(raw string, accountID int, proxyStr string) (string, 
 	if err != nil {
 		return raw, err
 	}
-	_ = os.WriteFile(c.CookieFile, updated, 0644)
-	if accountID > 0 && usesPanelAccountMode(c) {
-		if db, dbErr := openPanelDB(c); dbErr == nil {
-			now := time.Now().UTC().Format(time.RFC3339)
-			_, _ = db.Exec(`UPDATE accounts SET cookie=?, cookie_updated_at=? WHERE id=?`, string(updated), now, accountID)
-		}
-	}
-	sessMu.Lock()
-	sessRaw = string(updated)
-	if info, err := os.Stat(c.CookieFile); err == nil {
-		sessMT = info.ModTime()
-	}
-	sessMu.Unlock()
+	saveRefreshedSession(c, accountID, string(updated))
 	log.Printf("[AUTH] refreshed access token (exp in ~%dm)", (jwtExpUnix(newAT)-time.Now().Unix())/60)
 	return string(updated), nil
 }
@@ -1115,7 +1118,22 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if raw == "" {
-		raw = loadSession()
+		if usesPanelAccountMode(c) && !c.BypassAuth {
+			// No account on this website. Never borrow another website's login.
+			if !skipSessionRefresh {
+				log.Printf("[PANEL] no account for user=%s host=%s path=%s", panelUser, r.Host, path)
+				if wantsLightDenied(r, path) {
+					renderNoActiveAccountsPage(w, c)
+				} else {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"error":"unavailable"}`))
+				}
+				return
+			}
+		} else {
+			raw = loadSession()
+		}
 	}
 	cookieHdr, ls := parseSession(raw)
 	token := accessTokenFromLS(ls)

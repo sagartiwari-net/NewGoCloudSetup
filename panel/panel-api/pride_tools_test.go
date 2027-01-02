@@ -7,7 +7,7 @@ func TestEnsurePrideSeoToolsToolsAddsOwnWebsites(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO operators (username, password_hash, role, status) VALUES ('Tanveer', 'x', 'reseller', 'active')`); err != nil {
 		t.Fatal(err)
 	}
-	tools := []string{"Academi", "AnswerThePublic", "Canva", "ChatGPT", "Coursera", "EHunt", "Envato", "Grammarly", "Helium 10", "Jasper", "Jungle Scout", "Leonardo", "Placeit", "Prezi", "QuillBot", "SellerAmp", "Sell The Trend", "SeoSite Checkup", "Similarweb", "SpyFu", "Storybase", "TradingView", "Ubersuggest", "Udemy", "WriteHuman", "Zik Analytics"}
+	tools := []string{"Academi", "AnswerThePublic", "Canva", "ChatGPT", "ClosersCopy", "Coursera", "EHunt", "Envato", "Grammarly", "Helium 10", "Jasper", "Jungle Scout", "Leonardo", "Placeit", "Prezi", "QuillBot", "Scite", "SellerAmp", "Sell The Trend", "SeoSite Checkup", "Similarweb", "SpyFu", "Storybase", "TradingView", "Ubersuggest", "Udemy", "WordHero", "Wordtune", "WriteHuman", "Zik Analytics"}
 	for _, name := range tools {
 		var id int
 		if s.db.QueryRow(`SELECT id FROM tools WHERE name=?`, name).Scan(&id) == nil && id > 0 {
@@ -25,7 +25,7 @@ func TestEnsurePrideSeoToolsToolsAddsOwnWebsites(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM websites WHERE domain LIKE '%.prideseotools.com' AND domain NOT IN ('refs.prideseotools.com','neref.prideseotools.com','smrspro.prideseotools.com')`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 26 {
+	if n != 30 {
 		t.Fatalf("websites = %d", n)
 	}
 	var ehuntSlug, ehuntProduct string
@@ -50,6 +50,21 @@ func TestEnsurePrideSeoToolsToolsAddsOwnWebsites(t *testing.T) {
 			t.Fatalf("%s product = %s", domain, product)
 		}
 	}
+	for domain, slug := range map[string]string{
+		"wh.prideseotools.com":   "pdwh",
+		"ssct.prideseotools.com": "pdssct",
+		"clsr.prideseotools.com": "pdclsr",
+		"wrdt.prideseotools.com": "pdwrdt",
+	} {
+		var got string
+		var mapped int
+		if err := s.db.QueryRow(`SELECT COALESCE(w.access_slug, ''), (SELECT COUNT(*) FROM accounts a WHERE a.website_id=w.id) FROM websites w WHERE w.domain=?`, domain).Scan(&got, &mapped); err != nil {
+			t.Fatal(domain, err)
+		}
+		if got != slug || mapped != 0 {
+			t.Fatalf("%s slug = %s, copied accounts = %d", domain, got, mapped)
+		}
+	}
 	var accounts int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM accounts a JOIN websites w ON w.id=a.website_id WHERE w.domain='cnva.prideseotools.com'`).Scan(&accounts); err != nil {
 		t.Fatal(err)
@@ -61,7 +76,7 @@ func TestEnsurePrideSeoToolsToolsAddsOwnWebsites(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM operator_websites ow JOIN operators o ON o.id=ow.operator_id JOIN websites w ON w.id=ow.website_id WHERE o.username='Tanveer' AND w.domain LIKE '%.prideseotools.com' AND w.domain NOT IN ('refs.prideseotools.com','neref.prideseotools.com','smrspro.prideseotools.com')`).Scan(&assigned); err != nil {
 		t.Fatal(err)
 	}
-	if assigned != 26 {
+	if assigned != 30 {
 		t.Fatalf("Tanveer assignments = %d", assigned)
 	}
 	var ehuntAccounts int

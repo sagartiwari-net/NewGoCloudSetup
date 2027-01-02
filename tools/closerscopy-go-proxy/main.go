@@ -703,10 +703,8 @@ func isBrowserMirroredCookie(name string) bool {
 	return strings.EqualFold(name, "XSRF-TOKEN")
 }
 
-// Upstream Laravel apps rotate session/CSRF via Set-Cookie — track server-side (never forward session to browser).
-var dynamicUpstreamCookies sync.Map
-
-func absorbUpstreamSetCookies(h http.Header) {
+// Upstream Laravel apps rotate session/CSRF via Set-Cookie — track server-side, per account (never forward session to browser).
+func absorbUpstreamSetCookies(acc ToolAccount, h http.Header) {
 	for _, raw := range h.Values("Set-Cookie") {
 		part := strings.SplitN(raw, ";", 2)[0]
 		nv := strings.SplitN(strings.TrimSpace(part), "=", 2)
@@ -716,12 +714,12 @@ func absorbUpstreamSetCookies(h http.Header) {
 		name := strings.ToLower(strings.TrimSpace(nv[0]))
 		switch name {
 		case "xsrf-token", "closerscopy_session_ccv2", "closerscopy_session":
-			dynamicUpstreamCookies.Store(name, nv[1])
+			storeAccountCookie(acc, name, nv[1])
 		}
 	}
 }
 
-func applyDynamicCookies(cookieHeader string) string {
+func applyDynamicCookies(acc ToolAccount, cookieHeader string) string {
 	if cookieHeader == "" {
 		return cookieHeader
 	}
@@ -738,8 +736,8 @@ func applyDynamicCookies(cookieHeader string) string {
 			continue
 		}
 		name := strings.ToLower(strings.TrimSpace(nv[0]))
-		if v, ok := dynamicUpstreamCookies.Load(name); ok {
-			out = append(out, nv[0]+"="+v.(string))
+		if v, ok := loadAccountCookie(acc, name); ok {
+			out = append(out, nv[0]+"="+v)
 		} else {
 			out = append(out, trimmed)
 		}
@@ -749,8 +747,8 @@ func applyDynamicCookies(cookieHeader string) string {
 		if seen[key] {
 			return
 		}
-		if v, ok := dynamicUpstreamCookies.Load(key); ok {
-			out = append(out, canonical+"="+v.(string))
+		if v, ok := loadAccountCookie(acc, key); ok {
+			out = append(out, canonical+"="+v)
 			seen[key] = true
 		}
 	}
@@ -866,9 +864,9 @@ func expireDroppedCookies(w http.ResponseWriter, r *http.Request, names []string
 var metaCsrfRe = regexp.MustCompile(`(?i)<meta\s+name="csrf-token"\s+content="([^"]+)"`)
 var laravelFormIDs = []string{"form-project", "form-copy"}
 
-func storeCsrfPlainFromHTML(body []byte) {
+func storeCsrfPlainFromHTML(acc ToolAccount, body []byte) {
 	if m := metaCsrfRe.FindSubmatch(body); len(m) > 1 {
-		dynamicUpstreamCookies.Store("csrf-plain", string(m[1]))
+		storeAccountCookie(acc, "csrf-plain", string(m[1]))
 	}
 }
 
@@ -918,15 +916,15 @@ func injectLaravelFormCsrf(body []byte) []byte {
 	return body
 }
 
-func injectUpstreamCsrf(upstreamReq *http.Request, r *http.Request, cfg Config) {
+func injectUpstreamCsrf(acc ToolAccount, upstreamReq *http.Request, r *http.Request, cfg Config) {
 	switch strings.ToUpper(upstreamReq.Method) {
 	case "POST", "PUT", "PATCH", "DELETE":
 	default:
 		return
 	}
 	serverCsrf := ""
-	if v, ok := dynamicUpstreamCookies.Load("csrf-plain"); ok {
-		serverCsrf = v.(string)
+	if v, ok := loadAccountCookie(acc, "csrf-plain"); ok {
+		serverCsrf = v
 	}
 	csrf := r.Header.Get("X-CSRF-TOKEN")
 	if csrf == "" {
@@ -944,8 +942,8 @@ func injectUpstreamCsrf(upstreamReq *http.Request, r *http.Request, cfg Config) 
 	}
 	// X-XSRF-TOKEN must be the encrypted cookie, never the plain meta token.
 	upstreamReq.Header.Del("X-XSRF-TOKEN")
-	if v, ok := dynamicUpstreamCookies.Load("xsrf-token"); ok {
-		raw := v.(string)
+	if v, ok := loadAccountCookie(acc, "xsrf-token"); ok {
+		raw := v
 		if dec, err := url.QueryUnescape(raw); err == nil && dec != "" {
 			raw = dec
 		}
@@ -958,12 +956,11 @@ var jsonTokenRe = regexp.MustCompile(`"_token"\s*:\s*"[^"]*"`)
 var multipartTokenRe = regexp.MustCompile(`(?s)(name="_token"\r\n\r\n).*?(\r\n)`)
 
 // syncPostCsrfToken keeps a form _token aligned with the session. Laravel checks it before the header.
-func syncPostCsrfToken(body []byte, contentType string) []byte {
-	v, ok := dynamicUpstreamCookies.Load("csrf-plain")
+func syncPostCsrfToken(acc ToolAccount, body []byte, contentType string) []byte {
+	token, ok := loadAccountCookie(acc, "csrf-plain")
 	if !ok || len(body) == 0 {
 		return body
 	}
-	token, _ := v.(string)
 	if token == "" {
 		return body
 	}
@@ -3167,7 +3164,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
 		bodyBytes, readErr := io.ReadAll(r.Body)
 		if readErr == nil {
-			bodyBytes = syncPostCsrfToken(bodyBytes, r.Header.Get("Content-Type"))
+			bodyBytes = syncPostCsrfToken(activeAcc, bodyBytes, r.Header.Get("Content-Type"))
 			bodyReader = bytes.NewReader(bodyBytes)
 		}
 	}
@@ -3199,10 +3196,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Set account cookie and user-agent — only closerscopy_session_ccv2 + XSRF-TOKEN from cookie.txt
 	accountCookieStr := filterEssentialCookies(parseCookieFromDB(activeAcc.Cookie))
-	if _, ok := dynamicUpstreamCookies.Load("xsrf-token"); ok {
+	if _, ok := loadAccountCookie(activeAcc, "xsrf-token"); ok {
 		accountCookieStr = dropCookieNames(accountCookieStr, "XSRF-TOKEN")
 	}
-	accountCookieStr = applyDynamicCookies(accountCookieStr)
+	accountCookieStr = applyDynamicCookies(activeAcc, accountCookieStr)
 	// Never forward the browser jar. nginx already rejects a fat Cookie, and Apache
 	// (LimitRequestFieldSize 8k) returns 400 if analytics/XSRF leftovers are appended.
 	clientCookies := accountCookieStr
@@ -3217,7 +3214,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if clientCookies != "" {
 			upstreamReq.Header.Set("Cookie", clientCookies)
 		}
-		injectUpstreamCsrf(upstreamReq, r, cfg)
+		injectUpstreamCsrf(activeAcc, upstreamReq, r, cfg)
 	}
 
 	// Anti-recloud: same premium account cookie from multiple /16 subnets (PHP mirror + real users)
@@ -3347,7 +3344,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	absorbUpstreamSetCookies(upstreamResp.Header)
+	absorbUpstreamSetCookies(activeAcc, upstreamResp.Header)
 	// Mirror Laravel XSRF-TOKEN to browser (session cookie stays server-side)
 	forwardAllowlistedSetCookies(w, r, upstreamResp.Header, cfg)
 
@@ -3445,7 +3442,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if cfg.CloudflareBypass {
 			bodyBytes = stripCloudflareChallengeHTML(bodyBytes, publicScheme, publicHost)
 		}
-		storeCsrfPlainFromHTML(bodyBytes)
+		storeCsrfPlainFromHTML(activeAcc, bodyBytes)
 		bodyBytes = resyncInlineCsrfTokens(bodyBytes)
 		bodyBytes = injectLaravelFormCsrf(bodyBytes)
 

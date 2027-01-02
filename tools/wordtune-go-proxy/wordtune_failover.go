@@ -156,7 +156,7 @@ func serveWordtuneCookieFailover(w http.ResponseWriter, r *http.Request, cfg Con
 		oldFP := cookieSessionFingerprint(activeAcc.Cookie)
 		newFP := cookieSessionFingerprint(reloaded.Cookie)
 		if newFP != "" && newFP != oldFP {
-			clearLocalCookieOverlay()
+			clearLocalCookieOverlay(activeAcc.ID)
 			home := cfg.HomePath
 			if home == "" {
 				home = "/editor/"
@@ -172,7 +172,7 @@ func serveWordtuneCookieFailover(w http.ResponseWriter, r *http.Request, cfg Con
 	if activeAcc.ID > 0 {
 		panelMarkAccountLoggedOut(cfg, activeAcc.ID, reason)
 	}
-	clearLocalCookieOverlay()
+	clearLocalCookieOverlay(activeAcc.ID)
 
 	next, nextName, err := panelSwitchToOtherAccount(cfg, sessionToken, reason)
 	if err == nil && next.ID != activeAcc.ID {

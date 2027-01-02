@@ -147,8 +147,8 @@ var (
 	configModTime    time.Time
 	currentWebsiteID int  = 1
 	dbConnected      bool = false
-	cachedAPIUID     string
-	cachedAPIToken   string
+	cachedAPIUID          = map[int]string{}
+	cachedAPIToken        = map[int]string{}
 	apiCredMu        sync.RWMutex
 	defaultConfig    = Config{
 		UserAgent:              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -613,7 +613,7 @@ func switchToNextAccount(sessionToken string, currentAccID int, currentAccName, 
 
 // ── COOKIE HELPERS ────────────────────────────────────────────────────────────
 
-func captureAPICredentials(body []byte) {
+func captureAPICredentials(accountID int, body []byte) {
 	text := string(body)
 	token := ""
 	uid := ""
@@ -658,21 +658,21 @@ func captureAPICredentials(body []byte) {
 		return
 	}
 	apiCredMu.Lock()
-	cachedAPIToken = token
+	cachedAPIToken[accountID] = token
 	if uid != "" {
-		cachedAPIUID = uid
+		cachedAPIUID[accountID] = uid
 	}
 	apiCredMu.Unlock()
 	log.Printf("[API-AUTH] cached credentials uid=%s token_len=%d", uid, len(token))
 }
 
-func ensureAPIAuthHeaders(req *http.Request) {
+func ensureAPIAuthHeaders(accountID int, req *http.Request) {
 	if !strings.HasPrefix(req.URL.Path, "/api/v2/") && !strings.HasPrefix(req.URL.Path, "/api/v1/") {
 		return
 	}
 	apiCredMu.RLock()
-	token := cachedAPIToken
-	uid := cachedAPIUID
+	token := cachedAPIToken[accountID]
+	uid := cachedAPIUID[accountID]
 	apiCredMu.RUnlock()
 	if token == "" {
 		return
@@ -1003,6 +1003,9 @@ func staticCacheKey(method, path string) string {
 
 func isCacheableStaticPath(path string) bool {
 	p := path
+	if i := strings.Index(p, "#"); i >= 0 {
+		p = p[:i]
+	}
 	if i := strings.Index(p, "?"); i >= 0 {
 		p = p[:i]
 	}
@@ -1016,6 +1019,20 @@ func isCacheableStaticPath(path string) bool {
 		}
 	}
 	return false
+}
+
+// hostStaticPath keys a file whose links were rewritten to one website's domain.
+// Websites sharing this port must not be served each other's copy.
+func hostStaticPath(host, path string) string {
+	return path + "#" + panelHostOnly(host)
+}
+
+// getStaticCachedForHost prefers this website's rewritten copy, then the shared original.
+func getStaticCachedForHost(host, method, path string) *staticCacheEntry {
+	if ent := getStaticCached(method, hostStaticPath(host, path)); ent != nil {
+		return ent
+	}
+	return getStaticCached(method, path)
 }
 
 func getStaticCached(method, path string) *staticCacheEntry {
@@ -3189,7 +3206,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 2b. Serve cached static assets (skip upstream TLS) ───────────────────────
-	if ent := getStaticCached(r.Method, path); ent != nil {
+	if ent := getStaticCachedForHost(tenantPublicHost(r, cfg), r.Method, path); ent != nil {
 		serveStaticCached(w, r, ent)
 		return
 	}
@@ -3424,7 +3441,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// SellerAmp /api/v2 needs X-UID + X-API-TOKEN. Browser sometimes omits them
 	// (session hydrate race) → 401 Unauthorized toasts. Inject from cached HTML.
-	ensureAPIAuthHeaders(upstreamReq)
+	ensureAPIAuthHeaders(activeAcc.ID, upstreamReq)
 
 	// Set account cookie and user-agent.
 	// IMPORTANT: use ONLY the premium/account cookie for upstream.
@@ -3699,7 +3716,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		logUpstream(bodyBytes)
 
 		// Cache api token/uid from page payload for later /api/v2 calls
-		captureAPICredentials(bodyBytes)
+		captureAPICredentials(activeAcc.ID, bodyBytes)
 
 		// Rewrite domain references
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
@@ -3737,7 +3754,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 				bodyBytes = out
 			}
 			// Also rewrite official WAF domain list in the page JSON element
-			wafHost := cfg.PublicHost
+			wafHost := publicHost
 			if i := strings.Index(wafHost, ":"); i > 0 {
 				wafHost = wafHost[:i]
 			}
@@ -3780,7 +3797,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(contentType, "application/json") || strings.Contains(contentType, "javascript") || strings.Contains(contentType, "ecmascript") {
 				bodyBytes = stripSubresourceIntegrity(bodyBytes)
 			} else if strings.Contains(contentType, "text/css") {
-				putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
+				putStaticCached(r.Method, hostStaticPath(publicHost, path), upstreamResp.StatusCode, contentType, "", bodyBytes)
 			}
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)

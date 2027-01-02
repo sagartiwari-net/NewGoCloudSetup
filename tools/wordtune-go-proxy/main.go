@@ -149,8 +149,8 @@ var (
 	configModTime    time.Time
 	currentWebsiteID int  = 1
 	dbConnected      bool = false
-	cachedAPIUID     string
-	cachedAPIToken   string
+	cachedAPIUID          = map[int]string{}
+	cachedAPIToken        = map[int]string{}
 	apiCredMu        sync.RWMutex
 	defaultConfig    = Config{
 		UserAgent:              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -615,7 +615,7 @@ func switchToNextAccount(sessionToken string, currentAccID int, currentAccName, 
 
 // ── COOKIE HELPERS ────────────────────────────────────────────────────────────
 
-func captureAPICredentials(body []byte) {
+func captureAPICredentials(accountID int, body []byte) {
 	text := string(body)
 	token := ""
 	uid := ""
@@ -660,21 +660,21 @@ func captureAPICredentials(body []byte) {
 		return
 	}
 	apiCredMu.Lock()
-	cachedAPIToken = token
+	cachedAPIToken[accountID] = token
 	if uid != "" {
-		cachedAPIUID = uid
+		cachedAPIUID[accountID] = uid
 	}
 	apiCredMu.Unlock()
 	log.Printf("[API-AUTH] cached credentials uid=%s token_len=%d", uid, len(token))
 }
 
-func ensureAPIAuthHeaders(req *http.Request) {
+func ensureAPIAuthHeaders(accountID int, req *http.Request) {
 	if !strings.HasPrefix(req.URL.Path, "/api/v2/") && !strings.HasPrefix(req.URL.Path, "/api/v1/") {
 		return
 	}
 	apiCredMu.RLock()
-	token := cachedAPIToken
-	uid := cachedAPIUID
+	token := cachedAPIToken[accountID]
+	uid := cachedAPIUID[accountID]
 	apiCredMu.RUnlock()
 	if token == "" {
 		return
@@ -914,11 +914,25 @@ func ensureCreaitorCsrf(upstreamReq *http.Request, cookieHeader string) {
 // When that cookie (or assigned account) changes, overlay MUST be cleared or
 // absorbed GAESA/cf leftovers keep the old login alive after a DB update.
 var (
-	localCookieMu       sync.Mutex
-	localCookieOverlay  = map[string]string{}
-	lastCookieAccountID int
-	lastCookieSessionFP string
+	localCookieMu sync.Mutex
+	// One overlay per account: several websites share this process.
+	accountOverlays = map[int]*accountOverlay{}
 )
+
+type accountOverlay struct {
+	sessionFP string
+	cookies   map[string]string
+}
+
+// overlayLocked returns the account's overlay. localCookieMu must be held.
+func overlayLocked(accountID int) *accountOverlay {
+	o := accountOverlays[accountID]
+	if o == nil {
+		o = &accountOverlay{cookies: map[string]string{}}
+		accountOverlays[accountID] = o
+	}
+	return o
+}
 
 // Parsed cookie.txt cache — avoid re-reading/parsing JSON on every asset request.
 var (
@@ -968,6 +982,9 @@ func staticCacheKey(method, path string) string {
 
 func isCacheableStaticPath(path string) bool {
 	p := path
+	if i := strings.Index(p, "#"); i >= 0 {
+		p = p[:i]
+	}
 	if i := strings.Index(p, "?"); i >= 0 {
 		p = p[:i]
 	}
@@ -981,6 +998,20 @@ func isCacheableStaticPath(path string) bool {
 		}
 	}
 	return false
+}
+
+// hostStaticPath keys a file whose links were rewritten to one website's domain.
+// Websites sharing this port must not be served each other's copy.
+func hostStaticPath(host, path string) string {
+	return path + "#" + panelHostOnly(host)
+}
+
+// getStaticCachedForHost prefers this website's rewritten copy, then the shared original.
+func getStaticCachedForHost(host, method, path string) *staticCacheEntry {
+	if ent := getStaticCached(method, hostStaticPath(host, path)); ent != nil {
+		return ent
+	}
+	return getStaticCached(method, path)
 }
 
 func getStaticCached(method, path string) *staticCacheEntry {
@@ -1098,13 +1129,9 @@ func mapToCookieHeader(m map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-func clearLocalCookieOverlayLocked() {
-	localCookieOverlay = map[string]string{}
-}
-
-func clearLocalCookieOverlay() {
+func clearLocalCookieOverlay(accountID int) {
 	localCookieMu.Lock()
-	clearLocalCookieOverlayLocked()
+	overlayLocked(accountID).cookies = map[string]string{}
 	localCookieMu.Unlock()
 }
 
@@ -1118,34 +1145,28 @@ func cookieSessionFingerprint(cookieHeader string) string {
 }
 
 // prepareWordtuneAccountCookie loads the panel.db cookie as source of truth.
-// On account switch or __session change it drops the in-memory Set-Cookie overlay
+// On __session change it drops that account's in-memory Set-Cookie overlay
 // so a DigitaVision / panel cookie update takes effect immediately.
 func prepareWordtuneAccountCookie(accountID int, rawCookie string) string {
 	base := parseCookieFromDB(rawCookie)
 	fp := cookieSessionFingerprint(base)
 
 	localCookieMu.Lock()
-	rotated := accountID != lastCookieAccountID || fp != lastCookieSessionFP
-	if rotated {
-		n := len(localCookieOverlay)
-		if lastCookieAccountID != 0 || lastCookieSessionFP != "" || n > 0 {
-			log.Printf("[COOKIE] panel.db cookie reload account=%d→%d sess_fp=%q→%q overlay_cleared=%d",
-				lastCookieAccountID, accountID, lastCookieSessionFP, fp, n)
-		} else {
-			log.Printf("[COOKIE] panel.db cookie loaded account=%d sess_fp=%q", accountID, fp)
-		}
-		clearLocalCookieOverlayLocked()
-		lastCookieAccountID = accountID
-		lastCookieSessionFP = fp
+	if o := overlayLocked(accountID); fp != o.sessionFP {
+		log.Printf("[COOKIE] panel.db cookie loaded account=%d sess_fp=%q→%q overlay_cleared=%d",
+			accountID, o.sessionFP, fp, len(o.cookies))
+		o.cookies = map[string]string{}
+		o.sessionFP = fp
 	}
 	localCookieMu.Unlock()
 
-	return applyLocalCookieOverlay(base)
+	return applyLocalCookieOverlay(accountID, base)
 }
 
-func applyLocalCookieOverlay(base string) string {
+func applyLocalCookieOverlay(accountID int, base string) string {
 	localCookieMu.Lock()
 	defer localCookieMu.Unlock()
+	localCookieOverlay := overlayLocked(accountID).cookies
 	if len(localCookieOverlay) == 0 {
 		return base
 	}
@@ -1178,7 +1199,7 @@ func applyLocalCookieOverlay(base string) string {
 	return mapToCookieHeader(m)
 }
 
-func absorbUpstreamSetCookies(h http.Header, statusCode int) (changed bool) {
+func absorbUpstreamSetCookies(accountID int, h http.Header, statusCode int) (changed bool) {
 	// Never absorb CF/session cookies from challenge responses (403 "Just a moment...").
 	// Those overwrite a good DigitaVision cf_clearance with unusable challenge cookies.
 	if statusCode < 200 || statusCode > 299 {
@@ -1186,6 +1207,7 @@ func absorbUpstreamSetCookies(h http.Header, statusCode int) (changed bool) {
 	}
 	localCookieMu.Lock()
 	defer localCookieMu.Unlock()
+	localCookieOverlay := overlayLocked(accountID).cookies
 	for _, sc := range h.Values("Set-Cookie") {
 		parts := strings.SplitN(sc, ";", 2)
 		if len(parts) == 0 {
@@ -1315,7 +1337,7 @@ func setBrowserWordtuneAuthCookies(w http.ResponseWriter, cookieHeader string) {
 	}
 }
 
-func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response, error) {
+func doUpstreamWith429Retry(accountID int, req *http.Request, cookieStr string) (*http.Response, error) {
 	// Canva media (document-image) rejects GET with any body / Content-Length.
 	// Go server Request.Body is non-nil even for GET — never forward an empty body.
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
@@ -1352,7 +1374,7 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 				req.Body = b
 			}
 			// Refresh CF cookies onto the retried request
-			req.Header.Set("Cookie", applyLocalCookieOverlay(cookieStr))
+			req.Header.Set("Cookie", applyLocalCookieOverlay(accountID, cookieStr))
 			delay := time.Duration(attempt*attempt) * 800 * time.Millisecond
 			if lastResp != nil {
 				if ra := lastResp.Header.Get("Retry-After"); ra != "" {
@@ -1368,7 +1390,7 @@ func doUpstreamWith429Retry(req *http.Request, cookieStr string) (*http.Response
 		if err != nil {
 			return nil, err
 		}
-		absorbUpstreamSetCookies(resp.Header, resp.StatusCode)
+		absorbUpstreamSetCookies(accountID, resp.Header, resp.StatusCode)
 		if resp.StatusCode != http.StatusTooManyRequests {
 			return resp, nil
 		}
@@ -3115,7 +3137,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 2b. Serve cached static assets (skip upstream TLS) ───────────────────────
-	if ent := getStaticCached(r.Method, path); ent != nil {
+	if ent := getStaticCachedForHost(tenantPublicHost(r, cfg), r.Method, path); ent != nil {
 		serveStaticCached(w, r, ent)
 		return
 	}
@@ -3357,7 +3379,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// SellerAmp /api/v2 needs X-UID + X-API-TOKEN. Browser sometimes omits them
 	// (session hydrate race) → 401 Unauthorized toasts. Inject from cached HTML.
-	ensureAPIAuthHeaders(upstreamReq)
+	ensureAPIAuthHeaders(activeAcc.ID, upstreamReq)
 
 	// Set account cookie and user-agent.
 	// IMPORTANT: use ONLY the premium/account cookie for upstream.
@@ -3473,7 +3495,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		upstreamReq.Header.Set("Referer", targetBase+"/")
 	}
 
-	upstreamResp, err := doUpstreamWith429Retry(upstreamReq, accountCookieStr)
+	upstreamResp, err := doUpstreamWith429Retry(activeAcc.ID, upstreamReq, accountCookieStr)
 	if err != nil {
 		log.Printf("[PROXY] Upstream request failed for user '%s' path '%s': %v", currentUser, path, err)
 		if strings.Contains(err.Error(), "proxy dial") {
@@ -3652,7 +3674,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Cache api token/uid from page payload for later /api/v2 calls
-		captureAPICredentials(bodyBytes)
+		captureAPICredentials(activeAcc.ID, bodyBytes)
 
 		// Rewrite domain references
 		pairs := buildDomainReplacements(publicScheme, publicHost, cfg)
@@ -3731,7 +3753,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(contentType, "application/json") {
 				bodyBytes = stripSubresourceIntegrity(bodyBytes)
 			} else if strings.Contains(contentType, "text/css") {
-				putStaticCached(r.Method, path, upstreamResp.StatusCode, contentType, "", bodyBytes)
+				putStaticCached(r.Method, hostStaticPath(publicHost, path), upstreamResp.StatusCode, contentType, "", bodyBytes)
 			}
 			w.WriteHeader(upstreamResp.StatusCode)
 			w.Write(bodyBytes)
@@ -3803,7 +3825,7 @@ func warmCFCookies(cfg Config) {
 				time.Sleep(2 * time.Minute)
 				continue
 			}
-			base := applyLocalCookieOverlay(parsed)
+			base := applyLocalCookieOverlay(0, parsed)
 			home := cfg.HomePath
 			if home == "" {
 				home = "/"
@@ -3829,7 +3851,7 @@ func warmCFCookies(cfg Config) {
 				if resp.StatusCode == http.StatusForbidden {
 					log.Printf("[COOKIE] Warm-up got 403 from %s — skipping absorb", warmURL)
 				} else {
-					changed := absorbUpstreamSetCookies(resp.Header, resp.StatusCode)
+					changed := absorbUpstreamSetCookies(0, resp.Header, resp.StatusCode)
 					if changed {
 						log.Printf("[COOKIE] Warm-up refreshed CF/session cookies (status %d)", resp.StatusCode)
 					} else {
